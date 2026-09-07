@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2 — Mac parameter labels
+
+- Host-facing AudioParameter **names are English-only** (IDs unchanged) so VST3/AU hosts do not mojibake Chinese names
+- Editor keeps bilingual / Chinese labels and **unconditionally** requests **PingFang SC** on Mac (`FontOptions` + `setDefaultSansSerifTypefaceName`); no Latin-only enumerator fallback
+- README notes that automation lists are English; Chinese is GUI-only
+
 ## 1.0.1 — Polish
 
 - FDN delay-line lengths now follow room W/D/H: `applyRoomScale()` on the message thread after the same audio handshake as ISM publish (no alloc in `processBlock`)

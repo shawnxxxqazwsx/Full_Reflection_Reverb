@@ -11,33 +11,41 @@ namespace
     const juce::Colour kMuted   { 0xff8b93a4 };
     const juce::Colour kLine    { 0xff323a48 };
 
-    juce::Font uiFont (float height, bool bold = false)
+    juce::String uiTypefaceName()
     {
         static juce::String face;
         static bool resolved = false;
         if (! resolved)
         {
+            resolved = true;
+#if JUCE_MAC
+            // Unconditional: do not probe findAllTypefaceNames() and fall through
+            // to Helvetica Neue. The enumerator often omits "PingFang SC" while
+            // listing Latin faces, which drew every CJK label as boxes/mojibake.
+            face = "PingFang SC";
+#else
             const juce::StringArray preferred {
-                "PingFang SC", "Hiragino Sans GB", "Heiti SC",
                 "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK",
-                "Noto Sans SC", "Source Han Sans SC", "WenQuanYi Micro Hei"
+                "Noto Sans SC", "Source Han Sans SC", "WenQuanYi Micro Hei", "sans-serif"
             };
-            const juce::String probe (juce::CharPointer_UTF8 ("混响"));
+            const auto available = juce::Font::findAllTypefaceNames();
+            face = preferred[0];
             for (const auto& name : preferred)
             {
-                const juce::Font trial { juce::FontOptions (name, 16.0f, 0) };
-                if (trial.getStringWidthFloat (probe) > 18.0f)
+                if (available.contains (name))
                 {
                     face = name;
                     break;
                 }
             }
-            resolved = true;
+#endif
         }
+        return face;
+    }
 
-        juce::FontOptions opt (height);
-        if (face.isNotEmpty())
-            opt = juce::FontOptions (face, height, 0);
+    juce::Font uiFont (float height, bool bold = false)
+    {
+        auto opt = juce::FontOptions{}.withName (uiTypefaceName()).withHeight (height);
         auto f = juce::Font (opt);
         if (bold)
             f = f.boldened();
@@ -47,9 +55,11 @@ namespace
 
 FullReflectionReverbEditor::Look::Look()
 {
-    const auto probe = uiFont (16.0f);
-    if (probe.getTypefaceName().isNotEmpty())
-        setDefaultSansSerifTypefaceName (probe.getTypefaceName());
+#if JUCE_MAC
+    setDefaultSansSerifTypefaceName ("PingFang SC");
+#else
+    setDefaultSansSerifTypefaceName (uiTypefaceName());
+#endif
 
     setColour (juce::ResizableWindow::backgroundColourId, kBg);
     setColour (juce::Slider::textBoxTextColourId, kText);
@@ -121,6 +131,13 @@ juce::Font FullReflectionReverbEditor::Look::getTextButtonFont (juce::TextButton
 juce::Font FullReflectionReverbEditor::Look::getLabelFont (juce::Label&)
 {
     return uiFont (11.5f);
+}
+
+juce::Label* FullReflectionReverbEditor::Look::createSliderTextBox (juce::Slider& s)
+{
+    auto* box = juce::LookAndFeel_V4::createSliderTextBox (s);
+    box->setFont (uiFont (11.0f));
+    return box;
 }
 
 void FullReflectionReverbEditor::Knob::setup (FullReflectionReverbProcessor& proc, const juce::String& id,

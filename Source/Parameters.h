@@ -49,33 +49,34 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
             ParameterID { id, 1 }, name, range, def, attrs);
     };
 
-    p.push_back (floatParam (IDs::roomWidth,  "Room Width / 房间宽",  2.0f, 20.0f, 6.0f, "m"));
-    p.push_back (floatParam (IDs::roomDepth,  "Room Depth / 房间深",  2.0f, 20.0f, 4.0f, "m"));
-    p.push_back (floatParam (IDs::roomHeight, "Room Height / 房间高", 2.0f, 12.0f, 3.0f, "m"));
+    // Host-facing names are English-only — many VST3/AU hosts corrupt non-ASCII names.
+    p.push_back (floatParam (IDs::roomWidth,  "Room Width",  2.0f, 20.0f, 6.0f, "m"));
+    p.push_back (floatParam (IDs::roomDepth,  "Room Depth",  2.0f, 20.0f, 4.0f, "m"));
+    p.push_back (floatParam (IDs::roomHeight, "Room Height", 2.0f, 12.0f, 3.0f, "m"));
 
     // Position ranges are wide; rebuildEarly() clamps each axis 5 cm inside the current room.
-    p.push_back (floatParam (IDs::srcX, "Source X / 声源 X", 0.2f, 19.8f, 2.0f, "m"));
-    p.push_back (floatParam (IDs::srcY, "Source Y / 声源 Y", 0.2f, 19.8f, 1.5f, "m"));
-    p.push_back (floatParam (IDs::srcZ, "Source Z / 声源 Z", 0.2f, 11.8f, 1.6f, "m"));
-    p.push_back (floatParam (IDs::lisX, "Listener X / 听者 X", 0.2f, 19.8f, 4.5f, "m"));
-    p.push_back (floatParam (IDs::lisY, "Listener Y / 听者 Y", 0.2f, 19.8f, 2.8f, "m"));
-    p.push_back (floatParam (IDs::lisZ, "Listener Z / 听者 Z", 0.2f, 11.8f, 1.6f, "m"));
+    p.push_back (floatParam (IDs::srcX, "Source X", 0.2f, 19.8f, 2.0f, "m"));
+    p.push_back (floatParam (IDs::srcY, "Source Y", 0.2f, 19.8f, 1.5f, "m"));
+    p.push_back (floatParam (IDs::srcZ, "Source Z", 0.2f, 11.8f, 1.6f, "m"));
+    p.push_back (floatParam (IDs::lisX, "Listener X", 0.2f, 19.8f, 4.5f, "m"));
+    p.push_back (floatParam (IDs::lisY, "Listener Y", 0.2f, 19.8f, 2.8f, "m"));
+    p.push_back (floatParam (IDs::lisZ, "Listener Z", 0.2f, 11.8f, 1.6f, "m"));
 
     p.push_back (std::make_unique<AudioParameterInt> (
-        ParameterID { IDs::ismOrder, 1 }, "ISM Order / 反射阶数", 2, 5, 3));
+        ParameterID { IDs::ismOrder, 1 }, "ISM Order", 2, 5, 3));
 
-    p.push_back (floatParam (IDs::wallBeta, "Wall Beta / 墙面反射率", 0.80f, 0.995f, 0.98f, "", 0.45f, 3));
+    p.push_back (floatParam (IDs::wallBeta, "Wall Beta", 0.80f, 0.995f, 0.98f, "", 0.45f, 3));
     p.push_back (floatParam (IDs::rt60, "RT60", 0.30f, 8.0f, 2.50f, "s", 0.55f, 2));
-    p.push_back (floatParam (IDs::earlyLateMix, "Early/Late Mix / 早后期比", 0.0f, 1.0f, 0.42f, "", 1.0f, 2));
-    p.push_back (floatParam (IDs::dryWet, "Dry/Wet / 干湿比", 0.0f, 1.0f, 0.30f, "", 1.0f, 2));
-    p.push_back (floatParam (IDs::preDelay, "Pre-Delay / 预延迟", 0.0f, 100.0f, 8.0f, "ms", 1.0f, 1));
-    p.push_back (floatParam (IDs::hfDamping, "HF Damping / 高频阻尼", 0.0f, 1.0f, 0.35f, "", 1.0f, 2));
-    p.push_back (floatParam (IDs::outputGain, "Output Gain / 输出增益", -24.0f, 12.0f, 0.0f, "dB", 1.0f, 1));
+    p.push_back (floatParam (IDs::earlyLateMix, "Early/Late Mix", 0.0f, 1.0f, 0.42f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::dryWet, "Dry/Wet", 0.0f, 1.0f, 0.30f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::preDelay, "Pre-Delay", 0.0f, 100.0f, 8.0f, "ms", 1.0f, 1));
+    p.push_back (floatParam (IDs::hfDamping, "HF Damping", 0.0f, 1.0f, 0.35f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::outputGain, "Output Gain", -24.0f, 12.0f, 0.0f, "dB", 1.0f, 1));
 
     p.push_back (std::make_unique<AudioParameterBool> (
-        ParameterID { IDs::randomizeIsm, 1 }, "Randomize ISM / 随机化镜像", true));
+        ParameterID { IDs::randomizeIsm, 1 }, "Randomize ISM", true));
     p.push_back (std::make_unique<AudioParameterBool> (
-        ParameterID { IDs::bypass, 1 }, "Bypass / 旁通", false));
+        ParameterID { IDs::bypass, 1 }, "Bypass", false));
 
     return { p.begin(), p.end() };
 }

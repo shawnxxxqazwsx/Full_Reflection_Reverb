@@ -22,6 +22,7 @@ private:
                                bool, bool) override;
         juce::Font getTextButtonFont (juce::TextButton&, int) override;
         juce::Font getLabelFont (juce::Label&) override;
+        juce::Label* createSliderTextBox (juce::Slider&) override;
     };
 
     struct Knob
