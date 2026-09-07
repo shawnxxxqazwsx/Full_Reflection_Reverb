@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DspCommon.h"
+#include "PlanTypes.h"
 #include "SpeakerLayout.h"
 
 #include <array>
@@ -49,6 +50,7 @@ struct IsmConfig
     bool  includeDirect = false;
     bool  applyMakeup = true; // plugin level; tests can disable for Habets gain check
     ImmersiveLayout immersive = ImmersiveLayout::stereo; // stereo process ignores this
+    PlanShape planShape = PlanShape::shoeBox; // shoeBox/corridor exact; fan/ellipse/horseshoe XY warp
 };
 
 struct IsmTap
@@ -84,7 +86,9 @@ struct IsmBuildResult
     float handoffBandEnergy = 0.0f; // pre-fade ISM energy in the crossover window
 };
 
-/** Allen–Berkley shoe-box image source engine (early reflections only). */
+/** Allen–Berkley image source engine (early reflections only).
+    Shoe-box / corridor stay on the exact lattice. Fan / ellipse / horseshoe
+    warp image XY onto a plan silhouette (approx, message-thread only). */
 class ImageSourceEngine
 {
 public:

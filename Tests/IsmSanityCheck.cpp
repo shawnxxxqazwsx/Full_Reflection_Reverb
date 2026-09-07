@@ -3,6 +3,8 @@
 #include "RoomSizePresets.h"
 #include "FanWrapPresets.h"
 #include "SpeakerLayout.h"
+#include "PlanGeometry.h"
+#include "PlanTypes.h"
 
 #include <algorithm>
 #include <array>
@@ -677,7 +679,7 @@ int main()
         expectTrue (hall.lx != hall.ly && hall.ly != hall.lz, "large hall stays non-cubic");
     }
 
-    // Fan / Wrap Size rows write the same 11 shoe-box IDs (drawing state is separate).
+    // Fan / Wrap Size rows write the same 11 shoe-box IDs (shape now also drives ER warp).
     {
         expectTrue (fr::kNumFanWrapPresets == 8, "eight Fan/Wrap Size rows");
         bool allInside = true;
@@ -1066,6 +1068,131 @@ int main()
         for (int i = 0; i < kN; ++i)
             sE += eL[(size_t) i] * eL[(size_t) i] + eR[(size_t) i] * eR[(size_t) i];
         expectTrue (sE > 0.0f, "stereo process() still has early energy after FOA tables");
+    }
+
+    // Geometry Phase 2: fan / ellipse / horseshoe warp ER; shoe-box path stays exact.
+    {
+        fr::IsmConfig base = cfg;
+        base.includeDirect = false;
+        base.randomize = false;
+        base.airAbsorption = 0.0f;
+        base.applyMakeup = false;
+        base.planShape = fr::PlanShape::shoeBox;
+        const auto box = fr::ImageSourceEngine::buildTaps (base);
+
+        auto sameDelays = [] (const fr::IsmBuildResult& a, const fr::IsmBuildResult& b) -> bool
+        {
+            if (a.count != b.count)
+                return false;
+            for (int i = 0; i < a.count; ++i)
+                if (std::abs (a.taps[(size_t) i].delaySeconds
+                              - b.taps[(size_t) i].delaySeconds) > 1.0e-7f)
+                    return false;
+            return true;
+        };
+
+        fr::IsmConfig cor = base;
+        cor.planShape = fr::PlanShape::corridor;
+        expectTrue (sameDelays (box, fr::ImageSourceEngine::buildTaps (cor)),
+                    "corridor keeps exact shoe-box ER delays");
+
+        const fr::PlanShape bboxShapes[] = {
+            fr::PlanShape::vineyard, fr::PlanShape::lShape, fr::PlanShape::polygon
+        };
+        const char* bboxNames[] = {
+            "vineyard stays bbox ER", "L-shape stays bbox ER", "polygon stays bbox ER"
+        };
+        for (int i = 0; i < 3; ++i)
+        {
+            fr::IsmConfig c = base;
+            c.planShape = bboxShapes[i];
+            expectTrue (sameDelays (box, fr::ImageSourceEngine::buildTaps (c)), bboxNames[i]);
+        }
+
+        struct ErStats
+        {
+            float meanDelay = 0.f;
+            float meanDirX = 0.f;
+            float meanDirY = 0.f;
+            float maxAbsDelayDelta = 0.f;
+        };
+        auto statsOf = [] (const fr::IsmBuildResult& r) -> ErStats
+        {
+            ErStats s;
+            double e = 0.0, t = 0.0, dx = 0.0, dy = 0.0;
+            for (int i = 0; i < r.count; ++i)
+            {
+                const auto& tap = r.taps[(size_t) i];
+                const double w = (double) tap.gainL * tap.gainL + (double) tap.gainR * tap.gainR;
+                e += w;
+                t += w * (double) tap.delaySeconds;
+                dx += w * (double) tap.dirX;
+                dy += w * (double) tap.dirY;
+            }
+            if (e > 1.0e-18)
+            {
+                s.meanDelay = (float) (t / e);
+                s.meanDirX = (float) (dx / e);
+                s.meanDirY = (float) (dy / e);
+            }
+            return s;
+        };
+        const ErStats boxS = statsOf (box);
+
+        auto differsFromBox = [&] (fr::PlanShape shape, const char* name)
+        {
+            fr::IsmConfig c = base;
+            c.planShape = shape;
+            const auto sh = fr::ImageSourceEngine::buildTaps (c);
+            const ErStats ss = statsOf (sh);
+            float maxDt = 0.f;
+            const int n = std::min (box.count, sh.count);
+            for (int i = 0; i < n; ++i)
+                maxDt = std::max (maxDt, std::abs (sh.taps[(size_t) i].delaySeconds
+                                                   - box.taps[(size_t) i].delaySeconds));
+            const float dMeanMs = std::abs (ss.meanDelay - boxS.meanDelay) * 1000.f;
+            const float dDir = std::sqrt ((ss.meanDirX - boxS.meanDirX) * (ss.meanDirX - boxS.meanDirX)
+                                        + (ss.meanDirY - boxS.meanDirY) * (ss.meanDirY - boxS.meanDirY));
+            std::printf ("  %-10s  ΔmeanDelay %.3f ms  ΔmeanDir %.4f  max|Δt| %.3f ms  taps %d vs %d\n",
+                         name, dMeanMs, dDir, maxDt * 1000.f, sh.count, box.count);
+            expectTrue (dMeanMs > 0.30f || dDir > 0.01f || maxDt > 0.00030f, name);
+        };
+
+        differsFromBox (fr::PlanShape::fanHall,   "fanHall ER ≠ shoe-box");
+        differsFromBox (fr::PlanShape::ellipse,   "ellipse ER ≠ shoe-box");
+        differsFromBox (fr::PlanShape::horseshoe, "horseshoe ER ≠ shoe-box");
+
+        float wix = -1.0f, wiy = 1.0f;
+        const bool moved = fr::planGeo::warpImageXY (fr::PlanShape::fanHall, 4.0f, 5.0f,
+                                                     2.0f, 3.0f, wix, wiy);
+        expectTrue (moved && (std::abs (wix + 1.0f) > 0.02f || std::abs (wiy - 1.0f) > 0.02f),
+                    "fan warp moves a first-order side image");
+
+        fr::IsmConfig foaFan = base;
+        foaFan.planShape = fr::PlanShape::fanHall;
+        foaFan.immersive = fr::ImmersiveLayout::foa;
+        const auto foaSh = fr::ImageSourceEngine::buildTaps (foaFan);
+        bool anyW = false;
+        for (int i = 0; i < foaSh.count; ++i)
+            if (std::abs (foaSh.taps[(size_t) i].spkGain[0]) > 1.0e-8f)
+                anyW = true;
+        expectTrue (foaSh.count > 4 && anyW, "FOA still encodes after fanHall warp");
+
+        fr::IsmConfig stFan = base;
+        stFan.planShape = fr::PlanShape::ellipse;
+        stFan.immersive = fr::ImmersiveLayout::stereo;
+        const auto stSh = fr::ImageSourceEngine::buildTaps (stFan);
+        fr::ImageSourceEngine ismE;
+        ismE.prepare (48000.0, 1.0f);
+        ismE.publish (stSh);
+        constexpr int kN = 4096;
+        std::vector<float> eL ((size_t) kN, 0.0f), eR ((size_t) kN, 0.0f), xin ((size_t) kN, 0.0f);
+        xin[0] = 1.0f;
+        ismE.process (xin.data(), eL.data(), eR.data(), kN);
+        float sE = 0.0f;
+        for (int i = 0; i < kN; ++i)
+            sE += eL[(size_t) i] * eL[(size_t) i] + eR[(size_t) i] * eR[(size_t) i];
+        expectTrue (sE > 0.0f, "stereo process() still has early energy after ellipse warp");
     }
 
     if (gFails != 0)

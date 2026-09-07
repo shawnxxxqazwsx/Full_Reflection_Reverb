@@ -21,6 +21,7 @@ private:
     void parameterChanged (const juce::String&, float) override;
     void applySizeMenu (int comboId);
     void syncSizeBoxFromParams();
+    void refreshHonestyTooltips();
     float read (const char* id) const;
     int currentShapeIndex() const;
     int currentCeilingIndex() const;

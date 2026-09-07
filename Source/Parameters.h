@@ -35,7 +35,8 @@ namespace IDs
     inline constexpr const char* randomizeIsm  = "randomizeIsm";
     inline constexpr const char* bypass        = "bypass";
     inline constexpr const char* outputGain    = "outputGain";
-    // Drawing-only. Do not add these to the processor geometry-dirty list.
+    // planShape is geometry-dirty (Fan / Ellipse / Horseshoe warp ER).
+    // ceilingType stays drawing-only — do not add it to the dirty list.
     inline constexpr const char* planShape     = "planShape";
     inline constexpr const char* ceilingType   = "ceilingType";
 }

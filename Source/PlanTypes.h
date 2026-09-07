@@ -2,7 +2,8 @@
 
 namespace fr {
 
-/** Plan silhouette only. DSP stays shoe-box Allen–Berkley ISM for every shape. */
+/** Plan silhouette. Shoe-box / corridor keep the exact Allen–Berkley lattice.
+    Fan / ellipse / horseshoe warp image XY (approx). Vineyard / L / polygon stay bbox. */
 enum class PlanShape : int
 {
     shoeBox = 0,
@@ -64,17 +65,32 @@ inline const char* ceilingTypeLabel (CeilingType c) noexcept
 }
 
 inline constexpr const char* kPlanPreviewTooltip =
-    "Plan preview only — early reflections use shoe-box bounds until Phase 2.";
+    "Plan preview — early reflections still use shoe-box (bbox) bounds.";
 
-/** Honest English tooltip — never claims curved-wall ISM. */
+/** Honest English tooltip — approximations are named; never optical-grade TIR. */
 inline const char* planHonestyTooltip (PlanShape s) noexcept
 {
-    if (s == PlanShape::shoeBox)
-        return "Shoe-box — early reflections use these bounds.";
-    return kPlanPreviewTooltip;
+    switch (s)
+    {
+        case PlanShape::shoeBox:
+            return "Shoe-box — early reflections use these bounds.";
+        case PlanShape::corridor:
+            return "Corridor — rectangular bounds; early reflections use the exact shoe-box lattice.";
+        case PlanShape::fanHall:
+            return "Fan Hall — early reflections approximate the flared side walls (not optical-grade).";
+        case PlanShape::ellipse:
+            return "Ellipse — early reflections approximate the elliptical boundary (not optical-grade).";
+        case PlanShape::horseshoe:
+            return "Horseshoe — early reflections approximate the closed U and open proscenium (not optical-grade).";
+        case PlanShape::vineyard:
+        case PlanShape::lShape:
+        case PlanShape::polygon:
+        default:
+            return kPlanPreviewTooltip;
+    }
 }
 
 inline constexpr const char* kCeilingHonestyTooltip =
-    "Ceiling profile is visual only; early reflections still shoe-box until DSP Phase 2.";
+    "Ceiling profile is visual only; early reflections ignore the roof curve.";
 
 } // namespace fr

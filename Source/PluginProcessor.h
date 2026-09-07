@@ -46,7 +46,7 @@ public:
 
     /** Factory Size preset → room / positions / β / RT60, plus shoe-box (or corridor) drawing. */
     void applyRoomSizePreset (int index);
-    /** Fan / Wrap Size row → same float IDs plus planShape / ceilingType drawing state. */
+    /** Fan / Wrap Size row → same float IDs plus planShape (now geometry-dirty) / ceilingType (drawing). */
     void applyFanWrapPreset (int index);
 
 private:

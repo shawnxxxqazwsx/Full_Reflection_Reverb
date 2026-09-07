@@ -7,7 +7,7 @@
 
 namespace fr {
 
-/** Bounding-box Size rows for Fan / Wrap drawings. Audio is still shoe-box ISM. */
+/** Bounding-box Size rows for Fan / Wrap. Fan / Ellipse warp ER; Vineyard stays bbox. */
 struct FanWrapPreset
 {
     const char* key;

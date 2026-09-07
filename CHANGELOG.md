@@ -1,8 +1,17 @@
 # Changelog
 
-## 1.2.0 — v2.3-strict-r3 editor + Immersive 9.1.6
+## 1.2.0 — v2.3-strict-r3 editor + Immersive 9.1.6 + Geometry Phase 2
 
-UI Phase 1 (drawing + presets) and the first immersive bus. Stereo listening from 1.1.0 is unchanged.
+### Geometry Phase 2 — non-shoe-box early reflections
+
+- `planShape` is now geometry-dirty. Rebuild stays on the message thread; `processBlock` still allocates nothing
+- **Fan Hall / Ellipse / Horseshoe:** keep the Allen–Berkley lattice, then scale listener→image XY by `tShape / tBbox` so delays and directions leave the box. Approximation — not optical TIR / true curved-wall physics
+- **Shoe-box / Corridor:** exact existing lattice (bit-identical times)
+- **Vineyard / L-Shape / Polygon:** bbox ER + honest tooltip (mesh later)
+- Ceiling type stays drawing-only
+- Tests: shape switch changes energy-weighted ER delay/direction; shoe-box / Habets regressions unchanged
+
+UI Phase 1 (drawing + presets), immersive buses, and Geometry Phase 2. Stereo listening from 1.1.0 is unchanged.
 
 ### Editor (v2.3-strict-r3)
 
@@ -10,8 +19,8 @@ UI Phase 1 (drawing + presets) and the first immersive bus. Stereo listening fro
 - Elevation dock (~160 px): Flat / Barrel / Dome roof paths, H brace writes `roomHeight` (APVTS 2–14 m), floor span follows `roomWidth`
 - Plan two-color: gold walls / Stage / S / handles; teal guides + L. Non-Fan guides are sparse grid / axes / polyline. Fan concentric arcs stay on Fan Hall; vineyard / horseshoe use their own bowl arcs
 - Shared `PlanLook` for every PlanShape at Fan Hall craft (fillets / cubics / double wall). Ceiling enum is visual. Not polished-v2/v3
-- 8 Fan/Wrap Size rows write existing room IDs plus `planShape` / `ceilingType` (not in the ISM dirty list)
-- Honest English tooltips: non-shoe-box plan and ceiling curves are preview until curved DSP
+- 8 Fan/Wrap Size rows write existing room IDs plus `planShape` / `ceilingType`
+- Honest English tooltips: Fan / Ellipse / Horseshoe name the ER approximation; Vineyard / L / Polygon stay bbox; ceiling stays visual
 
 ### Immersive — 9.1.6 (usable)
 
@@ -23,7 +32,7 @@ UI Phase 1 (drawing + presets) and the first immersive bus. Stereo listening fro
 
 ### Tests
 
-- Fan/Wrap preset table + 9.1.6 / Auro 13.1 / FOA encode–decode smoke
+- Fan/Wrap preset table + 9.1.6 / Auro 13.1 / FOA encode–decode smoke + Phase 2 shape ER diffs
 
 ## 1.1.0 — Algorithm Sprint 1 + factory Size presets
 

@@ -14,7 +14,6 @@ RoomPlanPanel::RoomPlanPanel (FullReflectionReverbProcessor& p)
     for (int i = 0; i < fr::kNumPlanShapes; ++i)
         shapeBox_.addItem (fr::kPlanShapeLabels[i], i + 1);
     styleBox (shapeBox_);
-    shapeBox_.setTooltip (fr::kPlanPreviewTooltip);
 
     sizeBox_.setTextWhenNothingSelected ("Size");
     for (int i = 0; i < fr::kNumRoomSizePresets; ++i)
@@ -48,6 +47,7 @@ RoomPlanPanel::RoomPlanPanel (FullReflectionReverbProcessor& p)
 
     const int studio = fr::indexOfRoomSizePreset ("studioLive");
     sizeBox_.setSelectedId (studio >= 0 ? studio + 1 : 4, juce::dontSendNotification);
+    refreshHonestyTooltips();
 }
 
 RoomPlanPanel::~RoomPlanPanel()
@@ -71,6 +71,12 @@ int RoomPlanPanel::currentShapeIndex() const
 int RoomPlanPanel::currentCeilingIndex() const
 {
     return juce::jlimit (0, fr::kNumCeilingTypes - 1, juce::roundToInt (read (IDs::ceilingType)));
+}
+
+void RoomPlanPanel::refreshHonestyTooltips()
+{
+    shapeBox_.setTooltip (fr::planHonestyTooltip ((fr::PlanShape) currentShapeIndex()));
+    ceilBox_.setTooltip (fr::kCeilingHonestyTooltip);
 }
 
 void RoomPlanPanel::applySizeMenu (int comboId)
@@ -138,7 +144,10 @@ void RoomPlanPanel::parameterChanged (const juce::String&, float)
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<RoomPlanPanel> (this)]
     {
         if (safe != nullptr)
+        {
+            safe->refreshHonestyTooltips();
             safe->syncSizeBoxFromParams();
+        }
     });
 }
 

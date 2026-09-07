@@ -91,6 +91,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
             Source/RoomSizePresets.h
             Source/FanWrapPresets.h
             Source/PlanTypes.h
+            Source/PlanGeometry.h
             Source/PlanLook.h
             Source/RoomPlanComponent.h
             Source/ElevationComponent.h

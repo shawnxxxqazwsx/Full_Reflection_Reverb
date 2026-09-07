@@ -1,4 +1,5 @@
 #include "ImageSourceEngine.h"
+#include "PlanGeometry.h"
 
 #include <cmath>
 
@@ -102,6 +103,12 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                                 iy += hashToSigned (hashU32 (h ^ 0x9e3779b9u)) * jitterM;
                                 iz += hashToSigned (hashU32 (h ^ 0x85ebca6bu)) * jitterM;
                             }
+
+                            // Geometry Phase 2: warp XY onto fan / ellipse / horseshoe.
+                            // shoeBox / corridor / vineyard / lShape / polygon are identity.
+                            if (planGeo::usesShapeWarp (cfg.planShape))
+                                planGeo::warpImageXY (cfg.planShape, cfg.lx, cfg.ly,
+                                                      cfg.lis.x, cfg.lis.y, ix, iy);
 
                             const float rL = std::max (0.05f, dist3 (ix, iy, iz, earLx, cfg.lis.y, cfg.lis.z));
                             const float rR = std::max (0.05f, dist3 (ix, iy, iz, earRx, cfg.lis.y, cfg.lis.z));

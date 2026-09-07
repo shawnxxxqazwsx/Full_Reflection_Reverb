@@ -5,7 +5,7 @@
 
 namespace fr {
 
-/** Factory shoe-box rooms. All 12 are non-cubic. Curved / Fan Hall geometry is Phase 2. */
+/** Factory shoe-box rooms. All 12 are non-cubic. Fan / Ellipse / Horseshoe ER is Phase 2. */
 struct RoomSizePreset
 {
     const char* key;

@@ -11,7 +11,8 @@ namespace
         IDs::lisX, IDs::lisY, IDs::lisZ,
         IDs::ismOrder, IDs::wallBeta, IDs::randomizeIsm,
         IDs::wallBetaL, IDs::wallBetaR, IDs::wallBetaF, IDs::wallBetaB,
-        IDs::wallBetaFloor, IDs::wallBetaCeil, IDs::airAbsorption
+        IDs::wallBetaFloor, IDs::wallBetaCeil, IDs::airAbsorption,
+        IDs::planShape
     };
 
     constexpr const char* kLateIds[] = {
@@ -85,6 +86,8 @@ fr::IsmConfig FullReflectionReverbProcessor::currentIsmConfig() const
     c.airAbsorption = readParam (IDs::airAbsorption);
     c.rt60 = readParam (IDs::rt60);
     c.immersive = immersiveKind_;
+    c.planShape = (fr::PlanShape) juce::jlimit (0, fr::kNumPlanShapes - 1,
+                                               juce::roundToInt (readParam (IDs::planShape)));
     return c;
 }
 
