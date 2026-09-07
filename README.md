@@ -301,7 +301,7 @@ Source/
   Parameters.h               APVTS layout
   RoomSizePresets.h          12 factory Size rooms (data + apply helper)
   FanWrapPresets.h           8 Fan/Wrap bounding-box Size rows
-  PlanTypes.h / PlanLook.h   Shape / ceiling enums + STRICT-ORIGINAL ink
+  PlanTypes.h / PlanLook.h   Shape / ceiling enums + Fan Hall craft (STRICT-ORIGINAL)
   RoomPlanComponent.*        Top-down plan, S/L + W/D
   ElevationComponent.*       Ceiling glyph + H brace (right dock)
   RoomPlanPanel.*            Shape / Size / Ceiling + plan + elevation

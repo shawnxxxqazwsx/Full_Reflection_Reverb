@@ -41,7 +41,39 @@ namespace PlanLook
         g.strokePath (dashed, juce::PathStrokeType (weight));
     }
 
-    /** Front / stage is the BOTTOM edge of `box` (top-down, Y-up in metres). */
+    inline juce::Point<float> unitToward (juce::Point<float> from, juce::Point<float> to)
+    {
+        const auto d = to - from;
+        const float n = d.getDistanceFromOrigin();
+        return n > 1.0e-5f ? juce::Point<float> (d.x / n, d.y / n) : juce::Point<float> {};
+    }
+
+    /** Closed polygon with Fan-Hall-weight corner easing — not a stick polyline. */
+    inline void addFilletedClosed (juce::Path& p, const juce::Point<float>* v, int n, float fillet)
+    {
+        if (n < 3)
+            return;
+        for (int i = 0; i < n; ++i)
+        {
+            const auto prev = v[(i + n - 1) % n];
+            const auto cur  = v[i];
+            const auto next = v[(i + 1) % n];
+            const float f0 = juce::jmin (fillet, 0.42f * cur.getDistanceFrom (prev));
+            const float f1 = juce::jmin (fillet, 0.42f * cur.getDistanceFrom (next));
+            const auto a = cur + unitToward (cur, prev) * f0;
+            const auto b = cur + unitToward (cur, next) * f1;
+            if (i == 0)
+                p.startNewSubPath (a);
+            else
+                p.lineTo (a);
+            p.quadraticTo (cur.x, cur.y, b.x, b.y);
+        }
+        p.closeSubPath();
+    }
+
+    /** Front / stage is the BOTTOM edge of `box` (top-down, Y-up in metres).
+        Every shape is Fan Hall craft (cubics / fillets / double-wall). Only the
+        silhouette changes — not a simpler stick diagram. */
     inline juce::Path boundaryPath (fr::PlanShape shape, juce::Rectangle<float> box)
     {
         juce::Path p;
@@ -52,13 +84,19 @@ namespace PlanLook
         const float w = box.getWidth();
         const float h = box.getHeight();
         const float cx = box.getCentreX();
+        const float fillet = juce::jmin (4.5f, juce::jmin (w, h) * 0.045f);
 
         switch (shape)
         {
             case fr::PlanShape::shoeBox:
             case fr::PlanShape::corridor:
-                p.addRectangle (box);
+            {
+                const juce::Point<float> v[] = {
+                    { l, b }, { r, b }, { r, t }, { l, t }
+                };
+                addFilletedClosed (p, v, 4, fillet);
                 break;
+            }
 
             case fr::PlanShape::fanHall:
             {
@@ -81,9 +119,20 @@ namespace PlanLook
 
             case fr::PlanShape::vineyard:
             {
-                // Unified sheet: stadium / wrap bowl. Stage + seating are guides.
-                const float rad = juce::jmin (w, h) * 0.48f;
-                p.addRoundedRectangle (box, rad);
+                // Wrap bowl + stage disc (STRICT-ORIGINAL), not a stadium stick.
+                const float sr = juce::jmin (w, h) * 0.12f;
+                const float scy = b - sr * 1.15f;
+                p.startNewSubPath (cx - sr, scy);
+                p.cubicTo (l + w * 0.02f, scy - h * 0.10f,
+                           l, t + h * 0.36f,
+                           l + w * 0.12f, t + h * 0.10f);
+                p.quadraticTo (cx, t - h * 0.015f, r - w * 0.12f, t + h * 0.10f);
+                p.cubicTo (r, t + h * 0.36f,
+                           r - w * 0.02f, scy - h * 0.10f,
+                           cx + sr, scy);
+                p.addCentredArc (cx, scy, sr, sr, 0.0f, 0.0f,
+                                 juce::MathConstants<float>::pi, false);
+                p.closeSubPath();
                 break;
             }
 
@@ -93,44 +142,45 @@ namespace PlanLook
 
             case fr::PlanShape::lShape:
             {
-                // Catalog: inverted-L rotated 90° CW (┐ corner).
                 const float x1 = r - w * 0.46f;
                 const float y1 = t + h * 0.38f;
-                p.startNewSubPath (l, t);
-                p.lineTo (r, t);
-                p.lineTo (r, b);
-                p.lineTo (x1, b);
-                p.lineTo (x1, y1);
-                p.lineTo (l, y1);
-                p.closeSubPath();
+                const juce::Point<float> v[] = {
+                    { l, t }, { r, t }, { r, b }, { x1, b }, { x1, y1 }, { l, y1 }
+                };
+                addFilletedClosed (p, v, 6, juce::jmax (fillet, juce::jmin (w, h) * 0.055f));
                 break;
             }
 
             case fr::PlanShape::polygon:
             {
-                // Catalog: irregular pentagon, flat base, peak at centre back.
-                p.startNewSubPath (l + w * 0.16f, b);
-                p.lineTo (r - w * 0.16f, b);
-                p.lineTo (r, t + h * 0.40f);
-                p.lineTo (cx, t);
-                p.lineTo (l, t + h * 0.40f);
-                p.closeSubPath();
+                const juce::Point<float> v[] = {
+                    { l + w * 0.16f, b },
+                    { r - w * 0.16f, b },
+                    { r, t + h * 0.40f },
+                    { cx, t },
+                    { l, t + h * 0.40f }
+                };
+                addFilletedClosed (p, v, 5, juce::jmax (fillet, juce::jmin (w, h) * 0.05f));
                 break;
             }
 
             case fr::PlanShape::horseshoe:
             {
-                // Catalog: semicircle bowl + short sides + wide U / stage at bottom.
-                const float open = w * 0.56f;
+                const float open = w * 0.52f;
+                const float lip = h * 0.11f;
                 p.startNewSubPath (cx - open * 0.5f, b);
-                p.lineTo (l + w * 0.10f, b - h * 0.10f);
-                p.lineTo (l + w * 0.10f, t + h * 0.40f);
-                p.addCentredArc (cx, t + h * 0.40f, w * 0.40f, h * 0.36f, 0.0f,
-                                 juce::MathConstants<float>::pi,
-                                 juce::MathConstants<float>::twoPi, false);
-                p.lineTo (r - w * 0.10f, t + h * 0.40f);
-                p.lineTo (r - w * 0.10f, b - h * 0.10f);
-                p.lineTo (cx + open * 0.5f, b);
+                p.quadraticTo (cx - open * 0.38f, b - lip * 0.25f,
+                               l + w * 0.11f, b - lip);
+                p.lineTo (l + w * 0.10f, t + h * 0.44f);
+                p.cubicTo (l + w * 0.08f, t + h * 0.16f,
+                           cx - w * 0.40f, t + h * 0.01f,
+                           cx, t);
+                p.cubicTo (cx + w * 0.40f, t + h * 0.01f,
+                           r - w * 0.08f, t + h * 0.16f,
+                           r - w * 0.10f, t + h * 0.44f);
+                p.lineTo (r - w * 0.11f, b - lip);
+                p.quadraticTo (cx + open * 0.38f, b - lip * 0.25f,
+                               cx + open * 0.5f, b);
                 p.closeSubPath();
                 break;
             }
@@ -141,6 +191,11 @@ namespace PlanLook
         }
 
         return p;
+    }
+
+    inline float wallInset (juce::Rectangle<float> box)
+    {
+        return juce::jlimit (2.2f, 3.6f, juce::jmin (box.getWidth(), box.getHeight()) * 0.055f);
     }
 
     inline juce::Rectangle<float> stageRect (juce::Rectangle<float> box)
@@ -222,16 +277,37 @@ namespace PlanLook
             return;
         }
 
-        // Shoe-box / corridor / ellipse / L / polygon: grid + centre crosshair, no Fan arcs.
+        // Non-arc rooms: grid / axes / polyline only — never Fan concentric stacks.
+        if (shape == fr::PlanShape::corridor)
+        {
+            juce::Path aisle;
+            aisle.startNewSubPath (box.getX() + 6.0f, box.getCentreY());
+            aisle.lineTo (box.getRight() - 6.0f, box.getCentreY());
+            dashedStroke (g, aisle, teal.withMultipliedAlpha (0.85f), dashStroke);
+            return;
+        }
+
         paintCentreAxes (g, box);
+
+        if (shape == fr::PlanShape::shoeBox)
+        {
+            const float y0 = box.getY() + box.getHeight() * 0.22f;
+            const float y1 = box.getY() + box.getHeight() * 0.62f;
+            for (int i = 0; i < 3; ++i)
+            {
+                juce::Path row;
+                const float y = y0 + (y1 - y0) * (float) i / 2.0f;
+                row.startNewSubPath (box.getX() + box.getWidth() * 0.10f, y);
+                row.lineTo (box.getRight() - box.getWidth() * 0.10f, y);
+                dashedStroke (g, row, teal.withMultipliedAlpha (0.65f), dashStroke);
+            }
+            return;
+        }
 
         if (shape == fr::PlanShape::lShape || shape == fr::PlanShape::polygon)
         {
-            juce::Path row;
-            const float y = box.getY() + box.getHeight() * 0.38f;
-            row.startNewSubPath (box.getX() + box.getWidth() * 0.12f, y);
-            row.lineTo (box.getRight() - box.getWidth() * 0.12f, y);
-            dashedStroke (g, row, teal.withMultipliedAlpha (0.70f), dashStroke);
+            auto inset = boundaryPath (shape, box.reduced (wallInset (box) * 2.4f));
+            dashedStroke (g, inset, teal.withMultipliedAlpha (0.70f), dashStroke);
         }
     }
 

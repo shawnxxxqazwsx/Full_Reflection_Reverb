@@ -75,11 +75,12 @@ void RoomPlanComponent::paint (juce::Graphics& g)
                                                      juce::roundToInt (read (IDs::planShape)));
     auto bound = PlanLook::boundaryPath (shape, map.box);
 
+    g.setColour (PlanLook::gold.withMultipliedAlpha (0.070f));
+    g.fillPath (bound);
+
     {
         juce::Graphics::ScopedSaveState clip (g);
         g.reduceClipRegion (bound);
-        g.setColour (PlanLook::gold.withMultipliedAlpha (0.045f));
-        g.fillPath (bound);
         PlanLook::paintGuides (g, shape, map.box);
     }
 
@@ -87,6 +88,15 @@ void RoomPlanComponent::paint (juce::Graphics& g)
     g.strokePath (bound, juce::PathStrokeType (PlanLook::boundary,
                                                juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
+    const float inset = PlanLook::wallInset (map.box);
+    if (map.box.getWidth() > inset * 4.0f && map.box.getHeight() > inset * 4.0f)
+    {
+        auto inner = PlanLook::boundaryPath (shape, map.box.reduced (inset));
+        g.setColour (PlanLook::gold.withMultipliedAlpha (0.78f));
+        g.strokePath (inner, juce::PathStrokeType (PlanLook::hairline,
+                                                   juce::PathStrokeType::curved,
+                                                   juce::PathStrokeType::rounded));
+    }
 
     PlanLook::paintStage (g, map.box);
     PlanLook::paintBoundingBox (g, map.box);
