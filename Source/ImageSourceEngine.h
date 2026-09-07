@@ -15,6 +15,18 @@ struct Vec3
     float z = 0.0f;
 };
 
+/** Shoe-box faces: X=0 Left, X=Lx Right, Y=0 Front, Y=Ly Back, Z=0 Floor, Z=Lz Ceiling. */
+enum class WallFace : int
+{
+    Left = 0,
+    Right,
+    Front,
+    Back,
+    Floor,
+    Ceiling,
+    Count
+};
+
 struct IsmConfig
 {
     float lx = 6.0f;
@@ -23,12 +35,15 @@ struct IsmConfig
     Vec3  src { 2.0f, 1.5f, 1.6f };
     Vec3  lis { 4.5f, 2.8f, 1.6f };
     int   order = 3;
-    float beta = 0.98f;
+    float beta = 0.98f; // global fallback; copied onto all faces unless perWallExplicit
+    std::array<float, (int) WallFace::Count> wallBeta {{ 0.98f, 0.98f, 0.98f, 0.98f, 0.98f, 0.98f }};
+    bool  perWallExplicit = false;
     bool  randomize = true;
     uint32_t seed = 0xA341B0u;
     float earSeparation = 0.175f;
     float speedOfSound = kSpeedOfSound;
     float airAbsorption = 0.0012f;
+    float rt60 = 2.5f; // used only for EDR handoff gain
     float sampleRate = 48000.0f;
     bool  includeDirect = false;
     bool  applyMakeup = true; // plugin level; tests can disable for Habets gain check
@@ -43,7 +58,10 @@ struct IsmTap
     float delaySeconds = 0.0f; // mean L/R, for tests / handoff
     float gainL = 0.0f;
     float gainR = 0.0f;
+    float airPoleL = 0.0f; // 0 = bypass (unity DC)
+    float airPoleR = 0.0f;
     int   order = 0;
+    float betaProd = 1.0f; // Habets per-wall product, for tests
 };
 
 struct IsmBuildResult
@@ -54,8 +72,9 @@ struct IsmBuildResult
     int   count = 0;
     float maxDelaySeconds = 0.0f;
     float energy = 0.0f;
-    float lateHandoffSeconds = 0.0f;
+    float lateHandoffSeconds = 0.0f; // tMix, 50–80 ms (FDN target onset)
     float lateHandoffGain = 0.0f;
+    float handoffBandEnergy = 0.0f; // pre-fade ISM energy in the crossover window
 };
 
 /** Allen–Berkley shoe-box image source engine (early reflections only). */
@@ -72,6 +91,7 @@ public:
     [[nodiscard]] int activeTapCount() const noexcept;
     [[nodiscard]] float publishedHandoffSeconds() const noexcept;
     [[nodiscard]] float publishedHandoffGain() const noexcept;
+    [[nodiscard]] float publishedHandoffBandEnergy() const noexcept;
 
 private:
     static constexpr int kBanks = 2;
@@ -82,9 +102,12 @@ private:
     float sampleRate_ = 48000.0f;
 
     IsmBuildResult banks_[kBanks];
+    std::array<float, IsmBuildResult::kMaxTaps> airStateL_ {};
+    std::array<float, IsmBuildResult::kMaxTaps> airStateR_ {};
     std::atomic<int> publishedIndex_ { 0 };
     std::atomic<uint32_t> publishedGen_ { 0 };
     std::atomic<uint32_t> audioGen_ { 0 };
+    uint32_t lastAirGen_ = 0;
     int writeBank_ = 1;
 };
 

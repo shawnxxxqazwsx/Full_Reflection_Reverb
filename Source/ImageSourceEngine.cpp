@@ -37,6 +37,15 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     cfg.speedOfSound = clampf (cfg.speedOfSound, 300.0f, 400.0f);
     cfg.sampleRate = clampf (cfg.sampleRate, 22050.0f, 192000.0f);
     cfg.airAbsorption = clampf (cfg.airAbsorption, 0.0f, 0.02f);
+    cfg.rt60 = clampf (cfg.rt60, 0.15f, 12.0f);
+
+    if (! cfg.perWallExplicit)
+    {
+        for (auto& b : cfg.wallBeta)
+            b = cfg.beta;
+    }
+    for (auto& b : cfg.wallBeta)
+        b = clampf (b, 0.50f, 0.999f);
 
     const float margin = 0.05f;
     cfg.src = clampInside (cfg.src, cfg.lx, cfg.ly, cfg.lz, margin);
@@ -97,21 +106,26 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                             const float rL = std::max (0.05f, dist3 (ix, iy, iz, earLx, cfg.lis.y, cfg.lis.z));
                             const float rR = std::max (0.05f, dist3 (ix, iy, iz, earRx, cfg.lis.y, cfg.lis.z));
 
-                            // Habets / Allen–Berkley per-wall product (equal β on all six faces).
-                            const float betaProd = std::pow (cfg.beta, (float) hitsX0)
-                                                 * std::pow (cfg.beta, (float) hitsXL)
-                                                 * std::pow (cfg.beta, (float) hitsY0)
-                                                 * std::pow (cfg.beta, (float) hitsYW)
-                                                 * std::pow (cfg.beta, (float) hitsZ0)
-                                                 * std::pow (cfg.beta, (float) hitsZH);
-                            const float airL = std::exp (-cfg.airAbsorption * rL);
-                            const float airR = std::exp (-cfg.airAbsorption * rR);
+                            // Habets / Allen–Berkley per-wall product (face β^hits).
+                            const float betaProd = std::pow (cfg.wallBeta[(int) WallFace::Left],     (float) hitsX0)
+                                                 * std::pow (cfg.wallBeta[(int) WallFace::Right],    (float) hitsXL)
+                                                 * std::pow (cfg.wallBeta[(int) WallFace::Front],    (float) hitsY0)
+                                                 * std::pow (cfg.wallBeta[(int) WallFace::Back],     (float) hitsYW)
+                                                 * std::pow (cfg.wallBeta[(int) WallFace::Floor],    (float) hitsZ0)
+                                                 * std::pow (cfg.wallBeta[(int) WallFace::Ceiling],  (float) hitsZH);
+                            // Mild LF residual (replacement for broadband e^{-α r}); HF via per-path one-pole.
+                            const float alphaLf = 0.20f * cfg.airAbsorption;
+                            const float airL = std::exp (-alphaLf * rL);
+                            const float airR = std::exp (-alphaLf * rR);
 
                             IsmTap tap;
                             tap.order = order;
+                            tap.betaProd = betaProd;
                             tap.delaySeconds = 0.5f * (rL + rR) / c;
                             packLagrange3 (std::max (1.0f, (rL / c) * fs), tap.delayIntL, tap.hL);
                             packLagrange3 (std::max (1.0f, (rR / c) * fs), tap.delayIntR, tap.hR);
+                            tap.airPoleL = airPoleFromDistance (rL, fs, cfg.airAbsorption);
+                            tap.airPoleR = airPoleFromDistance (rR, fs, cfg.airAbsorption);
                             tap.gainL = betaProd * airL * inv4pi / rL;
                             tap.gainR = betaProd * airR * inv4pi / rR;
 
@@ -187,22 +201,52 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
         }
     }
 
-    // Early→late split ~50–80 ms with a 12 ms equal-power crossfade (cos).
-    const float tMix = clampf (0.050f + 0.30f * std::min (tMax, 0.10f), 0.050f, 0.080f);
-    const float fade = 0.012f;
+    // Early→late split stays in 50–80 ms. Pick tMix from discrete EDR
+    // (remaining tap energy), then apply a 16 ms equal-power fade.
+    constexpr float kBin = 0.004f;
+    constexpr int kBins = 32; // 0–128 ms
+    float binE[kBins] {};
+    for (int i = 0; i < nTaps; ++i)
+    {
+        const auto& t = scratch[(size_t) i];
+        const int b = clampi ((int) (t.delaySeconds / kBin), 0, kBins - 1);
+        binE[b] += t.gainL * t.gainL + t.gainR * t.gainR;
+    }
+
+    float remaining[kBins + 1] {};
+    for (int b = kBins - 1; b >= 0; --b)
+        remaining[b] = remaining[b + 1] + binE[b];
+
+    const float eTot = remaining[0] + 1.0e-12f;
+    const int bLo = (int) (0.050f / kBin);
+    const int bHi = (int) (0.080f / kBin);
+    float tMix = 0.080f;
+    for (int b = bLo; b <= bHi; ++b)
+    {
+        if (remaining[b] / eTot <= 0.45f)
+        {
+            tMix = (float) b * kBin;
+            break;
+        }
+    }
+    tMix = clampf (tMix, 0.050f, 0.080f);
+
+    const float fade = 0.016f;
     const float fade0 = tMix - 0.5f * fade;
-    float fadeEnergy = 0.0f;
+    const float fade1 = tMix + 0.5f * fade;
+    float bandEnergy = 0.0f;
 
     int kept = 0;
     for (int i = 0; i < nTaps; ++i)
     {
         auto tap = scratch[(size_t) i];
+        if (tap.delaySeconds >= fade0 && tap.delaySeconds <= fade1)
+            bandEnergy += tap.gainL * tap.gainL + tap.gainR * tap.gainR;
+
         const float x = clampf ((tap.delaySeconds - fade0) / fade, 0.0f, 1.0f);
         const float w = std::cos (x * kPi * 0.5f);
         tap.gainL *= w;
         tap.gainR *= w;
-        if (x > 0.0f && x < 1.0f)
-            fadeEnergy += tap.gainL * tap.gainL + tap.gainR * tap.gainR;
         if (w < 0.02f)
             continue;
         scratch[(size_t) kept] = tap;
@@ -214,12 +258,9 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     out.taps = scratch;
     out.maxDelaySeconds = tMax;
     out.energy = energy;
-    out.lateHandoffSeconds = fade0;
-
-    // Match EDR at t_mix: pressure ~ 10^(-3 t / T60); use fade-window energy as the local envelope.
-    const float decay = std::pow (10.0f, -3.0f * tMix / 2.5f);
-    out.lateHandoffGain = clampf (0.14f * decay + 0.35f * std::sqrt (fadeEnergy + 1.0e-8f),
-                                 0.06f, 0.55f);
+    out.lateHandoffSeconds = tMix;
+    out.handoffBandEnergy = bandEnergy;
+    out.lateHandoffGain = handoffGainFromEdr (tMix, bandEnergy, cfg.rt60);
     return out;
 }
 
@@ -235,6 +276,9 @@ void ImageSourceEngine::prepare (double sampleRate, float maxDelaySeconds)
     publishedIndex_.store (0, std::memory_order_relaxed);
     publishedGen_.store (0, std::memory_order_relaxed);
     audioGen_.store (0, std::memory_order_relaxed);
+    lastAirGen_ = 0;
+    airStateL_.fill (0.0f);
+    airStateR_.fill (0.0f);
     writeBank_ = 1;
 }
 
@@ -242,6 +286,8 @@ void ImageSourceEngine::reset() noexcept
 {
     std::fill (delay_.begin(), delay_.end(), 0.0f);
     writePos_ = 0;
+    airStateL_.fill (0.0f);
+    airStateR_.fill (0.0f);
 }
 
 void ImageSourceEngine::publish (const IsmBuildResult& built) noexcept
@@ -266,7 +312,15 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR, int 
 
     const int idx = publishedIndex_.load (std::memory_order_acquire);
     const auto& bank = banks_[idx];
-    audioGen_.store (publishedGen_.load (std::memory_order_acquire), std::memory_order_release);
+    const uint32_t gen = publishedGen_.load (std::memory_order_acquire);
+    audioGen_.store (gen, std::memory_order_release);
+
+    if (gen != lastAirGen_)
+    {
+        airStateL_.fill (0.0f);
+        airStateR_.fill (0.0f);
+        lastAirGen_ = gen;
+    }
 
     float* buf = delay_.data();
     const int mask = delayMask_;
@@ -286,8 +340,26 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR, int 
             const auto& tap = bank.taps[(size_t) t];
             const int dL = clampi (tap.delayIntL, 1, (int) maxDelay - 2);
             const int dR = clampi (tap.delayIntR, 1, (int) maxDelay - 2);
-            accL += applyLagrange3 (buf, mask, w, dL, tap.hL) * tap.gainL;
-            accR += applyLagrange3 (buf, mask, w, dR, tap.hR) * tap.gainR;
+            float xL = applyLagrange3 (buf, mask, w, dL, tap.hL);
+            float xR = applyLagrange3 (buf, mask, w, dR, tap.hR);
+
+            const float gL = tap.airPoleL;
+            if (gL > 1.0e-6f)
+            {
+                float& s = airStateL_[(size_t) t];
+                s += (1.0f - gL) * (xL - s);
+                xL = s;
+            }
+            const float gR = tap.airPoleR;
+            if (gR > 1.0e-6f)
+            {
+                float& s = airStateR_[(size_t) t];
+                s += (1.0f - gR) * (xR - s);
+                xR = s;
+            }
+
+            accL += xL * tap.gainL;
+            accR += xR * tap.gainR;
         }
 
         outL[n] = accL;
@@ -314,6 +386,12 @@ float ImageSourceEngine::publishedHandoffGain() const noexcept
 {
     const int idx = publishedIndex_.load (std::memory_order_acquire);
     return banks_[idx].lateHandoffGain;
+}
+
+float ImageSourceEngine::publishedHandoffBandEnergy() const noexcept
+{
+    const int idx = publishedIndex_.load (std::memory_order_acquire);
+    return banks_[idx].handoffBandEnergy;
 }
 
 } // namespace fr

@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "RoomSizePresets.h"
 
 namespace
 {
@@ -30,6 +31,15 @@ FullReflectionReverbEditor::Look::Look()
     setColour (juce::ToggleButton::textColourId, kText);
     setColour (juce::ToggleButton::tickColourId, kGold);
     setColour (juce::ToggleButton::tickDisabledColourId, kMuted);
+    setColour (juce::ComboBox::backgroundColourId, kPanel2);
+    setColour (juce::ComboBox::textColourId, kText);
+    setColour (juce::ComboBox::outlineColourId, kLine);
+    setColour (juce::ComboBox::arrowColourId, kGold);
+    setColour (juce::ComboBox::focusedOutlineColourId, kGold);
+    setColour (juce::PopupMenu::backgroundColourId, kPanel);
+    setColour (juce::PopupMenu::textColourId, kText);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, kGold.withMultipliedAlpha (0.28f));
+    setColour (juce::PopupMenu::highlightedTextColourId, kText);
 }
 
 void FullReflectionReverbEditor::Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
@@ -149,6 +159,26 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
     add (hfDamp_, IDs::hfDamping, "HF Damp", 2);
     add (outGain_, IDs::outputGain, "Output", 1);
 
+    sizeLabel_.setText ("Size", juce::dontSendNotification);
+    sizeLabel_.setJustificationType (juce::Justification::centredLeft);
+    sizeLabel_.setMinimumHorizontalScale (0.80f);
+    sizeLabel_.setLookAndFeel (&look_);
+    addAndMakeVisible (sizeLabel_);
+
+    sizeBox_.setLookAndFeel (&look_);
+    sizeBox_.setTextWhenNothingSelected ("Size");
+    for (int i = 0; i < fr::kNumRoomSizePresets; ++i)
+        sizeBox_.addItem (fr::kRoomSizePresets[i].displayName, i + 1);
+    const int studio = fr::indexOfRoomSizePreset ("studioLive");
+    sizeBox_.setSelectedId (studio >= 0 ? studio + 1 : 4, juce::dontSendNotification);
+    sizeBox_.onChange = [this]
+    {
+        const int id = sizeBox_.getSelectedId();
+        if (id >= 1 && id <= fr::kNumRoomSizePresets)
+            proc_.applyRoomSizePreset (id - 1);
+    };
+    addAndMakeVisible (sizeBox_);
+
     randomize_.setLookAndFeel (&look_);
     bypass_.setLookAndFeel (&look_);
     addAndMakeVisible (randomize_);
@@ -211,6 +241,10 @@ void FullReflectionReverbEditor::resized()
         k.title.setBounds (t);
         k.slider.setBounds (cell.reduced (2, 0));
     };
+
+    // Room panel header: painted "Room" on the left, Size combo on the right.
+    sizeLabel_.setBounds (70, 94, 32, 22);
+    sizeBox_.setBounds (102, 94, 190, 22);
 
     place (roomW_, { 28, 122, 86, 118 });
     place (roomD_, { 118, 122, 86, 118 });

@@ -41,6 +41,9 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
+    /** Factory Size preset → existing APVTS IDs (host-notifying). No new param IDs. */
+    void applyRoomSizePreset (int index);
+
 private:
     void parameterChanged (const juce::String& parameterID, float newValue) override;
     void handleAsyncUpdate() override;

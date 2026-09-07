@@ -148,9 +148,16 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
     audioGen_.store (publishedGen_.load (std::memory_order_acquire), std::memory_order_release);
 
     const float fs = cfg_.sampleRate;
-    const float extraDelay = (cfg_.predelaySeconds + cfg_.handoffSeconds) * fs;
+    // Align first late energy with the ISM join: onset = predelay + handoff,
+    // minus the shortest FDN line (otherwise the tank adds ~28 ms and hollows the join).
+    int minLen = length_[0];
+    for (int i = 1; i < kLines; ++i)
+        minLen = std::min (minLen, length_[i]);
+    const float minLineSec = (float) std::max (1, minLen) / fs;
+    const float targetOnset = cfg_.predelaySeconds + cfg_.handoffSeconds;
+    const float predSec = clampf (targetOnset - minLineSec, 1.0f / fs, 0.70f);
     const float maxPred = (float) predMask_ - 4.0f;
-    const float predDelay = clampf (extraDelay, 1.0f, maxPred);
+    const float predDelay = clampf (predSec * fs, 1.0f, maxPred);
     const float inS = inputScale_;
     const float hadamardScale = 0.25f; // 1/sqrt(16) — unitary Hadamard
 

@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "RoomSizePresets.h"
 
 namespace
 {
@@ -7,7 +8,9 @@ namespace
         IDs::roomWidth, IDs::roomDepth, IDs::roomHeight,
         IDs::srcX, IDs::srcY, IDs::srcZ,
         IDs::lisX, IDs::lisY, IDs::lisZ,
-        IDs::ismOrder, IDs::wallBeta, IDs::randomizeIsm
+        IDs::ismOrder, IDs::wallBeta, IDs::randomizeIsm,
+        IDs::wallBetaL, IDs::wallBetaR, IDs::wallBetaF, IDs::wallBetaB,
+        IDs::wallBetaFloor, IDs::wallBetaCeil, IDs::airAbsorption
     };
 
     constexpr const char* kLateIds[] = {
@@ -60,12 +63,26 @@ fr::IsmConfig FullReflectionReverbProcessor::currentIsmConfig() const
     c.lis = { readParam (IDs::lisX), readParam (IDs::lisY), readParam (IDs::lisZ) };
     c.order = juce::roundToInt (readParam (IDs::ismOrder));
     c.beta = readParam (IDs::wallBeta);
+    c.perWallExplicit = true;
+    constexpr float kDefaultBeta = 0.98f;
+    const float global = readParam (IDs::wallBeta);
+    auto faceBeta = [this, global] (const char* id) -> float
+    {
+        return fr::clampf (global * (readParam (id) / kDefaultBeta), 0.50f, 0.999f);
+    };
+    c.wallBeta[(int) fr::WallFace::Left]    = faceBeta (IDs::wallBetaL);
+    c.wallBeta[(int) fr::WallFace::Right]   = faceBeta (IDs::wallBetaR);
+    c.wallBeta[(int) fr::WallFace::Front]   = faceBeta (IDs::wallBetaF);
+    c.wallBeta[(int) fr::WallFace::Back]    = faceBeta (IDs::wallBetaB);
+    c.wallBeta[(int) fr::WallFace::Floor]   = faceBeta (IDs::wallBetaFloor);
+    c.wallBeta[(int) fr::WallFace::Ceiling] = faceBeta (IDs::wallBetaCeil);
     c.randomize = readParam (IDs::randomizeIsm) >= 0.5f;
     c.sampleRate = (float) sampleRate_;
     c.includeDirect = false;
     c.earSeparation = 0.175f;
     c.speedOfSound = fr::kSpeedOfSound;
-    c.airAbsorption = 0.0012f;
+    c.airAbsorption = readParam (IDs::airAbsorption);
+    c.rt60 = readParam (IDs::rt60);
     return c;
 }
 
@@ -80,6 +97,19 @@ fr::FdnConfig FullReflectionReverbProcessor::currentFdnConfig (float handoffSec,
     c.handoffGain = handoffGain;
     c.roomMean = (readParam (IDs::roomWidth) + readParam (IDs::roomDepth) + readParam (IDs::roomHeight)) / 3.0f;
     return c;
+}
+
+void FullReflectionReverbProcessor::applyRoomSizePreset (int index)
+{
+    fr::applyRoomSizePreset (index, [this] (const char* id, float value)
+    {
+        auto* p = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (id));
+        if (p == nullptr)
+            return;
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->convertTo0to1 (value));
+        p->endChangeGesture();
+    });
 }
 
 void FullReflectionReverbProcessor::clampPositionsToRoom()
@@ -119,16 +149,15 @@ void FullReflectionReverbProcessor::rebuildEarly() noexcept
     ism_.publish (built);
 
     auto fdnCfg = currentFdnConfig (built.lateHandoffSeconds, built.lateHandoffGain);
-    const float rt = fr::clampf (fdnCfg.rt60, 0.3f, 8.0f);
-    fdnCfg.handoffGain *= fr::clampf (0.70f + 0.18f * (rt / 2.5f), 0.5f, 1.4f);
     fdn_.applyRoomScale (fdnCfg);
 }
 
 void FullReflectionReverbProcessor::applyLateConfig() noexcept
 {
-    auto fdnCfg = currentFdnConfig (ism_.publishedHandoffSeconds(), ism_.publishedHandoffGain());
-    const float rt = fr::clampf (fdnCfg.rt60, 0.3f, 8.0f);
-    fdnCfg.handoffGain *= fr::clampf (0.70f + 0.18f * (rt / 2.5f), 0.5f, 1.4f);
+    const float tMix = ism_.publishedHandoffSeconds();
+    const float gain = fr::handoffGainFromEdr (tMix, ism_.publishedHandoffBandEnergy(),
+                                              readParam (IDs::rt60));
+    auto fdnCfg = currentFdnConfig (tMix, gain);
     fdn_.setConfig (fdnCfg); // no allocation — safe on the audio thread
 }
 

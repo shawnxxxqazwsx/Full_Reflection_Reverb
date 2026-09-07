@@ -99,4 +99,32 @@ inline float dbToGain (float db) noexcept
     return std::pow (10.0f, db * 0.05f);
 }
 
+/** Distance-dependent one-pole coefficient for air absorption.
+    Returns g in y = (1-g) x + g y_prev. g→0 is transparent (high fc).
+    airAbsorption == 0 ⇒ 0 (bypass, Habets amplitude unchanged). */
+inline float airPoleFromDistance (float distanceM, float sampleRate, float airAbsorption) noexcept
+{
+    if (airAbsorption <= 1.0e-8f)
+        return 0.0f;
+
+    const float r = std::max (0.0f, distanceM);
+    const float fs = std::max (1.0f, sampleRate);
+    // Mild ISO-9613-ish tilt: farther / stronger α → lower cutoff.
+    const float fc = clampf (18000.0f / (1.0f + 90.0f * airAbsorption * r), 600.0f, 18000.0f);
+    return std::exp (-kTwoPi * fc / fs);
+}
+
+/** EDR-style late gain at the early→late join. bandEnergy is pre-fade
+    ISM pressure² in the crossover window; rt60 is the FDN T60. */
+inline float handoffGainFromEdr (float tMixSeconds, float bandEnergy, float rt60) noexcept
+{
+    const float t = clampf (tMixSeconds, 0.020f, 0.20f);
+    const float t60 = clampf (rt60, 0.15f, 12.0f);
+    const float pTheory = std::pow (10.0f, -3.0f * t / t60);
+    const float pRms = std::sqrt (std::max (bandEnergy, 0.0f) + 1.0e-12f);
+    // Blend theoretical decay (floor — avoids a hollow join when the
+    // window is sparse) with measured ISM envelope (ceiling — avoids boom).
+    return clampf (0.18f * pTheory + 0.20f * pRms, 0.08f, 0.50f);
+}
+
 } // namespace fr

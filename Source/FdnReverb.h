@@ -14,7 +14,7 @@ struct FdnConfig
     float rt60 = 2.5f;
     float hfDamping = 0.35f;     // 0 bright … 1 dark
     float predelaySeconds = 0.008f;
-    float handoffSeconds = 0.035f;
+    float handoffSeconds = 0.065f; // desired FDN onset before user predelay (ISM tMix)
     float handoffGain = 0.2f;
     float roomMean = (6.0f + 4.0f + 3.0f) / 3.0f;
 };

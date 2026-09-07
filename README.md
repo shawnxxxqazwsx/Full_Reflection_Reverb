@@ -24,7 +24,7 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
    = \bigl((1-2p)x_s + 2l L_x,\; (1-2q)y_s + 2m L_y,\; (1-2r)z_s + 2n L_z\bigr)
    \]
 
-   各墙命中次数为 \(|l-p|,|l|,|m-q|,|m|,|n-r|,|n|\)，阶数 \(N\) 为其和（默认 3，范围 2–5）。幅度 \(A = \beta^{\text{hits}} / (4\pi r)\)，延迟 \(r/c\)（\(c \approx 343\,\mathrm{m/s}\)）。分数延迟为 **3 阶 Lagrange**。空气吸收为轻度指数衰减 \(\mathrm{e}^{-\alpha r}\)。立体声：听者左右耳偏移（ITD / ILD）。早后期在约 50–80 ms 等功率交叉。
+   各墙命中次数为 \(|l-p|,|l|,|m-q|,|m|,|n-r|,|n|\)，阶数 \(N\) 为其和（默认 3，范围 2–5）。幅度按 **Habets 每墙连乘**：\(A = \beta_L^{n_{x0}}\beta_R^{n_{xL}}\beta_F^{n_{y0}}\beta_B^{n_{yW}}\beta_{\mathrm{fl}}^{n_{z0}}\beta_{\mathrm{c}}^{n_{zH}} / (4\pi r)\)，延迟 \(r/c\)（\(c \approx 343\,\mathrm{m/s}\)）。分数延迟为 **3 阶 Lagrange**。空气吸收改为路径相关一阶低通（远路径更暗），另留很轻的低频 \(\mathrm{e}^{-0.2\alpha r}\)；\(\alpha=0\) 时滤波器旁路，Habets 幅度不变。立体声：听者左右耳偏移（ITD / ILD）。早后期在约 **50–80 ms** 用 16 ms 等功率交叉，交接增益按窗口内 ISM 能量与 \(10^{-3t/T_{60}}\) 混合（EDR）；FDN 最短线从目标 onset 里扣掉，避免空一段。
 
 2. **后期 · Jot FDN**  
    16 条延迟线，**Hadamard** 酉反馈。逐线增益  
@@ -112,7 +112,10 @@ cmake --build build-tests -j
 | Room W / D / H | 6 / 4 / 3 m | 鞋盒尺寸（非立方） |
 | Source / Listener XYZ | 2, 1.5, 1.6 / 4.5, 2.8, 1.6 m | 声源与听者；房间缩小后会钳回墙内 5 cm |
 | ISM order N | 3 | 2–5 |
-| Wall β | 0.98 | 近镜面反射 |
+| **Size**（Room 面板） | Studio Live ★ | 12 个非立方鞋盒工厂预设，只写房间/坐标/β/RT60 |
+| Wall β | 0.98 | 近镜面反射；六面默认跟它走 |
+| Wall Beta Left/Right/Front/Back/Floor/Ceiling | 0.98 | 每墙相对 trim（无编辑器旋钮，宿主可自动化） |
+| Air Absorption | 0.0012 /m | ISM 路径空气吸收强度（隐藏参数） |
 | RT60 | 2.5 s | 后期 FDN 混响时间 |
 | Early/Late mix | 0.42 | 0 = 仅早期，1 = 仅后期 |
 | Dry/Wet | **30%** | 干湿比 |
@@ -122,6 +125,25 @@ cmake --build build-tests -j
 | Bypass / Output gain | off / 0 dB | 旁通与输出 |
 
 宿主自动化列表与插件 GUI 内的控件文字均为 **英文**（Room Width、ISM Order、Dry/Wet…），避免 VST3/AU 及部分 Mac 字体把中文显示成乱码。文档里仍可用中文产品名「全反射混响」。
+
+**Size 预设**（只改 `roomWidth/Depth/Height`、`src/lis XYZ`、`wallBeta`、`rt60`；**不改** `ismOrder`、`randomizeIsm`（建议保持 On）、`earlyLateMix`、`dryWet`、`preDelay`、`hfDamping`、`outputGain`、`bypass`）。近镜面组标 ★。弯曲墙 / Fan Hall 几何是 **Phase 2**，本版本仍是鞋盒 ISM。
+
+| 菜单 | W×D×H | β | RT60 |
+|------|-------|---|------|
+| Vocal Booth | 2.4×2.0×2.3 | 0.88 | 0.35 |
+| Iso Booth | 2.6×2.1×2.4 | 0.90 | 0.45 |
+| Control Room | 5.5×4.2×2.8 | 0.92 | 0.55 |
+| Studio Live ★ | 6.0×4.0×3.0 | 0.98 | 2.50 |
+| Tracking Room ★ | 8.0×6.5×3.5 | 0.97 | 1.80 |
+| Scoring Stage ★ | 14.0×11.0×8.0 | 0.96 | 2.20 |
+| Concert Hall ★ | 18.0×12.0×10.0 | 0.95 | 2.80 |
+| Cathedral-ish ★ | 20.0×14.0×12.0 | 0.985 | 4.50 |
+| Corridor | 12.0×2.4×2.6 | 0.94 | 1.20 |
+| Bathroom-ish ★ | 3.2×2.2×2.5 | 0.99 | 1.10 |
+| Garage | 7.0×5.0×2.5 | 0.93 | 0.90 |
+| Chamber ★ | 4.5×3.2×3.8 | 0.975 | 1.60 |
+
+`wallBeta` 仍是编辑器上的总控：每面 \(\beta_i = \texttt{wallBeta}\times(\texttt{wallBetaFace}_i/0.98)\)。六面默认 0.98 时，拉 Wall Beta 等于六面一起变。
 
 实时线程：`processBlock` 不分配内存。ISM 抽头在消息线程重建，经双缓冲 + 代数握手再交给音频线程。
 
@@ -144,18 +166,19 @@ The hybrid split is intentional:
 **Early — Allen–Berkley ISM**
 
 - Source / listener positions, room `Lx, Ly, Lz` in metres.
-- Image lattice with per-wall hit counts; amplitude \(A = \beta_{\mathrm{product}} / (4\pi r)\); delay \(r / c\) with \(c \approx 343\).
+- Image lattice with **per-wall** hit counts; amplitude \(A = \beta_{\mathrm{product}} / (4\pi r)\) using the six face coefficients (Left/Right/Front/Back/Floor/Ceiling). `wallBeta` remains the editor-facing global; each hidden face param is a trim about 0.98: \(\beta_i = \texttt{wallBeta}\times(\texttt{face}_i/0.98)\).
 - Order \(N = 2\ldots 5\) (default 3). Direct sound is left on the dry path.
 - Fractional delay: 3rd-order **Lagrange**, integer+weights packed on geometry commit.
-- Mild air absorption \(\exp(-\alpha r)\).
+- Frequency-dependent air: per-path one-pole (farther → darker) plus a mild LF \(\exp(-0.2\alpha r)\). `airAbsorption` (default 0.0012 /m) is host-automatable and hidden from the editor. \(\alpha=0\) bypasses the poles so Habets gains stay exact.
 - Stereo: ±8.75 cm ear offset (ITD + 1/r ILD). Source/listener are clamped 5 cm inside the box when the room shrinks.
 - Anti sweeping-echo: **non-cubic default 6×4×3 m** and **Randomized ISM** (deterministic position/delay jitter), toggle **default ON**.
+- Factory **Size** combo (Room panel): 12 non-cubic presets. Writes only room / positions / `wallBeta` / `rt60`. Fan Hall / curved walls are **Phase 2** (still shoe-box ISM).
 
 **Late — Jot FDN**
 
 - 16 delay lines, **Hadamard** unitary feedback.
 - \(g_i = 10^{-3 m_i / (T_{60} f_s)}\) plus one-pole HF damping.
-- Input pre-delay + 50–80 ms early→late handoff (12 ms equal-power fade, gain matched near the crossover).
+- Input pre-delay + **50–80 ms** early→late handoff. `tMix` is the first 4 ms EDR bin in that window whose remaining ISM energy drops to ≤45% of the total (else 80 ms). 16 ms equal-power cosine fade; FDN gain blends \(10^{-3 t_{\mathrm{mix}}/T_{60}}\) with the **pre-fade** window energy. The FDN predelay is `predelay + tMix − minLine` so the shortest tank line lands on the join instead of ~28 ms late.
 
 ### Sweeping echo
 
@@ -212,7 +235,9 @@ cmake --build build-tests -j
 
 ### Parameters
 
-See the Chinese table above. Defaults: **6×4×3 m**, **β = 0.98**, **order 3**, **RT60 = 2.5 s**, **wet = 30%**, **Randomize ISM on**.
+See the Chinese table above. Defaults: **6×4×3 m** (Size = Studio Live ★), **β = 0.98**, **order 3**, **RT60 = 2.5 s**, **wet = 30%**, **Randomize ISM on**.
+
+New host-automatable IDs (no extra editor knobs): `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallBetaFloor`, `wallBetaCeil`, `airAbsorption`. Size presets do **not** add a parameter ID — they write the existing room / position / `wallBeta` / `rt60` IDs.
 
 Host automation lists and the in-plugin GUI are **English-only** (`Room Width`, `ISM Order`, `Dry/Wet`, …) so VST3/AU hosts and default Mac faces do not mojibake CJK. Docs may still use the Chinese product name.
 
@@ -226,9 +251,10 @@ Source/
   ImageSourceEngine.h/.cpp   Allen–Berkley ISM, Lagrange, lock-free tap swap
   FdnReverb.h/.cpp           16-line Jot FDN, Hadamard
   Parameters.h               APVTS layout
+  RoomSizePresets.h          12 factory Size rooms (data + apply helper)
   PluginProcessor.h/.cpp
-  PluginEditor.h/.cpp
-Tests/IsmSanityCheck.cpp     Tap times vs closed-form Allen–Berkley + FDN smoke
+  PluginEditor.h/.cpp        Size ComboBox in the Room header (no RoomPlan)
+Tests/IsmSanityCheck.cpp     Tap times vs closed-form Allen–Berkley + FDN / β / air / handoff / Size smoke
 ```
 
 ### Licence

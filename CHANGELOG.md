@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.1.0 — Algorithm Sprint 1 + factory Size presets
+
+DSP-only sprint toward true full-reflection stereo, plus 12 factory shoe-box Size presets. Editor layout / RoomPlan unchanged except a small **Size** combo in the existing Room header.
+
+### Per-wall reflection coefficients β
+
+- Allen–Berkley lattice now multiplies the correct face β on each hit (Habets-style products)
+- Faces: Left (x=0), Right (x=Lx), Front (y=0), Back (y=Ly), Floor (z=0), Ceiling (z=Lz)
+- New host IDs (no editor knobs): `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallBetaFloor`, `wallBetaCeil` (default 0.98)
+- Existing `wallBeta` stays the editor slider / global scale: \(\beta_i = \texttt{wallBeta}\times(\texttt{face}_i/0.98)\). With faces at default, Wall Beta still means “all walls”
+
+### Frequency-dependent air absorption
+
+- Replaces broadband \(\mathrm{e}^{-\alpha r}\) on the ISM path
+- Per-path one-pole (farther → lower cutoff) + mild LF residual \(\mathrm{e}^{-0.2\alpha r}\)
+- New host ID `airAbsorption` (default 0.0012 /m, hidden). α = 0 bypasses poles so Habets 1/(4πr) checks stay exact
+- One-pole state is preallocated; reset on geometry publish (no alloc in `processBlock`)
+
+### Stronger early→late handoff
+
+- `tMix` stays in **50–80 ms**: first 4 ms EDR bin whose remaining ISM energy ≤ 45% of the total, else 80 ms
+- 16 ms equal-power cosine fade; FDN gain from `handoffGainFromEdr` (theory \(10^{-3t/T_{60}}\) + pre-fade window energy)
+- RT60 changes recompute that gain without rebuilding taps
+- FDN onset = `predelay + tMix − shortest line`, so the tank no longer arrives ~28 ms after the ISM fade (the old hollow)
+
+### Factory Size presets
+
+- `Source/RoomSizePresets.h`: 12 non-cubic rooms (Studio Live ★ = shipped default 6×4×3, β=0.98, RT60=2.5)
+- Writes only `roomWidth/Depth/Height`, `src/lis` XYZ, `wallBeta`, `rt60` via `beginChangeGesture` / `setValueNotifyingHost` / `endChangeGesture`
+- Leaves `ismOrder`, `randomizeIsm`, mix, dry/wet, predelay, HF, output, bypass
+- ★ = near-specular set. Fan Hall / curved-wall ISM is **Phase 2** — not faked here
+
+### Tests
+
+- `IsmSanityCheck`: multi-wall β products, `cfg.beta` fallback, air poles vs distance, hybrid join smoke, all 12 Size presets build taps
+
 ## 1.0.4 — Late stereo Mid energy
 
 - FDN output matrix no longer uses alternating opposite L/R signs (`outR ≈ −outL`), which cancelled Mid

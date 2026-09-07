@@ -1,5 +1,6 @@
 #include "ImageSourceEngine.h"
 #include "FdnReverb.h"
+#include "RoomSizePresets.h"
 
 #include <cmath>
 #include <cstdio>
@@ -259,6 +260,244 @@ int main()
     }
     expectTrue (ismFinite && eng.activeTapCount() == def.count, "ISM processBlock path is finite");
     (void) ismE;
+
+    // --- Per-wall Habets β products (two-face image: Left × Floor) ---
+    {
+        fr::IsmConfig pw = cfg;
+        pw.applyMakeup = false;
+        pw.includeDirect = true;
+        pw.randomize = false;
+        pw.airAbsorption = 0.0f;
+        pw.earSeparation = 0.0f;
+        pw.perWallExplicit = true;
+        pw.wallBeta = { 0.90f, 0.80f, 0.70f, 0.60f, 0.55f, 0.99f }; // L R F B Floor Ceil
+        const auto multi = fr::ImageSourceEngine::buildTaps (pw);
+
+        const float tLF = allenBerkleyTime (pw.src, pw.lis, pw.lx, pw.ly, pw.lz,
+                                            0, 0, 0, 1, 0, 1, pw.speedOfSound);
+        const auto* tapLF = nearestTap (multi, tLF);
+        const float rLF = tLF * pw.speedOfSound;
+        const float expectProd = 0.90f * 0.55f; // Left × Floor
+        const float habetsLF = expectProd / (4.0f * 3.14159265358979323846f * rLF);
+        const float rel = tapLF ? std::abs (tapLF->gainL - habetsLF) / habetsLF : 1.0f;
+        std::printf ("  Habets A(L×Floor)  expect %.6f  found %.6f  relerr %.4f  βprod %.4f\n",
+                     habetsLF, tapLF ? tapLF->gainL : -1.0f, rel,
+                     tapLF ? tapLF->betaProd : -1.0f);
+        expectTrue (tapLF != nullptr && rel < 0.02f, "per-wall β product Left×Floor matches Habets");
+        expectTrue (tapLF != nullptr && std::abs (tapLF->betaProd - expectProd) < 1.0e-5f,
+                    "stored β product equals Left×Floor");
+
+        // First-order Right (x=Lx) must use only β_Right, not the global fallback.
+        const float tR = allenBerkleyTime (pw.src, pw.lis, pw.lx, pw.ly, pw.lz,
+                                           1, 0, 0, 1, 0, 0, pw.speedOfSound);
+        const auto* tapR = nearestTap (multi, tR);
+        const float rR = tR * pw.speedOfSound;
+        const float habetsR = 0.80f / (4.0f * 3.14159265358979323846f * rR);
+        const float relR = tapR ? std::abs (tapR->gainL - habetsR) / habetsR : 1.0f;
+        expectTrue (tapR != nullptr && relR < 0.02f, "per-wall β Right face is independent");
+    }
+
+    // Legacy cfg.beta still spreads to all faces when perWallExplicit is false.
+    {
+        fr::IsmConfig legacy = cfg;
+        legacy.applyMakeup = false;
+        legacy.includeDirect = true;
+        legacy.randomize = false;
+        legacy.airAbsorption = 0.0f;
+        legacy.beta = 0.91f;
+        legacy.perWallExplicit = false;
+        const auto spread = fr::ImageSourceEngine::buildTaps (legacy);
+        const float tX0 = allenBerkleyTime (legacy.src, legacy.lis, legacy.lx, legacy.ly, legacy.lz,
+                                            0, 0, 0, 1, 0, 0, legacy.speedOfSound);
+        const auto* tap = nearestTap (spread, tX0);
+        const float r = tX0 * legacy.speedOfSound;
+        const float habetsA = 0.91f / (4.0f * 3.14159265358979323846f * r);
+        const float rel = tap ? std::abs (tap->gainL - habetsA) / habetsA : 1.0f;
+        expectTrue (tap != nullptr && rel < 0.02f, "cfg.beta fallback still feeds all faces");
+    }
+
+    // Frequency-dependent air: poles grow (darker) with distance; α=0 stays bypass.
+    {
+        fr::IsmConfig air0 = cfg;
+        air0.applyMakeup = false;
+        air0.includeDirect = true;
+        air0.randomize = false;
+        air0.airAbsorption = 0.0f;
+        air0.order = 3;
+        const auto dry = fr::ImageSourceEngine::buildTaps (air0);
+        bool polesOff = true;
+        for (int i = 0; i < dry.count; ++i)
+            if (dry.taps[(size_t) i].airPoleL > 1.0e-6f || dry.taps[(size_t) i].airPoleR > 1.0e-6f)
+                polesOff = false;
+        expectTrue (polesOff, "airAbsorption=0 leaves one-poles bypassed");
+
+        fr::IsmConfig airOn = air0;
+        airOn.airAbsorption = 0.0012f;
+        const auto wet = fr::ImageSourceEngine::buildTaps (airOn);
+        const float tNear = allenBerkleyTime (cfg.src, cfg.lis, cfg.lx, cfg.ly, cfg.lz,
+                                              0, 0, 0, 0, 0, 0, cfg.speedOfSound);
+        const float tFar = allenBerkleyTime (cfg.src, cfg.lis, cfg.lx, cfg.ly, cfg.lz,
+                                             1, 1, 1, 1, 1, 1, cfg.speedOfSound);
+        const auto* nearT = nearestTap (wet, tNear);
+        const auto* farT = nearestTap (wet, tFar);
+        expectTrue (nearT != nullptr && farT != nullptr
+                    && farT->airPoleL > nearT->airPoleL + 1.0e-4f,
+                    "farther ISM path has a darker air one-pole");
+        expectTrue (nearT != nullptr && nearT->airPoleL > 0.0f, "default air model engages per path");
+    }
+
+    // Handoff smoke: 50–80 ms window, EDR gain finite, hybrid join not hollow/boomy.
+    {
+        fr::IsmConfig hcfg;
+        hcfg.lx = 6.0f;
+        hcfg.ly = 4.0f;
+        hcfg.lz = 3.0f;
+        hcfg.src = { 2.0f, 1.5f, 1.6f };
+        hcfg.lis = { 4.5f, 2.8f, 1.6f };
+        hcfg.order = 3;
+        hcfg.beta = 0.98f;
+        hcfg.randomize = false;
+        hcfg.sampleRate = 48000.0f;
+        hcfg.airAbsorption = 0.0012f;
+        hcfg.rt60 = 2.5f;
+        hcfg.includeDirect = false;
+        hcfg.applyMakeup = true;
+        const auto early = fr::ImageSourceEngine::buildTaps (hcfg);
+        std::printf ("  handoff tMix=%.1f ms  gain=%.3f  bandE=%.4f  taps=%d\n",
+                     early.lateHandoffSeconds * 1000.0f, early.lateHandoffGain,
+                     early.handoffBandEnergy, early.count);
+        expectTrue (early.lateHandoffSeconds >= 0.050f && early.lateHandoffSeconds <= 0.080f,
+                    "EDR tMix stays in the 50–80 ms window");
+        expectTrue (early.lateHandoffGain >= 0.08f && early.lateHandoffGain <= 0.50f,
+                    "EDR handoff gain is in the designed range");
+
+        const float gShort = fr::handoffGainFromEdr (early.lateHandoffSeconds,
+                                                     early.handoffBandEnergy, 0.8f);
+        const float gLong = fr::handoffGainFromEdr (early.lateHandoffSeconds,
+                                                    early.handoffBandEnergy, 4.0f);
+        expectTrue (gLong + 1.0e-5f >= gShort, "longer RT60 does not starve the join");
+
+        fr::FdnReverb fdnH;
+        fr::FdnConfig fcH;
+        fcH.sampleRate = 48000.0f;
+        fcH.rt60 = 2.5f;
+        fcH.hfDamping = 0.35f;
+        fcH.predelaySeconds = 0.008f;
+        fcH.handoffSeconds = early.lateHandoffSeconds;
+        fcH.handoffGain = early.lateHandoffGain;
+        fcH.roomMean = (6.0f + 4.0f + 3.0f) / 3.0f;
+        fdnH.prepare (48000.0);
+        fdnH.setConfig (fcH);
+
+        fr::ImageSourceEngine ismH;
+        ismH.prepare (48000.0, 1.80f);
+        ismH.publish (early);
+
+        constexpr int kNh = 16000;
+        std::vector<float> hin (kNh, 0.0f), eL (kNh), eR (kNh), lL (kNh), lR (kNh), mono (kNh);
+        hin[0] = 1.0f;
+        ismH.process (hin.data(), eL.data(), eR.data(), kNh);
+        for (int i = 0; i < kNh; ++i)
+            mono[(size_t) i] = hin[(size_t) i] + 0.12f * 0.5f * (eL[(size_t) i] + eR[(size_t) i]);
+        fdnH.process (mono.data(), lL.data(), lR.data(), kNh);
+
+        const float mix = 0.42f;
+        double eEarly = 0.0, eJoin = 0.0, eLate = 0.0;
+        bool hyFinite = true;
+        for (int i = 0; i < kNh; ++i)
+        {
+            const float wetL = (1.0f - mix) * eL[(size_t) i] + mix * lL[(size_t) i];
+            const float wetR = (1.0f - mix) * eR[(size_t) i] + mix * lR[(size_t) i];
+            if (! std::isfinite (wetL) || ! std::isfinite (wetR))
+                hyFinite = false;
+            const double e = (double) wetL * wetL + (double) wetR * wetR;
+            if (i >= 240 && i < 1920)       // 5–40 ms
+                eEarly += e;
+            else if (i >= 2400 && i < 4320) // 50–90 ms
+                eJoin += e;
+            else if (i >= 4800 && i < 9600) // 100–200 ms
+                eLate += e;
+        }
+        std::printf ("  hybrid E  early=%.3e  join=%.3e  late=%.3e\n", eEarly, eJoin, eLate);
+        expectTrue (hyFinite, "hybrid ISM+FDN impulse is finite");
+        expectTrue (eEarly > 1.0e-10 && eJoin > 1.0e-10 && eLate > 1.0e-12,
+                    "hybrid impulse has energy in early, join, and late windows");
+        expectTrue (eJoin > 0.04 * eEarly, "join window is not hollow vs early field");
+        expectTrue (eJoin < 16.0 * eEarly, "join window is not booming vs early field");
+        expectTrue (eLate > 0.01 * eJoin, "late field continues after the join");
+    }
+
+    // Factory Size presets: 12 non-cubic boxes, writes only the documented IDs.
+    {
+        expectTrue (fr::kNumRoomSizePresets == 12, "factory table has 12 Size presets");
+        const int studio = fr::indexOfRoomSizePreset ("studioLive");
+        expectTrue (studio >= 0, "studioLive key exists");
+        if (studio >= 0)
+        {
+            const auto& p = fr::kRoomSizePresets[studio];
+            expectTrue (p.width == 6.0f && p.depth == 4.0f && p.height == 3.0f
+                        && p.beta == 0.98f && p.rt60 == 2.50f && p.nearSpecular,
+                        "Studio Live ★ matches the shipped default room");
+        }
+
+        bool allNonCubic = true;
+        bool allInside = true;
+        int nearCount = 0;
+        for (int i = 0; i < fr::kNumRoomSizePresets; ++i)
+        {
+            const auto& p = fr::kRoomSizePresets[i];
+            if (p.width == p.depth && p.depth == p.height)
+                allNonCubic = false;
+            const float m = 0.05f;
+            auto inside = [&] (float x, float y, float z)
+            {
+                return x >= m && x <= p.width - m
+                    && y >= m && y <= p.depth - m
+                    && z >= m && z <= p.height - m;
+            };
+            if (! inside (p.srcX, p.srcY, p.srcZ) || ! inside (p.lisX, p.lisY, p.lisZ))
+                allInside = false;
+            if (p.nearSpecular)
+                ++nearCount;
+
+            fr::IsmConfig pc;
+            pc.lx = p.width;
+            pc.ly = p.depth;
+            pc.lz = p.height;
+            pc.src = { p.srcX, p.srcY, p.srcZ };
+            pc.lis = { p.lisX, p.lisY, p.lisZ };
+            pc.order = 3;
+            pc.beta = p.beta;
+            pc.rt60 = p.rt60;
+            pc.randomize = true;
+            pc.sampleRate = 48000.0f;
+            const auto built = fr::ImageSourceEngine::buildTaps (pc);
+            expectTrue (built.count >= 8, p.displayName);
+            expectTrue (built.lateHandoffSeconds >= 0.050f && built.lateHandoffSeconds <= 0.080f,
+                        "preset handoff stays in 50–80 ms");
+        }
+        expectTrue (allNonCubic, "every factory Size preset is non-cubic");
+        expectTrue (allInside, "src/lis of every preset sit inside the box");
+        expectTrue (nearCount == 7, "seven near-specular ★ rooms in the factory table");
+
+        int writes = 0;
+        bool onlyAllowed = true;
+        auto set = [&] (const char* id, float)
+        {
+            ++writes;
+            const bool ok = std::strcmp (id, "roomWidth") == 0 || std::strcmp (id, "roomDepth") == 0
+                         || std::strcmp (id, "roomHeight") == 0
+                         || std::strcmp (id, "srcX") == 0 || std::strcmp (id, "srcY") == 0
+                         || std::strcmp (id, "srcZ") == 0
+                         || std::strcmp (id, "lisX") == 0 || std::strcmp (id, "lisY") == 0
+                         || std::strcmp (id, "lisZ") == 0
+                         || std::strcmp (id, "wallBeta") == 0 || std::strcmp (id, "rt60") == 0;
+            if (! ok)
+                onlyAllowed = false;
+        };
+        fr::applyRoomSizePreset (studio, set);
+        expectTrue (writes == 11 && onlyAllowed, "Size apply writes the 11 existing APVTS IDs only");
+    }
 
     if (gFails != 0)
     {
