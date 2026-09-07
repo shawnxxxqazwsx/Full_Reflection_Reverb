@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1 — Polish
+
+- FDN delay-line lengths now follow room W/D/H: `applyRoomScale()` on the message thread after the same audio handshake as ISM publish (no alloc in `processBlock`)
+- Source/listener APVTS values are nudged inside the box when the room shrinks
+- Broader `.gitignore` (`build-*/`, Xcode `xcuserdata`, `.cache`)
+- Editor labels shortened so bilingual text is less likely to clip; title remains **全反射混响**
+
 ## 1.0.0 — Full plugin
 
 Complete hybrid engine on the PR branch: Allen–Berkley ISM (early) + Jot FDN (late).

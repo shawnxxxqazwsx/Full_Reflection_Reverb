@@ -3,6 +3,7 @@
 #include "DspCommon.h"
 
 #include <array>
+#include <atomic>
 #include <vector>
 
 namespace fr {
@@ -27,6 +28,8 @@ public:
     void prepare (double sampleRate);
     void reset() noexcept;
     void setConfig (const FdnConfig& cfg) noexcept;
+    /** Message-thread only: handshake, then retune delay lengths to roomMean (no alloc). */
+    void applyRoomScale (const FdnConfig& cfg) noexcept;
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
 
     [[nodiscard]] float currentRt60() const noexcept { return cfg_.rt60; }
@@ -52,6 +55,9 @@ private:
     int predWrite_ = 0;
 
     float inputScale_ = 0.25f;
+
+    std::atomic<uint32_t> publishedGen_ { 0 };
+    std::atomic<uint32_t> audioGen_ { 0 };
 };
 
 } // namespace fr

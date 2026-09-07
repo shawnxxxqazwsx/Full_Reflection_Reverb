@@ -53,6 +53,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     p.push_back (floatParam (IDs::roomDepth,  "Room Depth / 房间深",  2.0f, 20.0f, 4.0f, "m"));
     p.push_back (floatParam (IDs::roomHeight, "Room Height / 房间高", 2.0f, 12.0f, 3.0f, "m"));
 
+    // Position ranges are wide; rebuildEarly() clamps each axis 5 cm inside the current room.
     p.push_back (floatParam (IDs::srcX, "Source X / 声源 X", 0.2f, 19.8f, 2.0f, "m"));
     p.push_back (floatParam (IDs::srcY, "Source Y / 声源 Y", 0.2f, 19.8f, 1.5f, "m"));
     p.push_back (floatParam (IDs::srcZ, "Source Z / 声源 Z", 0.2f, 11.8f, 1.6f, "m"));

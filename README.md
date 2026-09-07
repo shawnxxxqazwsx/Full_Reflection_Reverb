@@ -110,7 +110,7 @@ cmake --build build-tests -j
 | 参数 | 默认 | 说明 |
 |------|------|------|
 | Room W / D / H | 6 / 4 / 3 m | 鞋盒尺寸（非立方） |
-| Source / Listener XYZ | 2, 1.5, 1.6 / 4.5, 2.8, 1.6 m | 声源与听者 |
+| Source / Listener XYZ | 2, 1.5, 1.6 / 4.5, 2.8, 1.6 m | 声源与听者；房间缩小后会钳回墙内 5 cm |
 | ISM order N | 3 | 2–5 |
 | Wall β | 0.98 | 近镜面反射 |
 | RT60 | 2.5 s | 后期 FDN 混响时间 |
@@ -146,7 +146,7 @@ The hybrid split is intentional:
 - Order \(N = 2\ldots 5\) (default 3). Direct sound is left on the dry path.
 - Fractional delay: 3rd-order **Lagrange**, integer+weights packed on geometry commit.
 - Mild air absorption \(\exp(-\alpha r)\).
-- Stereo: ±8.75 cm ear offset (ITD + 1/r ILD).
+- Stereo: ±8.75 cm ear offset (ITD + 1/r ILD). Source/listener are clamped 5 cm inside the box when the room shrinks.
 - Anti sweeping-echo: **non-cubic default 6×4×3 m** and **Randomized ISM** (deterministic position/delay jitter), toggle **default ON**.
 
 **Late — Jot FDN**

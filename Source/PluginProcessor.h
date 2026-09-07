@@ -46,6 +46,7 @@ private:
     void handleAsyncUpdate() override;
     void rebuildEarly() noexcept;
     void applyLateConfig() noexcept;
+    void clampPositionsToRoom();
     fr::IsmConfig currentIsmConfig() const;
     fr::FdnConfig currentFdnConfig (float handoffSec, float handoffGain) const;
     float readParam (const char* id) const;

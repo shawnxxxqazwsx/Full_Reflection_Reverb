@@ -133,6 +133,8 @@ void FullReflectionReverbEditor::Knob::setup (FullReflectionReverbProcessor& pro
     slider.setLookAndFeel (&lf);
     title.setText (name, juce::dontSendNotification);
     title.setJustificationType (juce::Justification::centred);
+    title.setMinimumHorizontalScale (0.72f);
+    title.setFont (uiFont (11.0f, true));
     title.setLookAndFeel (&lf);
     attach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, slider);
 }
@@ -141,7 +143,7 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
     : AudioProcessorEditor (&p), proc_ (p)
 {
     setLookAndFeel (&look_);
-    setSize (900, 560);
+    setSize (920, 572);
     setResizable (false, false);
 
     auto add = [this] (Knob& k, const char* id, const juce::String& name, int decimals = 2)
@@ -154,20 +156,20 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
     add (roomW_, IDs::roomWidth,  "宽 W", 2);
     add (roomD_, IDs::roomDepth,  "深 D", 2);
     add (roomH_, IDs::roomHeight, "高 H", 2);
-    add (srcX_,  IDs::srcX, "声源 X", 2);
-    add (srcY_,  IDs::srcY, "声源 Y", 2);
-    add (srcZ_,  IDs::srcZ, "声源 Z", 2);
-    add (lisX_,  IDs::lisX, "听者 X", 2);
-    add (lisY_,  IDs::lisY, "听者 Y", 2);
-    add (lisZ_,  IDs::lisZ, "听者 Z", 2);
+    add (srcX_,  IDs::srcX, "源 X", 2);
+    add (srcY_,  IDs::srcY, "源 Y", 2);
+    add (srcZ_,  IDs::srcZ, "源 Z", 2);
+    add (lisX_,  IDs::lisX, "听 X", 2);
+    add (lisY_,  IDs::lisY, "听 Y", 2);
+    add (lisZ_,  IDs::lisZ, "听 Z", 2);
     add (order_, IDs::ismOrder, "阶数 N", 0);
     add (beta_,  IDs::wallBeta, "β 反射", 3);
     add (rt60_,  IDs::rt60, "RT60", 2);
     add (mix_,   IDs::earlyLateMix, "早/后", 2);
     add (dryWet_, IDs::dryWet, "干/湿", 2);
-    add (preDelay_, IDs::preDelay, "预延迟", 1);
-    add (hfDamp_, IDs::hfDamping, "高频阻尼", 2);
-    add (outGain_, IDs::outputGain, "输出", 1);
+    add (preDelay_, IDs::preDelay, "预延 ms", 1);
+    add (hfDamp_, IDs::hfDamping, "高频 HF", 2);
+    add (outGain_, IDs::outputGain, "输出 dB", 1);
 
     randomize_.setLookAndFeel (&look_);
     bypass_.setLookAndFeel (&look_);
@@ -191,12 +193,14 @@ void FullReflectionReverbEditor::paint (juce::Graphics& g)
     g.fillRect (0, 72, getWidth(), 2);
 
     g.setColour (kText);
-    g.setFont (uiFont (26.0f, true));
-    g.drawText ("全反射混响", 22, 10, 360, 30, juce::Justification::centredLeft);
+    g.setFont (uiFont (28.0f, true));
+    g.drawFittedText (juce::CharPointer_UTF8 ("全反射混响"),
+                      { 20, 8, 400, 32 }, juce::Justification::centredLeft, 1);
 
     g.setColour (kGold);
     g.setFont (uiFont (14.0f));
-    g.drawText ("Full Reflection Reverb", 22, 38, 360, 22, juce::Justification::centredLeft);
+    g.drawFittedText ("Full Reflection Reverb",
+                      { 20, 38, 400, 22 }, juce::Justification::centredLeft, 1);
 
     g.setColour (kMuted);
     g.setFont (uiFont (12.0f));
@@ -211,51 +215,48 @@ void FullReflectionReverbEditor::paint (juce::Graphics& g)
         gg.setColour (kLine);
         gg.drawRoundedRectangle (r.toFloat(), 10.0f, 1.0f);
         gg.setColour (kGold);
-        gg.setFont (uiFont (13.5f, true));
-        gg.drawText (title, r.removeFromTop (28).reduced (14, 0), juce::Justification::centredLeft);
+        gg.setFont (uiFont (13.0f, true));
+        gg.drawFittedText (title, r.removeFromTop (28).reduced (12, 0),
+                           juce::Justification::centredLeft, 1);
     };
 
-    panel (g, { 16, 88, 280, 292 },  "房间 Room  ·  6×4×3 m default");
-    panel (g, { 310, 88, 280, 292 }, "位置 Positions");
-    panel (g, { 604, 88, 280, 292 }, "早期 / 后期  Early · Late");
-    panel (g, { 16, 392, 868, 152 }, "混合 Mix  ·  输出 Output");
+    panel (g, { 16, 88, 288, 296 },  juce::CharPointer_UTF8 ("房间 Room · 6×4×3 m"));
+    panel (g, { 316, 88, 288, 296 }, juce::CharPointer_UTF8 ("位置 Positions · 源/听"));
+    panel (g, { 616, 88, 288, 296 }, juce::CharPointer_UTF8 ("早期/后期 Early · Late"));
+    panel (g, { 16, 396, 888, 160 }, juce::CharPointer_UTF8 ("混合 Mix · 输出 Output"));
 }
 
 void FullReflectionReverbEditor::resized()
 {
     auto place = [] (Knob& k, juce::Rectangle<int> cell)
     {
-        auto t = cell.removeFromTop (18);
+        auto t = cell.removeFromTop (22);
         k.title.setBounds (t);
         k.slider.setBounds (cell.reduced (2, 0));
     };
 
-    // Room
-    place (roomW_, { 28, 122, 80, 110 });
-    place (roomD_, { 116, 122, 80, 110 });
-    place (roomH_, { 204, 122, 80, 110 });
+    place (roomW_, { 28, 122, 86, 118 });
+    place (roomD_, { 118, 122, 86, 118 });
+    place (roomH_, { 208, 122, 86, 118 });
 
-    // Positions — source / listener
-    place (srcX_, { 322, 122, 80, 110 });
-    place (srcY_, { 410, 122, 80, 110 });
-    place (srcZ_, { 498, 122, 80, 110 });
-    place (lisX_, { 322, 248, 80, 110 });
-    place (lisY_, { 410, 248, 80, 110 });
-    place (lisZ_, { 498, 248, 80, 110 });
+    place (srcX_, { 328, 122, 86, 118 });
+    place (srcY_, { 418, 122, 86, 118 });
+    place (srcZ_, { 508, 122, 86, 118 });
+    place (lisX_, { 328, 252, 86, 118 });
+    place (lisY_, { 418, 252, 86, 118 });
+    place (lisZ_, { 508, 252, 86, 118 });
 
-    // Early / late
-    place (order_, { 616, 122, 80, 110 });
-    place (beta_,  { 704, 122, 80, 110 });
-    place (rt60_,  { 792, 122, 80, 110 });
-    randomize_.setBounds (624, 250, 244, 34);
-    bypass_.setBounds (624, 296, 244, 34);
+    place (order_, { 628, 122, 86, 118 });
+    place (beta_,  { 718, 122, 86, 118 });
+    place (rt60_,  { 808, 122, 86, 118 });
+    randomize_.setBounds (636, 256, 248, 36);
+    bypass_.setBounds (636, 302, 248, 36);
 
-    // Mix strip
-    place (mix_,      { 36,  424, 96, 108 });
-    place (dryWet_,   { 148, 424, 96, 108 });
-    place (preDelay_, { 260, 424, 96, 108 });
-    place (hfDamp_,   { 372, 424, 96, 108 });
-    place (outGain_,  { 484, 424, 96, 108 });
+    place (mix_,      { 36,  428, 108, 116 });
+    place (dryWet_,   { 152, 428, 108, 116 });
+    place (preDelay_, { 268, 428, 108, 116 });
+    place (hfDamp_,   { 384, 428, 108, 116 });
+    place (outGain_,  { 500, 428, 108, 116 });
 }
 
 FullReflectionReverbEditor::~FullReflectionReverbEditor()

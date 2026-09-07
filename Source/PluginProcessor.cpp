@@ -82,16 +82,46 @@ fr::FdnConfig FullReflectionReverbProcessor::currentFdnConfig (float handoffSec,
     return c;
 }
 
+void FullReflectionReverbProcessor::clampPositionsToRoom()
+{
+    const float margin = 0.05f;
+    const float lx = readParam (IDs::roomWidth);
+    const float ly = readParam (IDs::roomDepth);
+    const float lz = readParam (IDs::roomHeight);
+
+    auto nudge = [this] (const char* id, float lo, float hi)
+    {
+        auto* p = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (id));
+        if (p == nullptr)
+            return;
+        const float v = readParam (id);
+        const float c = fr::clampf (v, lo, std::max (lo, hi));
+        if (std::abs (c - v) <= 1.0e-4f)
+            return;
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->convertTo0to1 (c));
+        p->endChangeGesture();
+    };
+
+    nudge (IDs::srcX, margin, lx - margin);
+    nudge (IDs::srcY, margin, ly - margin);
+    nudge (IDs::srcZ, margin, lz - margin);
+    nudge (IDs::lisX, margin, lx - margin);
+    nudge (IDs::lisY, margin, ly - margin);
+    nudge (IDs::lisZ, margin, lz - margin);
+}
+
 void FullReflectionReverbProcessor::rebuildEarly() noexcept
 {
+    clampPositionsToRoom();
+
     auto built = fr::ImageSourceEngine::buildTaps (currentIsmConfig());
     ism_.publish (built);
 
     auto fdnCfg = currentFdnConfig (built.lateHandoffSeconds, built.lateHandoffGain);
-    // Scale late level with user RT60 so energy handoff tracks decay.
     const float rt = fr::clampf (fdnCfg.rt60, 0.3f, 8.0f);
     fdnCfg.handoffGain *= fr::clampf (0.70f + 0.18f * (rt / 2.5f), 0.5f, 1.4f);
-    fdn_.setConfig (fdnCfg);
+    fdn_.applyRoomScale (fdnCfg);
 }
 
 void FullReflectionReverbProcessor::applyLateConfig() noexcept

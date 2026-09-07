@@ -1,7 +1,7 @@
-# Build
+# Build trees
 /build/
-/build-tests/
-/build-plugin/
+/build-*/
+build-*/
 /cmake-build-*/
 /out/
 /_deps/
@@ -12,12 +12,21 @@ cmake_install.cmake
 CTestTestfile.cmake
 Makefile
 compile_commands.json
+.cache/
 
-# IDEs
+# IDEs / Xcode user files
 /.idea/
 /.vscode/
 /*.xcodeproj/
 /*.xcworkspace/
+**/xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
 *.user
 *.swp
 .DS_Store
@@ -39,4 +48,3 @@ FdnSanityCheck
 
 # Misc
 *.log
-.cache/

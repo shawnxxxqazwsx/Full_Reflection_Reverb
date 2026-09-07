@@ -166,6 +166,20 @@ int main()
     expectTrue (fdn.totalDelaySeconds() > 0.50f && fdn.totalDelaySeconds() < 1.50f,
                 "FDN delay-line sum is in the Jot 0.5–1.5 s band");
 
+    fr::FdnConfig smallRoom = fc;
+    smallRoom.roomMean = 2.0f;
+    fdn.applyRoomScale (smallRoom);
+    const float sumSmall = fdn.totalDelaySeconds();
+    fr::FdnConfig largeRoom = fc;
+    largeRoom.roomMean = 18.0f;
+    fdn.applyRoomScale (largeRoom);
+    const float sumLarge = fdn.totalDelaySeconds();
+    std::printf ("  FDN Σ m_i room-scale  small=%.3f s  large=%.3f s\n", sumSmall, sumLarge);
+    expectTrue (sumLarge > sumSmall * 1.25f, "FDN line lengths grow when the room grows");
+    fr::FdnConfig midRoom = fc;
+    midRoom.roomMean = 4.333f;
+    fdn.applyRoomScale (midRoom);
+
     constexpr int kN = 16384;
     std::vector<float> in (kN, 0.0f), oL (kN), oR (kN);
     in[0] = 1.0f;

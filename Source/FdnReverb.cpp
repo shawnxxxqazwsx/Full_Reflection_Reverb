@@ -83,9 +83,23 @@ void FdnReverb::setConfig (const FdnConfig& cfg) noexcept
     cfg_.handoffSeconds = clampf (cfg.handoffSeconds, 0.0f, 0.40f);
     cfg_.handoffGain = clampf (cfg.handoffGain, 0.0f, 1.5f);
     cfg_.roomMean = clampf (cfg.roomMean, 1.5f, 20.0f);
-    // Delay *lengths* stay at the values chosen in prepare() so we never
-    // touch the line buffers or write indices from the message thread.
+    // Lengths stay put here so RT60/HF/predelay can update on the audio thread.
     updateGains();
+}
+
+void FdnReverb::applyRoomScale (const FdnConfig& cfg) noexcept
+{
+    setConfig (cfg);
+
+    const uint32_t live = publishedGen_.load (std::memory_order_acquire);
+    int spins = 0;
+    while (audioGen_.load (std::memory_order_acquire) != live && spins < 4000)
+        ++spins;
+
+    applyDelayLengths();
+    reset();
+    updateGains();
+    publishedGen_.store (live + 1, std::memory_order_release);
 }
 
 void FdnReverb::updateGains() noexcept
@@ -117,6 +131,8 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
 {
     if (in == nullptr || outL == nullptr || outR == nullptr || predelay_.empty())
         return;
+
+    audioGen_.store (publishedGen_.load (std::memory_order_acquire), std::memory_order_release);
 
     const float fs = cfg_.sampleRate;
     const float extraDelay = (cfg_.predelaySeconds + cfg_.handoffSeconds) * fs;
