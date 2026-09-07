@@ -1,0 +1,88 @@
+#pragma once
+
+#include "DspCommon.h"
+
+#include <array>
+#include <atomic>
+#include <vector>
+
+namespace fr {
+
+struct Vec3
+{
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+struct IsmConfig
+{
+    float lx = 6.0f;
+    float ly = 4.0f;
+    float lz = 3.0f;
+    Vec3  src { 2.0f, 1.5f, 1.6f };
+    Vec3  lis { 4.5f, 2.8f, 1.6f };
+    int   order = 3;
+    float beta = 0.98f;
+    bool  randomize = true;
+    uint32_t seed = 0xA341B0u;
+    float earSeparation = 0.175f;
+    float speedOfSound = kSpeedOfSound;
+    float airAbsorption = 0.0012f;
+    float sampleRate = 48000.0f;
+    bool  includeDirect = false;
+};
+
+struct IsmTap
+{
+    float delaySamplesL = 0.0f;
+    float delaySamplesR = 0.0f;
+    float delaySeconds  = 0.0f; // mean L/R, for tests / handoff
+    float gainL = 0.0f;
+    float gainR = 0.0f;
+    int   order = 0;
+};
+
+struct IsmBuildResult
+{
+    static constexpr int kMaxTaps = 2048;
+
+    std::array<IsmTap, kMaxTaps> taps {};
+    int   count = 0;
+    float maxDelaySeconds = 0.0f;
+    float energy = 0.0f;
+    float lateHandoffSeconds = 0.0f;
+    float lateHandoffGain = 0.0f;
+};
+
+/** Allen–Berkley shoe-box image source engine (early reflections only). */
+class ImageSourceEngine
+{
+public:
+    static IsmBuildResult buildTaps (const IsmConfig& cfg);
+
+    void prepare (double sampleRate, float maxDelaySeconds);
+    void reset() noexcept;
+    void publish (const IsmBuildResult& built) noexcept;
+    void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
+
+    [[nodiscard]] int activeTapCount() const noexcept;
+    [[nodiscard]] float publishedHandoffSeconds() const noexcept;
+    [[nodiscard]] float publishedHandoffGain() const noexcept;
+
+private:
+    static constexpr int kBanks = 2;
+
+    std::vector<float> delay_;
+    int delayMask_ = 0;
+    int writePos_ = 0;
+    float sampleRate_ = 48000.0f;
+
+    IsmBuildResult banks_[kBanks];
+    std::atomic<int> publishedIndex_ { 0 };
+    std::atomic<uint32_t> publishedGen_ { 0 };
+    std::atomic<uint32_t> audioGen_ { 0 };
+    int writeBank_ = 1;
+};
+
+} // namespace fr

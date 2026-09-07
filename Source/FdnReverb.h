@@ -1,0 +1,56 @@
+#pragma once
+
+#include "DspCommon.h"
+
+#include <array>
+#include <vector>
+
+namespace fr {
+
+struct FdnConfig
+{
+    float sampleRate = 48000.0f;
+    float rt60 = 2.5f;
+    float hfDamping = 0.35f;     // 0 bright … 1 dark
+    float predelaySeconds = 0.008f;
+    float handoffSeconds = 0.035f;
+    float handoffGain = 0.2f;
+    float roomMean = (6.0f + 4.0f + 3.0f) / 3.0f;
+};
+
+/** Jot FDN late reverb: 16 delay lines + Householder unitary feedback. */
+class FdnReverb
+{
+public:
+    static constexpr int kLines = 16;
+
+    void prepare (double sampleRate);
+    void reset() noexcept;
+    void setConfig (const FdnConfig& cfg) noexcept;
+    void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
+
+    [[nodiscard]] float currentRt60() const noexcept { return cfg_.rt60; }
+
+private:
+    void updateGains() noexcept;
+    void applyDelayLengths() noexcept;
+
+    FdnConfig cfg_ {};
+    std::array<std::vector<float>, kLines> lines_ {};
+    std::array<int, kLines> allocated_ {};
+    std::array<int, kLines> length_ {};
+    std::array<int, kLines> write_ {};
+    std::array<float, kLines> gain_ {};
+    std::array<float, kLines> lp_ {};
+    std::array<float, kLines> lpState_ {};
+    std::array<float, kLines> outL_ {};
+    std::array<float, kLines> outR_ {};
+
+    std::vector<float> predelay_;
+    int predMask_ = 0;
+    int predWrite_ = 0;
+
+    float inputScale_ = 0.25f;
+};
+
+} // namespace fr

@@ -1,0 +1,40 @@
+# Build
+/build/
+/cmake-build-*/
+/out/
+/_deps/
+*_artefacts/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Makefile
+compile_commands.json
+
+# IDEs
+/.idea/
+/.vscode/
+/*.xcodeproj/
+/*.xcworkspace/
+*.user
+*.swp
+.DS_Store
+
+# JUCE local clones (FetchContent uses the build tree)
+/JUCE/
+/juce/
+
+# Binaries
+*.so
+*.dylib
+*.a
+*.o
+*.vst3
+*.component
+*.app
+IsmSanityCheck
+FdnSanityCheck
+
+# Misc
+*.log
+.cache/

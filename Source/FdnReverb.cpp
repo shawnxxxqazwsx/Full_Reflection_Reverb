@@ -1,0 +1,171 @@
+#include "FdnReverb.h"
+
+#include <cmath>
+
+namespace fr {
+
+namespace {
+
+// Coprime-ish base lengths in samples at 48 kHz (~28–52 ms). Scaled with fs and room size.
+constexpr int kBase48k[FdnReverb::kLines] = {
+    1361, 1427, 1499, 1559, 1619, 1669, 1721, 1783,
+    1861, 1931, 2011, 2083, 2137, 2203, 2269, 2423
+};
+
+} // namespace
+
+void FdnReverb::prepare (double sampleRate)
+{
+    cfg_.sampleRate = (float) sampleRate;
+
+    // Worst-case line length (max room scale × 96 kHz) — allocated once, never in processBlock.
+    const float maxFs = std::max ((float) sampleRate, 96000.0f);
+    for (int i = 0; i < kLines; ++i)
+    {
+        const int cap = (int) std::ceil ((float) kBase48k[i] * (maxFs / 48000.0f) * 2.40f) + 32;
+        allocated_[i] = std::max (64, cap);
+        lines_[(size_t) i].assign ((size_t) allocated_[i], 0.0f);
+    }
+
+    const int predNeed = nextPowerOfTwo ((int) std::ceil (std::max (sampleRate, 96000.0) * 0.75) + 8);
+    predelay_.assign ((size_t) predNeed, 0.0f);
+    predMask_ = predNeed - 1;
+
+    for (int i = 0; i < kLines; ++i)
+    {
+        const float a = ((i * 37) % 16) / 16.0f;
+        outL_[(size_t) i] = (i & 1) ? -0.28f : 0.28f;
+        outR_[(size_t) i] = ((i + 3) & 1) ? -0.28f : 0.28f;
+        outL_[(size_t) i] += 0.06f * std::cos (kTwoPi * a);
+        outR_[(size_t) i] += 0.06f * std::sin (kTwoPi * a);
+    }
+
+    applyDelayLengths();
+    reset();
+    updateGains();
+}
+
+void FdnReverb::applyDelayLengths() noexcept
+{
+    const float fsScale = cfg_.sampleRate / 48000.0f;
+    const float roomScale = clampf (cfg_.roomMean / 4.333f, 0.65f, 2.40f);
+
+    for (int i = 0; i < kLines; ++i)
+    {
+        int len = (int) std::lround ((float) kBase48k[i] * fsScale * roomScale);
+        len = std::max (17, len);
+        if (allocated_[i] > 0)
+            len = std::min (len, allocated_[i]);
+        length_[i] = len;
+        if (write_[i] >= length_[i])
+            write_[i] = 0;
+    }
+}
+
+void FdnReverb::reset() noexcept
+{
+    for (int i = 0; i < kLines; ++i)
+    {
+        std::fill (lines_[(size_t) i].begin(), lines_[(size_t) i].end(), 0.0f);
+        write_[(size_t) i] = 0;
+        lpState_[(size_t) i] = 0.0f;
+    }
+    std::fill (predelay_.begin(), predelay_.end(), 0.0f);
+    predWrite_ = 0;
+}
+
+void FdnReverb::setConfig (const FdnConfig& cfg) noexcept
+{
+    cfg_.rt60 = clampf (cfg.rt60, 0.15f, 12.0f);
+    cfg_.hfDamping = clampf (cfg.hfDamping, 0.0f, 1.0f);
+    cfg_.predelaySeconds = clampf (cfg.predelaySeconds, 0.0f, 0.20f);
+    cfg_.handoffSeconds = clampf (cfg.handoffSeconds, 0.0f, 0.40f);
+    cfg_.handoffGain = clampf (cfg.handoffGain, 0.0f, 1.5f);
+    cfg_.roomMean = clampf (cfg.roomMean, 1.5f, 20.0f);
+    // Delay *lengths* stay at the values chosen in prepare() so we never
+    // touch the line buffers or write indices from the message thread.
+    updateGains();
+}
+
+void FdnReverb::updateGains() noexcept
+{
+    const float fs = std::max (1.0f, cfg_.sampleRate);
+    const float t60 = std::max (0.15f, cfg_.rt60);
+
+    for (int i = 0; i < kLines; ++i)
+    {
+        const float m = (float) length_[i];
+        gain_[(size_t) i] = std::pow (10.0f, -3.0f * m / (t60 * fs));
+
+        // One-pole HF damper: brighter at 0, darker at 1. Stays stable in the loop.
+        const float damp = cfg_.hfDamping;
+        lp_[(size_t) i] = clampf (0.12f + 0.78f * damp, 0.05f, 0.95f);
+    }
+
+    inputScale_ = 0.22f * cfg_.handoffGain;
+}
+
+void FdnReverb::process (const float* in, float* outL, float* outR, int numSamples) noexcept
+{
+    if (in == nullptr || outL == nullptr || outR == nullptr || predelay_.empty())
+        return;
+
+    const float fs = cfg_.sampleRate;
+    const float extraDelay = (cfg_.predelaySeconds + cfg_.handoffSeconds) * fs;
+    const float maxPred = (float) predMask_ - 4.0f;
+    const float predDelay = clampf (extraDelay, 1.0f, maxPred);
+    const float house = 2.0f / (float) kLines;
+    const float inS = inputScale_;
+
+    float* pred = predelay_.data();
+    int pw = predWrite_;
+
+    for (int n = 0; n < numSamples; ++n)
+    {
+        pred[pw] = in[n];
+        const float x = interpolateLagrange3 (pred, predMask_, (float) pw - predDelay) * inS;
+
+        float z[kLines];
+        for (int i = 0; i < kLines; ++i)
+        {
+            auto& line = lines_[(size_t) i];
+            const int len = length_[i];
+            int rp = write_[i] - len;
+            while (rp < 0)
+                rp += len;
+            float s = line[(size_t) rp];
+            s = (1.0f - lp_[i]) * s + lp_[i] * lpState_[i];
+            lpState_[i] = s;
+            z[i] = s * gain_[i];
+        }
+
+        float sum = 0.0f;
+        for (int i = 0; i < kLines; ++i)
+            sum += z[i];
+        sum *= house;
+
+        float accL = 0.0f;
+        float accR = 0.0f;
+        for (int i = 0; i < kLines; ++i)
+        {
+            const float fb = z[i] - sum; // Householder: I - 2/N 11^T
+            auto& line = lines_[(size_t) i];
+            const int len = length_[i];
+            line[(size_t) write_[i]] = fb + x;
+            write_[i] = write_[i] + 1;
+            if (write_[i] >= len)
+                write_[i] = 0;
+
+            accL += z[i] * outL_[i];
+            accR += z[i] * outR_[i];
+        }
+
+        outL[n] = accL;
+        outR[n] = accR;
+        pw = (pw + 1) & predMask_;
+    }
+
+    predWrite_ = pw;
+}
+
+} // namespace fr

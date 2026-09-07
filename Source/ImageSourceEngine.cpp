@@ -1,0 +1,285 @@
+#include "ImageSourceEngine.h"
+
+#include <cmath>
+
+namespace fr {
+
+namespace {
+
+Vec3 clampInside (Vec3 p, float lx, float ly, float lz, float margin) noexcept
+{
+    p.x = clampf (p.x, margin, std::max (margin, lx - margin));
+    p.y = clampf (p.y, margin, std::max (margin, ly - margin));
+    p.z = clampf (p.z, margin, std::max (margin, lz - margin));
+    return p;
+}
+
+float dist3 (float x, float y, float z, float ox, float oy, float oz) noexcept
+{
+    const float dx = x - ox;
+    const float dy = y - oy;
+    const float dz = z - oz;
+    return std::sqrt (dx * dx + dy * dy + dz * dz);
+}
+
+} // namespace
+
+IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
+{
+    IsmBuildResult out;
+    IsmConfig cfg = raw;
+
+    cfg.lx = clampf (cfg.lx, 1.5f, 30.0f);
+    cfg.ly = clampf (cfg.ly, 1.5f, 30.0f);
+    cfg.lz = clampf (cfg.lz, 1.5f, 20.0f);
+    cfg.order = clampi (cfg.order, 1, 5);
+    cfg.beta = clampf (cfg.beta, 0.50f, 0.999f);
+    cfg.speedOfSound = clampf (cfg.speedOfSound, 300.0f, 400.0f);
+    cfg.sampleRate = clampf (cfg.sampleRate, 22050.0f, 192000.0f);
+    cfg.airAbsorption = clampf (cfg.airAbsorption, 0.0f, 0.02f);
+
+    const float margin = 0.05f;
+    cfg.src = clampInside (cfg.src, cfg.lx, cfg.ly, cfg.lz, margin);
+    cfg.lis = clampInside (cfg.lis, cfg.lx, cfg.ly, cfg.lz, margin);
+
+    const float halfEar = 0.5f * clampf (cfg.earSeparation, 0.0f, 0.40f);
+    float earLx = clampf (cfg.lis.x - halfEar, margin, cfg.lx - margin);
+    float earRx = clampf (cfg.lis.x + halfEar, margin, cfg.lx - margin);
+
+    const int N = cfg.order;
+    const float c = cfg.speedOfSound;
+    const float fs = cfg.sampleRate;
+    const float jitterM = cfg.randomize ? 0.035f * std::min (cfg.lx, std::min (cfg.ly, cfg.lz))
+                                        : 0.0f;
+
+    std::array<IsmTap, IsmBuildResult::kMaxTaps> scratch {};
+    int nTaps = 0;
+
+    for (int l = -N; l <= N; ++l)
+    {
+        for (int m = -N; m <= N; ++m)
+        {
+            for (int n = -N; n <= N; ++n)
+            {
+                for (int p = 0; p <= 1; ++p)
+                {
+                    for (int q = 0; q <= 1; ++q)
+                    {
+                        for (int r = 0; r <= 1; ++r)
+                        {
+                            const int hitsX0 = std::abs (l - p);
+                            const int hitsXL = std::abs (l);
+                            const int hitsY0 = std::abs (m - q);
+                            const int hitsYW = std::abs (m);
+                            const int hitsZ0 = std::abs (n - r);
+                            const int hitsZH = std::abs (n);
+                            const int order = hitsX0 + hitsXL + hitsY0 + hitsYW + hitsZ0 + hitsZH;
+
+                            if (order > N)
+                                continue;
+                            if (order == 0 && ! cfg.includeDirect)
+                                continue;
+
+                            float ix = (1 - 2 * p) * cfg.src.x + 2.0f * (float) l * cfg.lx;
+                            float iy = (1 - 2 * q) * cfg.src.y + 2.0f * (float) m * cfg.ly;
+                            float iz = (1 - 2 * r) * cfg.src.z + 2.0f * (float) n * cfg.lz;
+
+                            if (cfg.randomize)
+                            {
+                                const uint32_t h = hash6 (l, m, n, p, q, r, cfg.seed);
+                                ix += hashToSigned (h) * jitterM;
+                                iy += hashToSigned (hashU32 (h ^ 0x9e3779b9u)) * jitterM;
+                                iz += hashToSigned (hashU32 (h ^ 0x85ebca6bu)) * jitterM * 0.6f;
+                            }
+
+                            const float rL = std::max (0.05f, dist3 (ix, iy, iz, earLx, cfg.lis.y, cfg.lis.z));
+                            const float rR = std::max (0.05f, dist3 (ix, iy, iz, earRx, cfg.lis.y, cfg.lis.z));
+
+                            const float betaProd = std::pow (cfg.beta, (float) order);
+                            const float airL = std::exp (-cfg.airAbsorption * rL);
+                            const float airR = std::exp (-cfg.airAbsorption * rR);
+
+                            IsmTap tap;
+                            tap.order = order;
+                            tap.delaySeconds = 0.5f * (rL + rR) / c;
+                            tap.delaySamplesL = (rL / c) * fs;
+                            tap.delaySamplesR = (rR / c) * fs;
+
+                            if (cfg.randomize)
+                            {
+                                const uint32_t hd = hash6 (l + 17, m, n, p, q, r, cfg.seed ^ 0x51edu);
+                                const float extra = hashToSigned (hd) * 0.00018f * fs; // ±0.18 ms
+                                tap.delaySamplesL = std::max (1.0f, tap.delaySamplesL + extra);
+                                tap.delaySamplesR = std::max (1.0f, tap.delaySamplesR + extra);
+                            }
+
+                            tap.gainL = betaProd * airL / rL;
+                            tap.gainR = betaProd * airR / rR;
+
+                            if (std::abs (tap.gainL) + std::abs (tap.gainR) < 1.0e-6f)
+                                continue;
+
+                            if (nTaps < IsmBuildResult::kMaxTaps)
+                            {
+                                scratch[(size_t) nTaps] = tap;
+                                ++nTaps;
+                            }
+                            else
+                            {
+                                int weakest = 0;
+                                float weakestE = scratch[0].gainL * scratch[0].gainL
+                                                 + scratch[0].gainR * scratch[0].gainR;
+                                for (int i = 1; i < IsmBuildResult::kMaxTaps; ++i)
+                                {
+                                    const float e = scratch[(size_t) i].gainL * scratch[(size_t) i].gainL
+                                                    + scratch[(size_t) i].gainR * scratch[(size_t) i].gainR;
+                                    if (e < weakestE)
+                                    {
+                                        weakestE = e;
+                                        weakest = i;
+                                    }
+                                }
+
+                                const float eNew = tap.gainL * tap.gainL + tap.gainR * tap.gainR;
+                                if (eNew > weakestE)
+                                    scratch[(size_t) weakest] = tap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    float energy = 0.0f;
+    float tMax = 0.0f;
+    float tSumW = 0.0f;
+    float wSum = 0.0f;
+
+    for (int i = 0; i < nTaps; ++i)
+    {
+        const auto& t = scratch[(size_t) i];
+        const float e = t.gainL * t.gainL + t.gainR * t.gainR;
+        energy += e;
+        tMax = std::max (tMax, t.delaySeconds);
+        tSumW += t.delaySeconds * e;
+        wSum += e;
+    }
+
+    const float norm = 0.42f / std::sqrt (std::max (energy, 1.0e-12f));
+    for (int i = 0; i < nTaps; ++i)
+    {
+        scratch[(size_t) i].gainL *= norm;
+        scratch[(size_t) i].gainR *= norm;
+    }
+
+    out.count = nTaps;
+    out.taps = scratch;
+    out.maxDelaySeconds = tMax;
+    out.energy = energy * norm * norm;
+
+    const float tMean = (wSum > 1.0e-12f) ? (tSumW / wSum) : 0.03f;
+    out.lateHandoffSeconds = clampf (std::max (tMean * 1.15f, tMax * 0.55f), 0.012f, 0.18f);
+
+    const float decay = std::pow (10.0f, -3.0f * out.lateHandoffSeconds / 2.5f);
+    out.lateHandoffGain = clampf (0.20f * std::sqrt (std::max (out.energy, 1.0e-6f)) * (0.65f + 0.35f * decay),
+                                 0.04f, 0.55f);
+    return out;
+}
+
+void ImageSourceEngine::prepare (double sampleRate, float maxDelaySeconds)
+{
+    sampleRate_ = (float) sampleRate;
+    const int need = nextPowerOfTwo ((int) std::ceil (std::max (0.25f, maxDelaySeconds) * sampleRate_) + 8);
+    delay_.assign ((size_t) need, 0.0f);
+    delayMask_ = need - 1;
+    writePos_ = 0;
+    banks_[0] = {};
+    banks_[1] = {};
+    publishedIndex_.store (0, std::memory_order_relaxed);
+    publishedGen_.store (0, std::memory_order_relaxed);
+    audioGen_.store (0, std::memory_order_relaxed);
+    writeBank_ = 1;
+}
+
+void ImageSourceEngine::reset() noexcept
+{
+    std::fill (delay_.begin(), delay_.end(), 0.0f);
+    writePos_ = 0;
+}
+
+void ImageSourceEngine::publish (const IsmBuildResult& built) noexcept
+{
+    const uint32_t live = publishedGen_.load (std::memory_order_acquire);
+    int spins = 0;
+    while (audioGen_.load (std::memory_order_acquire) != live && spins < 4000)
+    {
+        ++spins;
+    }
+
+    banks_[writeBank_] = built;
+    publishedIndex_.store (writeBank_, std::memory_order_release);
+    publishedGen_.store (live + 1, std::memory_order_release);
+    writeBank_ = 1 - writeBank_;
+}
+
+void ImageSourceEngine::process (const float* in, float* outL, float* outR, int numSamples) noexcept
+{
+    if (delay_.empty() || in == nullptr || outL == nullptr || outR == nullptr)
+        return;
+
+    const int idx = publishedIndex_.load (std::memory_order_acquire);
+    const auto& bank = banks_[idx];
+    audioGen_.store (publishedGen_.load (std::memory_order_acquire), std::memory_order_release);
+
+    float* buf = delay_.data();
+    const int mask = delayMask_;
+    int w = writePos_;
+    const int nTaps = bank.count;
+    const float maxDelay = (float) mask - 4.0f;
+
+    for (int n = 0; n < numSamples; ++n)
+    {
+        buf[w] = in[n];
+
+        float accL = 0.0f;
+        float accR = 0.0f;
+
+        for (int t = 0; t < nTaps; ++t)
+        {
+            const auto& tap = bank.taps[(size_t) t];
+            const float dL = clampf (tap.delaySamplesL, 1.0f, maxDelay);
+            const float dR = clampf (tap.delaySamplesR, 1.0f, maxDelay);
+            const float rpL = (float) w - dL;
+            const float rpR = (float) w - dR;
+            accL += interpolateLagrange3 (buf, mask, rpL) * tap.gainL;
+            accR += interpolateLagrange3 (buf, mask, rpR) * tap.gainR;
+        }
+
+        outL[n] = accL;
+        outR[n] = accR;
+        w = (w + 1) & mask;
+    }
+
+    writePos_ = w;
+}
+
+int ImageSourceEngine::activeTapCount() const noexcept
+{
+    const int idx = publishedIndex_.load (std::memory_order_acquire);
+    return banks_[idx].count;
+}
+
+float ImageSourceEngine::publishedHandoffSeconds() const noexcept
+{
+    const int idx = publishedIndex_.load (std::memory_order_acquire);
+    return banks_[idx].lateHandoffSeconds;
+}
+
+float ImageSourceEngine::publishedHandoffGain() const noexcept
+{
+    const int idx = publishedIndex_.load (std::memory_order_acquire);
+    return banks_[idx].lateHandoffGain;
+}
+
+} // namespace fr

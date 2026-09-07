@@ -1,0 +1,198 @@
+#include "ImageSourceEngine.h"
+#include "FdnReverb.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+namespace
+{
+    int gFails = 0;
+
+    void expectTrue (bool cond, const char* msg)
+    {
+        if (! cond)
+        {
+            std::fprintf (stderr, "FAIL: %s\n", msg);
+            ++gFails;
+        }
+        else
+        {
+            std::printf ("  ok  %s\n", msg);
+        }
+    }
+
+    const fr::IsmTap* nearestTap (const fr::IsmBuildResult& r, float tSec)
+    {
+        const fr::IsmTap* best = nullptr;
+        float bestD = 1.0e9f;
+        for (int i = 0; i < r.count; ++i)
+        {
+            const float d = std::abs (r.taps[(size_t) i].delaySeconds - tSec);
+            if (d < bestD)
+            {
+                bestD = d;
+                best = &r.taps[(size_t) i];
+            }
+        }
+        return best;
+    }
+
+    float allenBerkleyTime (fr::Vec3 src, fr::Vec3 lis, float lx, float ly, float lz,
+                            int l, int m, int n, int p, int q, int r, float c)
+    {
+        const float ix = (1 - 2 * p) * src.x + 2.0f * (float) l * lx;
+        const float iy = (1 - 2 * q) * src.y + 2.0f * (float) m * ly;
+        const float iz = (1 - 2 * r) * src.z + 2.0f * (float) n * lz;
+        const float dx = ix - lis.x;
+        const float dy = iy - lis.y;
+        const float dz = iz - lis.z;
+        return std::sqrt (dx * dx + dy * dy + dz * dz) / c;
+    }
+}
+
+int main()
+{
+    std::printf ("Full Reflection Reverb — ISM / FDN sanity\n");
+    std::printf ("Allen–Berkley shoe-box image times (c = 343 m/s)\n\n");
+
+    fr::IsmConfig cfg;
+    cfg.lx = 4.0f;
+    cfg.ly = 5.0f;
+    cfg.lz = 3.0f;
+    cfg.src = { 1.0f, 1.0f, 1.0f };
+    cfg.lis = { 2.0f, 3.0f, 1.5f };
+    cfg.order = 2;
+    cfg.beta = 0.98f;
+    cfg.randomize = false;
+    cfg.earSeparation = 0.0f;
+    cfg.airAbsorption = 0.0f;
+    cfg.includeDirect = true;
+    cfg.sampleRate = 48000.0f;
+    cfg.speedOfSound = 343.0f;
+
+    const auto built = fr::ImageSourceEngine::buildTaps (cfg);
+    std::printf ("Built %d taps (order <= %d, include direct)\n", built.count, cfg.order);
+    expectTrue (built.count > 8, "enough image taps were generated");
+
+    struct Case { const char* name; int l, m, n, p, q, r; };
+    const Case cases[] = {
+        { "direct",           0, 0, 0, 0, 0, 0 },
+        { "first-order x=0",  0, 0, 0, 1, 0, 0 },
+        { "first-order x=Lx", 1, 0, 0, 1, 0, 0 },
+        { "first-order y=0",  0, 0, 0, 0, 1, 0 },
+        { "first-order y=Ly", 0, 1, 0, 0, 1, 0 },
+        { "first-order z=0",  0, 0, 0, 0, 0, 1 },
+        { "first-order z=Lz", 0, 0, 1, 0, 0, 1 },
+    };
+
+    for (const auto& c : cases)
+    {
+        const float expect = allenBerkleyTime (cfg.src, cfg.lis, cfg.lx, cfg.ly, cfg.lz,
+                                               c.l, c.m, c.n, c.p, c.q, c.r, cfg.speedOfSound);
+        const auto* tap = nearestTap (built, expect);
+        const float errMs = tap ? std::abs (tap->delaySeconds - expect) * 1000.0f : 1.0e6f;
+        std::printf ("  %-18s  expect %.6f s  found %.6f s  err %.4f ms\n",
+                     c.name, expect, tap ? tap->delaySeconds : -1.0f, errMs);
+        expectTrue (tap != nullptr && errMs < 0.02f, c.name);
+    }
+
+    fr::IsmConfig noDirect = cfg;
+    noDirect.includeDirect = false;
+    const auto earlyOnly = fr::ImageSourceEngine::buildTaps (noDirect);
+    const float tDirect = allenBerkleyTime (cfg.src, cfg.lis, cfg.lx, cfg.ly, cfg.lz,
+                                            0, 0, 0, 0, 0, 0, cfg.speedOfSound);
+    const auto* maybeDirect = nearestTap (earlyOnly, tDirect);
+    const bool excluded = maybeDirect == nullptr
+                          || std::abs (maybeDirect->delaySeconds - tDirect) > 0.00015;
+    expectTrue (excluded || earlyOnly.count < built.count, "direct sound excluded from early-only build");
+
+    fr::IsmConfig rnd = cfg;
+    rnd.includeDirect = false;
+    rnd.randomize = true;
+    const auto jittered = fr::ImageSourceEngine::buildTaps (rnd);
+    float maxDelta = 0.0f;
+    for (int i = 0; i < std::min (earlyOnly.count, jittered.count); ++i)
+        maxDelta = std::max (maxDelta, std::abs (earlyOnly.taps[(size_t) i].delaySeconds
+                                                 - jittered.taps[(size_t) i].delaySeconds));
+    expectTrue (jittered.count > 0 && maxDelta > 1.0e-5f, "Randomized ISM perturbs tap times");
+
+    fr::IsmConfig room;
+    room.lx = 6.0f;
+    room.ly = 4.0f;
+    room.lz = 3.0f;
+    room.src = { 2.0f, 1.5f, 1.6f };
+    room.lis = { 4.5f, 2.8f, 1.6f };
+    room.order = 3;
+    room.beta = 0.98f;
+    room.randomize = true;
+    room.sampleRate = 48000.0f;
+    const auto def = fr::ImageSourceEngine::buildTaps (room);
+    std::printf ("Default 6x4x3 order-3 randomized taps: %d  handoff %.1f ms\n",
+                 def.count, def.lateHandoffSeconds * 1000.0f);
+    expectTrue (def.count >= 20, "default non-cubic room produces a useful early pattern");
+    expectTrue (def.lateHandoffSeconds > 0.01f && def.lateHandoffSeconds < 0.20f,
+                "early→late handoff time is in a sensible range");
+
+    // FDN: impulse in, finite out, short RT60 decays after the delay-line onset.
+    fr::FdnReverb fdn;
+    fr::FdnConfig fc;
+    fc.sampleRate = 48000.0f;
+    fc.rt60 = 0.40f;
+    fc.hfDamping = 0.4f;
+    fc.predelaySeconds = 0.0f;
+    fc.handoffSeconds = 0.0f;
+    fc.handoffGain = 0.5f;
+    fdn.prepare (48000.0);
+    fdn.setConfig (fc);
+
+    constexpr int kN = 16384;
+    std::vector<float> in (kN, 0.0f), oL (kN), oR (kN);
+    in[0] = 1.0f;
+    fdn.process (in.data(), oL.data(), oR.data(), kN);
+
+    bool finite = true;
+    float eOnset = 0.0f, eLate = 0.0f, eAll = 0.0f;
+    for (int i = 0; i < kN; ++i)
+    {
+        if (! std::isfinite (oL[(size_t) i]) || ! std::isfinite (oR[(size_t) i]))
+            finite = false;
+        const float e = oL[(size_t) i] * oL[(size_t) i] + oR[(size_t) i] * oR[(size_t) i];
+        eAll += e;
+        if (i >= 1400 && i < 2400)
+            eOnset += e;
+        if (i >= kN - 1024)
+            eLate += e;
+    }
+    expectTrue (finite, "FDN output is finite");
+    expectTrue (eAll > 1.0e-8f && eOnset > 1.0e-10f, "FDN produces energy after an impulse");
+    expectTrue (eLate < eOnset, "short-RT60 FDN tail is decaying");
+
+    // Real-time-ish process path: prepare engine, publish, render a block.
+    fr::ImageSourceEngine eng;
+    eng.prepare (48000.0, 1.5f);
+    eng.publish (def);
+    std::vector<float> xin (128, 0.0f), el (128), er (128);
+    xin[0] = 1.0f;
+    eng.process (xin.data(), el.data(), er.data(), 128);
+    bool ismFinite = true;
+    float ismE = 0.0f;
+    for (int i = 0; i < 128; ++i)
+    {
+        if (! std::isfinite (el[(size_t) i]) || ! std::isfinite (er[(size_t) i]))
+            ismFinite = false;
+        ismE += el[(size_t) i] * el[(size_t) i] + er[(size_t) i] * er[(size_t) i];
+    }
+    expectTrue (ismFinite && eng.activeTapCount() == def.count, "ISM processBlock path is finite");
+    (void) ismE;
+
+    if (gFails != 0)
+    {
+        std::fprintf (stderr, "\n%d check(s) failed\n", gFails);
+        return 1;
+    }
+
+    std::printf ("\nAll sanity checks passed.\n");
+    return 0;
+}

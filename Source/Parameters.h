@@ -1,0 +1,74 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+namespace IDs
+{
+    inline constexpr const char* roomWidth     = "roomWidth";
+    inline constexpr const char* roomDepth     = "roomDepth";
+    inline constexpr const char* roomHeight    = "roomHeight";
+    inline constexpr const char* srcX          = "srcX";
+    inline constexpr const char* srcY          = "srcY";
+    inline constexpr const char* srcZ          = "srcZ";
+    inline constexpr const char* lisX          = "lisX";
+    inline constexpr const char* lisY          = "lisY";
+    inline constexpr const char* lisZ          = "lisZ";
+    inline constexpr const char* ismOrder      = "ismOrder";
+    inline constexpr const char* wallBeta      = "wallBeta";
+    inline constexpr const char* rt60          = "rt60";
+    inline constexpr const char* earlyLateMix  = "earlyLateMix";
+    inline constexpr const char* dryWet        = "dryWet";
+    inline constexpr const char* preDelay      = "preDelay";
+    inline constexpr const char* hfDamping     = "hfDamping";
+    inline constexpr const char* randomizeIsm  = "randomizeIsm";
+    inline constexpr const char* bypass        = "bypass";
+    inline constexpr const char* outputGain    = "outputGain";
+}
+
+inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
+{
+    using namespace juce;
+    std::vector<std::unique_ptr<RangedAudioParameter>> p;
+
+    auto floatParam = [] (const char* id, const juce::String& name,
+                          float minV, float maxV, float def,
+                          const juce::String& suffix,
+                          float skew = 1.0f)
+    {
+        NormalisableRange<float> range (minV, maxV);
+        if (std::abs (skew - 1.0f) > 1.0e-4f)
+            range.skew = skew;
+        return std::make_unique<AudioParameterFloat> (
+            ParameterID { id, 1 }, name, range, def,
+            AudioParameterFloatAttributes().withLabel (suffix));
+    };
+
+    p.push_back (floatParam (IDs::roomWidth,  "Room Width / 房间宽",  2.0f, 20.0f, 6.0f, "m"));
+    p.push_back (floatParam (IDs::roomDepth,  "Room Depth / 房间深",  2.0f, 20.0f, 4.0f, "m"));
+    p.push_back (floatParam (IDs::roomHeight, "Room Height / 房间高", 2.0f, 12.0f, 3.0f, "m"));
+
+    p.push_back (floatParam (IDs::srcX, "Source X / 声源 X", 0.2f, 19.8f, 2.0f, "m"));
+    p.push_back (floatParam (IDs::srcY, "Source Y / 声源 Y", 0.2f, 19.8f, 1.5f, "m"));
+    p.push_back (floatParam (IDs::srcZ, "Source Z / 声源 Z", 0.2f, 11.8f, 1.6f, "m"));
+    p.push_back (floatParam (IDs::lisX, "Listener X / 听者 X", 0.2f, 19.8f, 4.5f, "m"));
+    p.push_back (floatParam (IDs::lisY, "Listener Y / 听者 Y", 0.2f, 19.8f, 2.8f, "m"));
+    p.push_back (floatParam (IDs::lisZ, "Listener Z / 听者 Z", 0.2f, 11.8f, 1.6f, "m"));
+
+    p.push_back (std::make_unique<AudioParameterInt> (
+        ParameterID { IDs::ismOrder, 1 }, "ISM Order / 反射阶数", 2, 5, 3));
+
+    p.push_back (floatParam (IDs::wallBeta, "Wall Beta / 墙面反射率", 0.80f, 0.995f, 0.98f, "", 0.45f));
+    p.push_back (floatParam (IDs::rt60, "RT60", 0.30f, 8.0f, 2.50f, "s", 0.55f));
+    p.push_back (floatParam (IDs::earlyLateMix, "Early/Late Mix / 早后期比", 0.0f, 1.0f, 0.42f, ""));
+    p.push_back (floatParam (IDs::dryWet, "Dry/Wet / 干湿比", 0.0f, 1.0f, 0.30f, ""));
+    p.push_back (floatParam (IDs::preDelay, "Pre-Delay / 预延迟", 0.0f, 100.0f, 8.0f, "ms"));
+    p.push_back (floatParam (IDs::hfDamping, "HF Damping / 高频阻尼", 0.0f, 1.0f, 0.35f, ""));
+    p.push_back (floatParam (IDs::outputGain, "Output Gain / 输出增益", -24.0f, 12.0f, 0.0f, "dB"));
+
+    p.push_back (std::make_unique<AudioParameterBool> (
+        ParameterID { IDs::randomizeIsm, 1 }, "Randomize ISM / 随机化镜像", true));
+    p.push_back (std::make_unique<AudioParameterBool> (
+        ParameterID { IDs::bypass, 1 }, "Bypass / 旁通", false));
+
+    return { p.begin(), p.end() };
+}

@@ -1,0 +1,71 @@
+#pragma once
+
+#include "FdnReverb.h"
+#include "ImageSourceEngine.h"
+#include "Parameters.h"
+
+#include <array>
+#include <atomic>
+#include <juce_audio_processors/juce_audio_processors.h>
+
+class FullReflectionReverbProcessor final : public juce::AudioProcessor,
+                                            private juce::AudioProcessorValueTreeState::Listener,
+                                            private juce::AsyncUpdater
+{
+public:
+    FullReflectionReverbProcessor();
+    ~FullReflectionReverbProcessor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override;
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return "全反射混响"; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override;
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    juce::AudioProcessorValueTreeState apvts;
+
+private:
+    void parameterChanged (const juce::String& parameterID, float newValue) override;
+    void handleAsyncUpdate() override;
+    void rebuildEarly() noexcept;
+    fr::IsmConfig currentIsmConfig() const;
+    fr::FdnConfig currentFdnConfig (float handoffSec, float handoffGain) const;
+    float readParam (const char* id) const;
+
+    fr::ImageSourceEngine ism_;
+    fr::FdnReverb fdn_;
+
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> dryWetSm_;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mixSm_;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> gainSm_;
+
+    std::array<float, 4096> inScratch_ {};
+    std::array<float, 4096> earlyL_ {};
+    std::array<float, 4096> earlyR_ {};
+    std::array<float, 4096> lateL_ {};
+    std::array<float, 4096> lateR_ {};
+
+    std::atomic<bool> geometryDirty_ { true };
+    std::atomic<bool> lateDirty_ { true };
+    double sampleRate_ = 48000.0;
+    int maxBlock_ = 512;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FullReflectionReverbProcessor)
+};
