@@ -3,6 +3,7 @@
 #include "FdnReverb.h"
 #include "ImageSourceEngine.h"
 #include "Parameters.h"
+#include "SpeakerLayout.h"
 
 #include <array>
 #include <atomic>
@@ -19,6 +20,8 @@ public:
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void numChannelsChanged() override;
+    void processorLayoutsChanged() override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
@@ -41,8 +44,10 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
-    /** Factory Size preset → existing APVTS IDs (host-notifying). No new param IDs. */
+    /** Factory Size preset → room / positions / β / RT60, plus shoe-box (or corridor) drawing. */
     void applyRoomSizePreset (int index);
+    /** Fan / Wrap Size row → same float IDs plus planShape / ceilingType drawing state. */
+    void applyFanWrapPreset (int index);
 
 private:
     void parameterChanged (const juce::String& parameterID, float newValue) override;
@@ -53,6 +58,10 @@ private:
     fr::IsmConfig currentIsmConfig() const;
     fr::FdnConfig currentFdnConfig (float handoffSec, float handoffGain) const;
     float readParam (const char* id) const;
+    void setFloatParam (const char* id, float value);
+    void setChoiceIndex (const char* id, int index);
+    void applyImmersiveRouting() noexcept;
+    void processSurround (juce::AudioBuffer<float>&, int n, int nIn, int nOut);
 
     fr::ImageSourceEngine ism_;
     fr::FdnReverb fdn_;
@@ -66,6 +75,10 @@ private:
     std::array<float, 4096> earlyR_ {};
     std::array<float, 4096> lateL_ {};
     std::array<float, 4096> lateR_ {};
+    std::array<std::array<float, 4096>, fr::kMaxSpeakers> earlyN_ {};
+    std::array<std::array<float, 4096>, fr::kMaxSpeakers> lateN_ {};
+    std::array<int, fr::kMaxSpeakers> hostMap_ {};
+    std::array<float, 64> inMixW_ {};
 
     std::atomic<bool> geometryDirty_ { true };
     std::atomic<bool> lateDirty_ { true };

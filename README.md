@@ -112,7 +112,8 @@ cmake --build build-tests -j
 | Room W / D / H | 6 / 4 / 3 m | 鞋盒尺寸（非立方）。范围 **W/D 2–24 m**、**H 2–14 m**（覆盖约 2 m 小隔间到 20 m+ 大厅，20 m 上限原先顶死） |
 | Source / Listener XYZ | 2, 1.5, 1.6 / 4.5, 2.8, 1.6 m | 声源与听者；房间缩小后会钳回墙内 5 cm |
 | ISM order N | 3 | 2–5 |
-| **Size**（Room 面板） | Studio Live ★ | 12 个非立方鞋盒工厂预设，只写房间/坐标/β/RT60 |
+| **Size**（ROOM PLAN） | Studio Live ★ | 12 个鞋盒 + 8 个 Fan/Wrap 工厂预设，只写房间/坐标/β/RT60（Fan/Wrap 另设平面/天花绘制） |
+| Plan Shape / Ceiling Type | Shoe-box / Flat | 仅平面与立面绘制；**不**进入 ISM 重建。弯曲墙是 Phase 2 |
 | Wall β | 0.98 | 近镜面反射；六面默认跟它走 |
 | Wall Beta Left/Right/Front/Back/Floor/Ceiling | 0.98 | 每墙相对 trim（无编辑器旋钮，宿主可自动化） |
 | Air Absorption | 0.0012 /m | ISM 路径空气吸收强度（隐藏参数） |
@@ -126,7 +127,20 @@ cmake --build build-tests -j
 
 宿主自动化列表与插件 GUI 内的控件文字均为 **英文**（Room Width、ISM Order、Dry/Wet…），避免 VST3/AU 及部分 Mac 字体把中文显示成乱码。文档里仍可用中文产品名「全反射混响」。
 
-**Size 预设**（只改 `roomWidth/Depth/Height`、`src/lis XYZ`、`wallBeta`、`rt60`；**不改** `ismOrder`、`randomizeIsm`（建议保持 On）、`earlyLateMix`、`dryWet`、`preDelay`、`hfDamping`、`outputGain`、`bypass`）。近镜面组标 ★。弯曲墙 / Fan Hall 几何是 **Phase 2**，本版本仍是鞋盒 ISM。
+**Size 预设**（只改 `roomWidth/Depth/Height`、`src/lis XYZ`、`wallBeta`、`rt60`；鞋盒行另把 Shape 设为 Shoe-box/Corridor、天花 Flat。Fan/Wrap 行再写 `planShape` / `ceilingType`）。**不改** `ismOrder`、`randomizeIsm`（建议保持 On）、`earlyLateMix`、`dryWet`、`preDelay`、`hfDamping`、`outputGain`、`bypass`。近镜面组标 ★。弯曲墙 ISM 是 **Phase 2**，本版本早期仍是鞋盒。
+
+**Fan/Wrap Size**（包围盒给今天的鞋盒引擎；平面是绘制）：
+
+| 菜单 | Shape | Ceiling | W×D×H | β | RT60 |
+|------|-------|---------|-------|---|------|
+| Fan Intimate ★ | Fan Hall | Dome | 9×7×6 | 0.97 | 2.00 |
+| Fan Lyric ★ | Fan Hall | Barrel Vault | 12×9×8 | 0.98 | 2.50 |
+| Symphony Wrap ★ | Vineyard Wrap | Dome | 16×12×10 | 0.96 | 2.80 |
+| Symphony Main ★ | Vineyard Wrap | Wide Barrel | 18×13×11 | 0.97 | 3.20 |
+| Fan Arena ★ | Fan Hall | Dome | 20×14×12 | 0.985 | 4.00 |
+| Fan Chamber | Fan Hall | Flat | 7×5.5×4.5 | 0.94 | 1.40 |
+| Ellipse Court ★ | Ellipse | Dome | 11×8×7 | 0.975 | 2.30 |
+| Vineyard Studio ★ | Vineyard Wrap | Barrel Vault | 10×8×5.5 | 0.95 | 1.80 |
 
 | 菜单 | W×D×H | β | RT60 |
 |------|-------|---|------|
@@ -174,7 +188,24 @@ The hybrid split is intentional:
 - Frequency-dependent air: per-path one-pole (farther → darker, cutoff kept in 2.2–14 kHz) plus a mild LF \(\exp(-0.2\alpha r)\). `airAbsorption` (default 0.0012 /m) is host-automatable and hidden from the editor. \(\alpha=0\) bypasses the poles so Habets gains stay exact.
 - Stereo: ±8.75 cm ear offset (ITD + 1/r ILD). Source/listener are clamped 5 cm inside the box when the room shrinks.
 - Anti sweeping-echo: **non-cubic default 6×4×3 m** and **Randomized ISM** (deterministic position/delay jitter), toggle **default ON**.
-- Factory **Size** combo (Room panel): 12 non-cubic presets. Writes only room / positions / `wallBeta` / `rt60`. Fan Hall / curved walls are **Phase 2** (still shoe-box ISM).
+- Factory **Size** combo (ROOM PLAN): 12 shoe-box + 8 Fan/Wrap rows. Writes room / positions / `wallBeta` / `rt60`. Fan/Wrap also set drawing-only `planShape` / `ceilingType`. Curved-wall ISM is **Phase 2**.
+
+### Immersive buses (9.1.6 first)
+
+Default layout is still **stereo in / stereo out**. The shipped stereo `process()` path (ISM L/R ears + Mid/Side FDN) is unchanged.
+
+| Layout | Status | Notes |
+|--------|--------|--------|
+| Mono in → stereo out | Yes | Same as 1.1.0 |
+| Stereo | Yes (default) | Standalone builds stay here |
+| Atmos 9.1.6 (`create9point1point6`) | **Usable** | Early images VBAP to bed/height (no LFE); FDN lines decoded across 16 speakers, quiet LFE |
+| ITU 9.1.6 | Usable | Same engine; host channels remapped by type (`leftSurround`/`leftCentre` aliases) |
+| Auro-3D 13.1 | Not yet | Next immersive milestone |
+| Ambisonic FOA / HOA | Not yet | After Auro |
+
+**Host limitations:** Logic / Pro Tools / Nuendo / Reaper can ask for 9.1.6 if the session bed matches; many hosts (Live, GarageBand, this repo’s Linux Standalone) stay stereo and never call the surround path. VST3 must be scanned after a rebuild. AU validation on Mac still uses the stereo bus unless the host instantiates 9.1.6. No object/binaural render — speaker bed only.
+
+New host IDs (English, automatable, **not** geometry-dirty): `planShape`, `ceilingType`.
 
 **Late — Jot FDN**
 
@@ -269,8 +300,14 @@ Source/
   FdnReverb.h/.cpp           16-line Jot FDN, Hadamard
   Parameters.h               APVTS layout
   RoomSizePresets.h          12 factory Size rooms (data + apply helper)
-  PluginProcessor.h/.cpp
-  PluginEditor.h/.cpp        Size ComboBox in the Room header (no RoomPlan)
+  FanWrapPresets.h           8 Fan/Wrap bounding-box Size rows
+  PlanTypes.h / PlanLook.h   Shape / ceiling enums + STRICT-ORIGINAL ink
+  RoomPlanComponent.*        Top-down plan, S/L + W/D
+  ElevationComponent.*       Ceiling glyph + H brace
+  RoomPlanPanel.*            Shape / Size / Ceiling + plan + elevation
+  SpeakerLayout.h            9.1.6 speaker table, VBAP, FDN decode
+  PluginProcessor.h/.cpp     Stereo default + 9.1.6 surround
+  PluginEditor.h/.cpp        v2.3-strict-r3 chrome
 Tests/IsmSanityCheck.cpp     Tap times vs closed-form Allen–Berkley + FDN / β / air / handoff / Size smoke
 ```
 

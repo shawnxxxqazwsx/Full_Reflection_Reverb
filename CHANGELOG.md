@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.2.0 — v2.3-strict-r3 editor + Immersive 9.1.6
+
+UI Phase 1 (drawing + presets) and the first immersive bus. Stereo listening from 1.1.0 is unchanged.
+
+### Editor (v2.3-strict-r3)
+
+- Window rebuilt to locked r3 regions: title + Bypass; **EARLY** (ISM Order, Wall Beta, Room Height, Randomize ISM); centre **ROOM PLAN** + **ELEVATION**; **LATE** (Pre-Delay, HF Damping, Output Gain); **MIX** (Dry/Wet, RT60, Early/Late + Src Z / Lis Z)
+- Plan/Elevation ink follows STRICT-ORIGINAL / Fan Hall: matte `#12181F`, gold hairline, teal L + focus ring
+- Shared `PlanLook` for every PlanShape (path / seating glyphs only). Ceiling enum is visual
+- 8 Fan/Wrap Size rows write existing room IDs plus `planShape` / `ceilingType` (not in the ISM dirty list)
+- Honest English tooltips: non-shoe-box plan and ceiling curves are preview until curved DSP
+
+### Immersive — 9.1.6 (usable)
+
+- Default bus stays **stereo**. `process()` / Mid–Side FDN decode are the same path as 1.1.0
+- Hosts may select Atmos `create9point1point6` or ITU `create9point1point6ITU` (mono/stereo in allowed)
+- Early: image direction → 4-speaker VBAP (no LFE). Late: 16 FDN lines decoded across the bed + quiet LFE
+- Auro-3D 13.1 and Ambisonic FOA are **not** in this milestone
+
+### Tests
+
+- Fan/Wrap preset table + 9.1.6 VBAP / `processSpeakers` / FDN surround smoke
+
 ## 1.1.0 — Algorithm Sprint 1 + factory Size presets
 
 DSP-only sprint toward true full-reflection stereo, plus 12 factory shoe-box Size presets. Editor layout / RoomPlan unchanged except a small **Size** combo in the existing Room header.

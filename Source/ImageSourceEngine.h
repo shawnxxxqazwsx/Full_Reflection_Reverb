@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DspCommon.h"
+#include "SpeakerLayout.h"
 
 #include <array>
 #include <atomic>
@@ -47,6 +48,7 @@ struct IsmConfig
     float sampleRate = 48000.0f;
     bool  includeDirect = false;
     bool  applyMakeup = true; // plugin level; tests can disable for Habets gain check
+    ImmersiveLayout immersive = ImmersiveLayout::stereo; // stereo process ignores this
 };
 
 struct IsmTap
@@ -62,6 +64,11 @@ struct IsmTap
     float airPoleR = 0.0f;
     int   order = 0;
     float betaProd = 1.0f; // Habets per-wall product, for tests
+    float dirX = 0.0f;     // listener → image, room axes (stereo unused)
+    float dirY = 1.0f;
+    float dirZ = 0.0f;
+    uint8_t spkIndex[4] {};
+    float   spkGain[4] {};
 };
 
 struct IsmBuildResult
@@ -87,6 +94,8 @@ public:
     void reset() noexcept;
     void publish (const IsmBuildResult& built) noexcept;
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
+    /** 9.1.6 (or any SpeakerLayout baked into the taps). Does not replace process(). */
+    void processSpeakers (const float* in, float* const* out, int nCh, int numSamples) noexcept;
 
     [[nodiscard]] int activeTapCount() const noexcept;
     [[nodiscard]] float publishedHandoffSeconds() const noexcept;

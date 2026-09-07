@@ -31,6 +31,9 @@ public:
     /** Message-thread only: handshake, then retune delay lengths to roomMean (no alloc). */
     void applyRoomScale (const FdnConfig& cfg) noexcept;
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
+    /** Late energy per speaker. Stereo process() is unchanged. nOut ≤ 16. */
+    void setSurroundDecode (const float* weights /* nOut * kLines */, int nOut) noexcept;
+    void processSurround (const float* in, float* const* out, int nOut, int numSamples) noexcept;
 
     [[nodiscard]] float currentRt60() const noexcept { return cfg_.rt60; }
     [[nodiscard]] float totalDelaySeconds() const noexcept;
@@ -49,6 +52,8 @@ private:
     std::array<float, kLines> lpState_ {};
     std::array<float, kLines> outL_ {};
     std::array<float, kLines> outR_ {};
+    std::array<float, kLines * 16> surroundW_ {};
+    int surroundCh_ = 0;
 
     std::vector<float> predelay_;
     int predMask_ = 0;

@@ -1,10 +1,14 @@
 #include "ImageSourceEngine.h"
 #include "FdnReverb.h"
 #include "RoomSizePresets.h"
+#include "FanWrapPresets.h"
+#include "SpeakerLayout.h"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 namespace
@@ -670,6 +674,144 @@ int main()
         expectTrue (big.maxDelaySeconds > 0.05f && big.maxDelaySeconds < 1.80f,
                     "20 m+ hall max image delay fits the 1.8 s ISM buffer");
         expectTrue (hall.lx != hall.ly && hall.ly != hall.lz, "large hall stays non-cubic");
+    }
+
+    // Fan / Wrap Size rows write the same 11 shoe-box IDs (drawing state is separate).
+    {
+        expectTrue (fr::kNumFanWrapPresets == 8, "eight Fan/Wrap Size rows");
+        bool allInside = true;
+        bool allNonCubic = true;
+        for (int i = 0; i < fr::kNumFanWrapPresets; ++i)
+        {
+            const auto& p = fr::kFanWrapPresets[i];
+            if (p.width == p.depth && p.depth == p.height)
+                allNonCubic = false;
+            const float m = 0.05f;
+            auto inside = [&] (float x, float y, float z)
+            {
+                return x >= m && x <= p.width - m && y >= m && y <= p.depth - m
+                    && z >= m && z <= p.height - m;
+            };
+            if (! inside (p.srcX, p.srcY, p.srcZ) || ! inside (p.lisX, p.lisY, p.lisZ))
+                allInside = false;
+
+            fr::IsmConfig pc;
+            pc.lx = p.width; pc.ly = p.depth; pc.lz = p.height;
+            pc.src = { p.srcX, p.srcY, p.srcZ };
+            pc.lis = { p.lisX, p.lisY, p.lisZ };
+            pc.order = 3; pc.beta = p.beta; pc.rt60 = p.rt60;
+            pc.randomize = true; pc.sampleRate = 48000.0f;
+            const auto built = fr::ImageSourceEngine::buildTaps (pc);
+            expectTrue (built.count >= 8, p.displayName);
+        }
+        expectTrue (allNonCubic && allInside, "Fan/Wrap presets are non-cubic with src/lis inside the box");
+
+        int writes = 0;
+        bool onlyAllowed = true;
+        fr::applyFanWrapPreset (0, [&] (const char* id, float)
+        {
+            ++writes;
+            const bool ok = std::strcmp (id, "roomWidth") == 0 || std::strcmp (id, "roomDepth") == 0
+                         || std::strcmp (id, "roomHeight") == 0
+                         || std::strcmp (id, "srcX") == 0 || std::strcmp (id, "srcY") == 0
+                         || std::strcmp (id, "srcZ") == 0
+                         || std::strcmp (id, "lisX") == 0 || std::strcmp (id, "lisY") == 0
+                         || std::strcmp (id, "lisZ") == 0
+                         || std::strcmp (id, "wallBeta") == 0 || std::strcmp (id, "rt60") == 0;
+            if (! ok)
+                onlyAllowed = false;
+        });
+        expectTrue (writes == 11 && onlyAllowed, "Fan/Wrap apply writes the 11 existing APVTS IDs only");
+    }
+
+    // 9.1.6 smoke: speaker table, VBAP, ISM/FDN multi-out. Stereo process stays the default path.
+    {
+        const auto L = fr::makeAtmos916();
+        expectTrue (L.count == 16 && L.lfeIndex == 3, "Atmos 9.1.6 has 16 slots and LFE at index 3");
+        uint8_t idx[4] {};
+        float ww[4] {};
+        fr::panToSpeakers (L, 0.0f, -1.0f, 0.0f, idx, ww); // front (−Y)
+        float e = ww[0] * ww[0] + ww[1] * ww[1] + ww[2] * ww[2] + ww[3] * ww[3];
+        expectTrue (std::abs (e - 1.0f) < 0.08f, "front VBAP energy is ~1");
+        bool hitLfe = false;
+        for (int k = 0; k < 4; ++k)
+            if (ww[k] > 0.0f && (int) idx[k] == L.lfeIndex)
+                hitLfe = true;
+        expectTrue (! hitLfe, "early VBAP never selects LFE");
+
+        float dec[16 * 16];
+        fr::fillFdnDecode916 (dec);
+        float lfeE = 0.0f, bedE = 0.0f;
+        for (int line = 0; line < 16; ++line)
+        {
+            lfeE += dec[3 * 16 + line] * dec[3 * 16 + line];
+            bedE += dec[0 * 16 + line] * dec[0 * 16 + line];
+        }
+        expectTrue (lfeE > 0.0f && lfeE < bedE, "FDN LFE energy is present but quieter than L");
+
+        fr::IsmConfig sc = cfg;
+        sc.immersive = fr::ImmersiveLayout::atmos916;
+        sc.includeDirect = false;
+        sc.randomize = false;
+        sc.airAbsorption = 0.0f;
+        const auto builtS = fr::ImageSourceEngine::buildTaps (sc);
+        expectTrue (builtS.count > 4, "9.1.6 ISM still builds shoe-box taps");
+        bool anySpk = false;
+        for (int i = 0; i < builtS.count; ++i)
+            if (std::abs (builtS.taps[(size_t) i].spkGain[0]) > 1.0e-8f)
+                anySpk = true;
+        expectTrue (anySpk, "9.1.6 taps carry speaker gains");
+
+        fr::ImageSourceEngine ismS;
+        ismS.prepare (48000.0, 1.0f);
+        ismS.publish (builtS);
+        std::vector<float> impulse (256, 0.0f);
+        impulse[0] = 1.0f;
+        std::array<std::vector<float>, 16> ch {};
+        float* ptrs[16];
+        for (int c = 0; c < 16; ++c)
+        {
+            ch[(size_t) c].assign (256, 0.0f);
+            ptrs[c] = ch[(size_t) c].data();
+        }
+        ismS.processSpeakers (impulse.data(), ptrs, 16, 256);
+        float eL = 0, eR = 0, eBed = 0, eH = 0;
+        for (int i = 0; i < 256; ++i)
+        {
+            eL += ch[0][(size_t) i] * ch[0][(size_t) i];
+            eR += ch[1][(size_t) i] * ch[1][(size_t) i];
+            eBed += ch[2][(size_t) i] * ch[2][(size_t) i] + ch[4][(size_t) i] * ch[4][(size_t) i];
+            eH += ch[10][(size_t) i] * ch[10][(size_t) i] + ch[14][(size_t) i] * ch[14][(size_t) i];
+        }
+        expectTrue (eL + eR + eBed > 0.0f, "9.1.6 early field has bed energy");
+        expectTrue (ch[3][1] * ch[3][1] < (eL + eR) * 0.05f + 1.0e-12f, "LFE early stays near silent");
+        expectTrue (eH >= 0.0f, "height energy is finite");
+
+        fr::FdnReverb fdnS;
+        fdnS.prepare (48000.0);
+        fr::FdnConfig fc;
+        fc.sampleRate = 48000.0f;
+        fc.rt60 = 1.2f;
+        fc.handoffGain = 0.3f;
+        fdnS.setConfig (fc);
+        fdnS.setSurroundDecode (dec, 16);
+        std::vector<float> ones (512, 0.0f);
+        ones[0] = 1.0f;
+        for (int c = 0; c < 16; ++c)
+            ch[(size_t) c].assign (512, 0.0f);
+        fdnS.processSurround (ones.data(), ptrs, 16, 512);
+        float lateSum = 0.0f;
+        int live = 0;
+        for (int c = 0; c < 16; ++c)
+        {
+            float e = 0.0f;
+            for (int i = 0; i < 512; ++i)
+                e += ch[(size_t) c][(size_t) i] * ch[(size_t) c][(size_t) i];
+            lateSum += e;
+            if (e > 1.0e-12f)
+                ++live;
+        }
+        expectTrue (lateSum > 0.0f && live >= 8, "FDN surround decode lights most of the 16 speakers");
     }
 
     if (gFails != 0)

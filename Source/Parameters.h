@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PlanTypes.h"
+
 #include <juce_audio_processors/juce_audio_processors.h>
 
 namespace IDs
@@ -33,6 +35,9 @@ namespace IDs
     inline constexpr const char* randomizeIsm  = "randomizeIsm";
     inline constexpr const char* bypass        = "bypass";
     inline constexpr const char* outputGain    = "outputGain";
+    // Drawing-only. Do not add these to the processor geometry-dirty list.
+    inline constexpr const char* planShape     = "planShape";
+    inline constexpr const char* ceilingType   = "ceilingType";
 }
 
 inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
@@ -96,6 +101,18 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         ParameterID { IDs::randomizeIsm, 1 }, "Randomize ISM", true));
     p.push_back (std::make_unique<AudioParameterBool> (
         ParameterID { IDs::bypass, 1 }, "Bypass", false));
+
+    juce::StringArray shapes;
+    for (int i = 0; i < fr::kNumPlanShapes; ++i)
+        shapes.add (fr::kPlanShapeLabels[i]);
+    p.push_back (std::make_unique<AudioParameterChoice> (
+        ParameterID { IDs::planShape, 1 }, "Plan Shape", shapes, 0));
+
+    juce::StringArray ceilings;
+    for (int i = 0; i < fr::kNumCeilingTypes; ++i)
+        ceilings.add (fr::kCeilingTypeLabels[i]);
+    p.push_back (std::make_unique<AudioParameterChoice> (
+        ParameterID { IDs::ceilingType, 1 }, "Ceiling Type", ceilings, 0));
 
     return { p.begin(), p.end() };
 }

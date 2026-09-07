@@ -5,7 +5,7 @@ if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
 endif()
 
-project(FullReflectionReverb VERSION 1.1.0 LANGUAGES C CXX)
+project(FullReflectionReverb VERSION 1.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -81,11 +81,21 @@ if(FULLREFLECTION_BUILD_PLUGIN)
         PRIVATE
             Source/PluginProcessor.cpp
             Source/PluginEditor.cpp
+            Source/RoomPlanComponent.cpp
+            Source/ElevationComponent.cpp
+            Source/RoomPlanPanel.cpp
             ${FR_DSP_SOURCES}
             Source/PluginProcessor.h
             Source/PluginEditor.h
             Source/Parameters.h
             Source/RoomSizePresets.h
+            Source/FanWrapPresets.h
+            Source/PlanTypes.h
+            Source/PlanLook.h
+            Source/RoomPlanComponent.h
+            Source/ElevationComponent.h
+            Source/RoomPlanPanel.h
+            Source/SpeakerLayout.h
             Source/ImageSourceEngine.h
             Source/FdnReverb.h
             Source/DspCommon.h

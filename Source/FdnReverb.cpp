@@ -227,4 +227,110 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
     predWrite_ = pw;
 }
 
+void FdnReverb::setSurroundDecode (const float* weights, int nOut) noexcept
+{
+    surroundCh_ = clampi (nOut, 0, 16);
+    surroundW_.fill (0.0f);
+    if (weights == nullptr || surroundCh_ <= 0)
+        return;
+    const int n = surroundCh_ * kLines;
+    for (int i = 0; i < n; ++i)
+        surroundW_[(size_t) i] = weights[i];
+}
+
+void FdnReverb::processSurround (const float* in, float* const* out, int nOut, int numSamples) noexcept
+{
+    if (in == nullptr || out == nullptr || nOut <= 0 || predelay_.empty())
+        return;
+
+    audioGen_.store (publishedGen_.load (std::memory_order_acquire), std::memory_order_release);
+
+    const float fs = cfg_.sampleRate;
+    int minLen = length_[0];
+    for (int i = 1; i < kLines; ++i)
+        minLen = std::min (minLen, length_[i]);
+    const float minLineSec = (float) std::max (1, minLen) / fs;
+    const float targetOnset = cfg_.predelaySeconds + cfg_.handoffSeconds;
+    const float predSec = clampf (targetOnset - minLineSec, 1.0f / fs, 0.70f);
+    const float maxPred = (float) predMask_ - 4.0f;
+    const float predDelay = clampf (predSec * fs, 1.0f, maxPred);
+    const float inS = inputScale_;
+    const float hadamardScale = 0.25f;
+    const int chUse = clampi (nOut, 1, 16);
+
+    float* pred = predelay_.data();
+    int pw = predWrite_;
+
+    for (int n = 0; n < numSamples; ++n)
+    {
+        pred[pw] = in[n];
+        const float x = interpolateLagrange3 (pred, predMask_, (float) pw - predDelay) * inS;
+
+        float z[kLines];
+        for (int i = 0; i < kLines; ++i)
+        {
+            auto& line = lines_[(size_t) i];
+            const int len = length_[i];
+            int rp = write_[i] - len;
+            while (rp < 0)
+                rp += len;
+            const float s = line[(size_t) rp];
+            const float a = lp_[i];
+            z[i] = gain_[i] * (1.0f - a) * s + a * lpState_[i];
+            lpState_[i] = z[i];
+        }
+
+        float acc[16] {};
+        if (surroundCh_ > 0)
+        {
+            const int rows = surroundCh_ < chUse ? surroundCh_ : chUse;
+            for (int c = 0; c < rows; ++c)
+                for (int i = 0; i < kLines; ++i)
+                    acc[c] += z[i] * surroundW_[(size_t) (c * kLines + i)];
+        }
+        else
+        {
+            // Fallback: existing stereo decode on 0/1 so a missing matrix is still audible.
+            for (int i = 0; i < kLines; ++i)
+            {
+                acc[0] += z[i] * outL_[i];
+                if (chUse > 1)
+                    acc[1] += z[i] * outR_[i];
+            }
+        }
+
+        for (int len = 1; len < kLines; len <<= 1)
+        {
+            for (int i = 0; i < kLines; i += len << 1)
+            {
+                for (int j = 0; j < len; ++j)
+                {
+                    const float a = z[i + j];
+                    const float b = z[i + j + len];
+                    z[i + j] = a + b;
+                    z[i + j + len] = a - b;
+                }
+            }
+        }
+
+        for (int i = 0; i < kLines; ++i)
+        {
+            auto& line = lines_[(size_t) i];
+            const int len = length_[i];
+            line[(size_t) write_[i]] = z[i] * hadamardScale + x;
+            write_[i] = write_[i] + 1;
+            if (write_[i] >= len)
+                write_[i] = 0;
+        }
+
+        for (int c = 0; c < chUse; ++c)
+            if (out[c] != nullptr)
+                out[c][n] = acc[c];
+
+        pw = (pw + 1) & predMask_;
+    }
+
+    predWrite_ = pw;
+}
+
 } // namespace fr

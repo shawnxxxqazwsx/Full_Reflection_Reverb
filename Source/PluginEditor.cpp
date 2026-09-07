@@ -1,23 +1,33 @@
 #include "PluginEditor.h"
-#include "RoomSizePresets.h"
+#include "PlanLook.h"
 
 namespace
 {
-    const juce::Colour kBg      { 0xff141820 };
-    const juce::Colour kPanel   { 0xff1e2530 };
-    const juce::Colour kPanel2  { 0xff252d3a };
-    const juce::Colour kGold    { 0xffd4b07a };
-    const juce::Colour kTeal    { 0xff7aa8a4 };
-    const juce::Colour kText    { 0xffece6da };
-    const juce::Colour kMuted   { 0xff8b93a4 };
+    const juce::Colour kBg      { 0xff12181f };
+    const juce::Colour kPanel   { 0xff151c24 };
+    const juce::Colour kPanel2  { 0xff262c38 };
+    const juce::Colour kGold    { 0xffc5a467 };
+    const juce::Colour kTeal    { 0xff5cb1b1 };
+    const juce::Colour kText    { 0xffd1d5db };
+    const juce::Colour kMuted   { 0xff9aa3b2 };
     const juce::Colour kLine    { 0xff323a48 };
 
     juce::Font uiFont (float height, bool bold = false)
     {
         auto f = juce::Font (juce::FontOptions{}.withHeight (height));
-        if (bold)
-            f = f.boldened();
-        return f;
+        return bold ? f.boldened() : f;
+    }
+
+    void paintRegion (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& title)
+    {
+        g.setColour (kPanel);
+        g.fillRoundedRectangle (r.toFloat(), 8.0f);
+        g.setColour (kGold.withMultipliedAlpha (0.45f));
+        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 8.0f, 1.0f);
+        g.setColour (kGold);
+        g.setFont (uiFont (12.0f, true));
+        g.drawFittedText (title, r.removeFromTop (24).reduced (10, 0),
+                          juce::Justification::centredLeft, 1);
     }
 }
 
@@ -27,13 +37,16 @@ FullReflectionReverbEditor::Look::Look()
     setColour (juce::Slider::textBoxTextColourId, kText);
     setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff12161d));
     setColour (juce::Slider::textBoxOutlineColourId, kLine);
+    setColour (juce::Slider::trackColourId, kGold);
+    setColour (juce::Slider::thumbColourId, kGold);
+    setColour (juce::Slider::backgroundColourId, kPanel2);
     setColour (juce::Label::textColourId, kMuted);
     setColour (juce::ToggleButton::textColourId, kText);
     setColour (juce::ToggleButton::tickColourId, kGold);
     setColour (juce::ToggleButton::tickDisabledColourId, kMuted);
     setColour (juce::ComboBox::backgroundColourId, kPanel2);
     setColour (juce::ComboBox::textColourId, kText);
-    setColour (juce::ComboBox::outlineColourId, kLine);
+    setColour (juce::ComboBox::outlineColourId, juce::Colour (0xff5a6270));
     setColour (juce::ComboBox::arrowColourId, kGold);
     setColour (juce::ComboBox::focusedOutlineColourId, kGold);
     setColour (juce::PopupMenu::backgroundColourId, kPanel);
@@ -45,7 +58,7 @@ FullReflectionReverbEditor::Look::Look()
 void FullReflectionReverbEditor::Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
                                                           float sliderPos, float a0, float a1, juce::Slider& s)
 {
-    const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat().reduced (6.0f);
+    const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat().reduced (7.0f);
     const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
     const auto c = bounds.getCentre();
     const float angle = a0 + sliderPos * (a1 - a0);
@@ -53,29 +66,47 @@ void FullReflectionReverbEditor::Look::drawRotarySlider (juce::Graphics& g, int 
                       || s.getName().containsIgnoreCase ("hfDamp")
                       || s.getName().containsIgnoreCase ("earlyLate")
                       || s.getName().containsIgnoreCase ("dryWet")
-                      || s.getName().containsIgnoreCase ("preDelay");
+                      || s.getName().containsIgnoreCase ("preDelay")
+                      || s.getName().containsIgnoreCase ("outputGain");
     const auto accent = late ? kTeal : kGold;
 
     g.setColour (juce::Colour (0xff0d1016));
     g.fillEllipse (c.x - radius, c.y - radius, radius * 2.0f, radius * 2.0f);
 
     juce::Path arc;
-    arc.addCentredArc (c.x, c.y, radius - 3.0f, radius - 3.0f, 0.0f, a0, a1, true);
+    arc.addCentredArc (c.x, c.y, radius - 2.0f, radius - 2.0f, 0.0f, a0, a1, true);
     g.setColour (kLine);
-    g.strokePath (arc, juce::PathStrokeType (3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath (arc, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
     juce::Path val;
-    val.addCentredArc (c.x, c.y, radius - 3.0f, radius - 3.0f, 0.0f, a0, angle, true);
+    val.addCentredArc (c.x, c.y, radius - 2.0f, radius - 2.0f, 0.0f, a0, angle, true);
     g.setColour (accent);
-    g.strokePath (val, juce::PathStrokeType (3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath (val, juce::PathStrokeType (1.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
     juce::Path needle;
-    needle.addRectangle (-0.8f, -radius + 8.0f, 1.6f, radius * 0.42f);
-    g.setColour (kText.withMultipliedAlpha (0.9f));
+    needle.addRectangle (-0.6f, -radius + 7.0f, 1.2f, radius * 0.46f);
+    g.setColour (kText.withMultipliedAlpha (0.92f));
     g.fillPath (needle, juce::AffineTransform::rotation (angle).translated (c.x, c.y));
 
+    g.setColour (accent.withMultipliedAlpha (0.90f));
+    g.fillEllipse (c.x - 2.6f, c.y - 2.6f, 5.2f, 5.2f);
+}
+
+void FullReflectionReverbEditor::Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h,
+                                                         float pos, float, float, juce::Slider::SliderStyle,
+                                                         juce::Slider& s)
+{
+    auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (2.0f, 6.0f);
+    const bool teal = s.getName().containsIgnoreCase ("lisZ");
+    const auto accent = teal ? kTeal : kGold;
+    g.setColour (kPanel2);
+    g.fillRoundedRectangle (r, 3.0f);
+    g.setColour (kLine);
+    g.drawRoundedRectangle (r, 3.0f, 1.0f);
+    auto fill = r.withWidth (juce::jmax (2.0f, (pos - (float) x)));
+    fill = fill.getIntersection (r);
     g.setColour (accent.withMultipliedAlpha (0.85f));
-    g.fillEllipse (c.x - 3.2f, c.y - 3.2f, 6.4f, 6.4f);
+    g.fillRoundedRectangle (fill, 3.0f);
 }
 
 void FullReflectionReverbEditor::Look::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b,
@@ -83,13 +114,13 @@ void FullReflectionReverbEditor::Look::drawToggleButton (juce::Graphics& g, juce
 {
     auto r = b.getLocalBounds().toFloat().reduced (1.0f);
     const bool on = b.getToggleState();
-    g.setColour (on ? kGold.withMultipliedAlpha (highlighted ? 0.28f : 0.18f)
+    g.setColour (on ? kGold.withMultipliedAlpha (highlighted ? 0.28f : 0.16f)
                     : kPanel2.withMultipliedAlpha (highlighted ? 1.0f : 0.85f));
-    g.fillRoundedRectangle (r, 6.0f);
+    g.fillRoundedRectangle (r, 5.0f);
     g.setColour (on ? kGold : kLine);
-    g.drawRoundedRectangle (r, 6.0f, 1.2f);
+    g.drawRoundedRectangle (r, 5.0f, 1.15f);
     g.setColour (on ? kText : kMuted);
-    g.setFont (uiFont (13.0f, true));
+    g.setFont (uiFont (12.0f, true));
     g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (6, 0),
                       juce::Justification::centred, 1);
 }
@@ -101,7 +132,7 @@ juce::Font FullReflectionReverbEditor::Look::getTextButtonFont (juce::TextButton
 
 juce::Font FullReflectionReverbEditor::Look::getLabelFont (juce::Label&)
 {
-    return uiFont (11.5f);
+    return uiFont (11.0f);
 }
 
 juce::Label* FullReflectionReverbEditor::Look::createSliderTextBox (juce::Slider& s)
@@ -127,11 +158,26 @@ void FullReflectionReverbEditor::Knob::setup (FullReflectionReverbProcessor& pro
     attach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, slider);
 }
 
+void FullReflectionReverbEditor::Meter::setup (FullReflectionReverbProcessor& proc, const juce::String& id,
+                                               const juce::String& name, Look& lf, bool)
+{
+    slider.setSliderStyle (juce::Slider::LinearHorizontal);
+    slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 48, 16);
+    slider.setNumDecimalPlacesToDisplay (2);
+    slider.setName (id);
+    slider.setLookAndFeel (&lf);
+    title.setText (name, juce::dontSendNotification);
+    title.setJustificationType (juce::Justification::centredLeft);
+    title.setFont (uiFont (10.5f, true));
+    title.setLookAndFeel (&lf);
+    attach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, slider);
+}
+
 FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProcessor& p)
-    : AudioProcessorEditor (&p), proc_ (p)
+    : AudioProcessorEditor (&p), proc_ (p), planPanel_ (p)
 {
     setLookAndFeel (&look_);
-    setSize (920, 572);
+    setSize (1100, 652);
     setResizable (false, false);
 
     auto add = [this] (Knob& k, const char* id, const juce::String& name, int decimals = 2)
@@ -141,43 +187,28 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
         addAndMakeVisible (k.title);
     };
 
-    add (roomW_, IDs::roomWidth,  "Width", 2);
-    add (roomD_, IDs::roomDepth,  "Depth", 2);
-    add (roomH_, IDs::roomHeight, "Height", 2);
-    add (srcX_,  IDs::srcX, "Src X", 2);
-    add (srcY_,  IDs::srcY, "Src Y", 2);
-    add (srcZ_,  IDs::srcZ, "Src Z", 2);
-    add (lisX_,  IDs::lisX, "Lis X", 2);
-    add (lisY_,  IDs::lisY, "Lis Y", 2);
-    add (lisZ_,  IDs::lisZ, "Lis Z", 2);
-    add (order_, IDs::ismOrder, "Order", 0);
-    add (beta_,  IDs::wallBeta, "Beta", 3);
-    add (rt60_,  IDs::rt60, "RT60", 2);
-    add (mix_,   IDs::earlyLateMix, "Early/Late", 2);
-    add (dryWet_, IDs::dryWet, "Dry/Wet", 2);
-    add (preDelay_, IDs::preDelay, "Predelay", 1);
-    add (hfDamp_, IDs::hfDamping, "HF Damp", 2);
-    add (outGain_, IDs::outputGain, "Output", 1);
+    add (order_,    IDs::ismOrder,     "ISM Order", 0);
+    add (beta_,     IDs::wallBeta,     "Wall Beta", 3);
+    add (roomH_,    IDs::roomHeight,   "Room Height", 2);
+    add (preDelay_, IDs::preDelay,     "Pre-Delay", 1);
+    add (hfDamp_,   IDs::hfDamping,    "HF Damping", 2);
+    add (outGain_,  IDs::outputGain,   "Output Gain", 1);
+    add (dryWet_,   IDs::dryWet,       "Dry/Wet", 2);
+    add (rt60_,     IDs::rt60,         "RT60", 2);
+    add (mix_,      IDs::earlyLateMix, "Early/Late", 2);
 
-    sizeLabel_.setText ("Size", juce::dontSendNotification);
-    sizeLabel_.setJustificationType (juce::Justification::centredLeft);
-    sizeLabel_.setMinimumHorizontalScale (0.80f);
-    sizeLabel_.setLookAndFeel (&look_);
-    addAndMakeVisible (sizeLabel_);
+    srcZ_.setup (proc_, IDs::srcZ, "Src Z", look_, false);
+    lisZ_.setup (proc_, IDs::lisZ, "Lis Z", look_, true);
+    addAndMakeVisible (srcZ_.slider);
+    addAndMakeVisible (srcZ_.title);
+    addAndMakeVisible (lisZ_.slider);
+    addAndMakeVisible (lisZ_.title);
 
-    sizeBox_.setLookAndFeel (&look_);
-    sizeBox_.setTextWhenNothingSelected ("Size");
-    for (int i = 0; i < fr::kNumRoomSizePresets; ++i)
-        sizeBox_.addItem (fr::kRoomSizePresets[i].displayName, i + 1);
-    const int studio = fr::indexOfRoomSizePreset ("studioLive");
-    sizeBox_.setSelectedId (studio >= 0 ? studio + 1 : 4, juce::dontSendNotification);
-    sizeBox_.onChange = [this]
-    {
-        const int id = sizeBox_.getSelectedId();
-        if (id >= 1 && id <= fr::kNumRoomSizePresets)
-            proc_.applyRoomSizePreset (id - 1);
-    };
-    addAndMakeVisible (sizeBox_);
+    roomH_.slider.setTooltip ("Room Height — linked to Elevation H.");
+    order_.slider.setTooltip ("ISM image order (2–5). Shoe-box early field.");
+    beta_.slider.setTooltip ("Global wall reflection coefficient.");
+
+    addAndMakeVisible (planPanel_);
 
     randomize_.setLookAndFeel (&look_);
     bypass_.setLookAndFeel (&look_);
@@ -193,81 +224,57 @@ void FullReflectionReverbEditor::paint (juce::Graphics& g)
 {
     g.fillAll (kBg);
 
-    auto header = getLocalBounds().removeFromTop (72);
+    auto header = getLocalBounds().removeFromTop (48);
     g.setColour (kPanel);
     g.fillRect (header);
-
-    g.setColour (kGold);
-    g.fillRect (0, 72, getWidth(), 2);
+    g.setColour (kGold.withMultipliedAlpha (0.70f));
+    g.fillRect (0, 48, getWidth(), 1);
 
     g.setColour (kText);
-    g.setFont (uiFont (24.0f, true));
-    g.drawFittedText ("Full Reflection Reverb",
-                      { 20, 10, 480, 32 }, juce::Justification::centredLeft, 1);
+    g.setFont (uiFont (18.0f));
+    g.drawFittedText ("FULL REFLECTION REVERB",
+                      { 18, 10, 520, 28 }, juce::Justification::centredLeft, 1);
 
-    g.setColour (kGold);
-    g.setFont (uiFont (13.0f));
-    g.drawFittedText ("Early Allen-Berkley ISM  +  Late Jot FDN",
-                      { 20, 40, 480, 22 }, juce::Justification::centredLeft, 1);
+    paintRegion (g, { 16,  56, 176, 400 }, "EARLY");
+    paintRegion (g, { 924, 56, 160, 400 }, "LATE");
+    paintRegion (g, { 16, 468, 1068, 168 }, "MIX");
 
     g.setColour (kMuted);
-    g.setFont (uiFont (12.0f));
-    g.drawFittedText ("Near-specular shoe-box  ·  beta -> 1  ·  not optical TIR",
-                      getWidth() - 430, 22, 410, 32, juce::Justification::centredRight, 1);
-
-    auto panel = [] (juce::Graphics& gg, juce::Rectangle<int> r, const juce::String& title)
-    {
-        gg.setColour (kPanel);
-        gg.fillRoundedRectangle (r.toFloat(), 10.0f);
-        gg.setColour (kLine);
-        gg.drawRoundedRectangle (r.toFloat(), 10.0f, 1.0f);
-        gg.setColour (kGold);
-        gg.setFont (uiFont (13.0f, true));
-        gg.drawFittedText (title, r.removeFromTop (28).reduced (12, 0),
-                           juce::Justification::centredLeft, 1);
-    };
-
-    panel (g, { 16, 88, 288, 296 },  "Room");
-    panel (g, { 316, 88, 288, 296 }, "Positions");
-    panel (g, { 616, 88, 288, 296 }, "Early / Late");
-    panel (g, { 16, 396, 888, 160 }, "Mix / Output");
+    g.setFont (uiFont (10.0f));
+    g.drawFittedText ("H  ↔  Elevation",
+                      { 26, 402, 156, 16 }, juce::Justification::centred, 1);
 }
 
 void FullReflectionReverbEditor::resized()
 {
     auto place = [] (Knob& k, juce::Rectangle<int> cell)
     {
-        auto t = cell.removeFromTop (22);
+        auto t = cell.removeFromTop (18);
         k.title.setBounds (t);
         k.slider.setBounds (cell.reduced (2, 0));
     };
 
-    // Room panel header: painted "Room" on the left, Size combo on the right.
-    sizeLabel_.setBounds (70, 94, 32, 22);
-    sizeBox_.setBounds (102, 94, 190, 22);
+    bypass_.setBounds (getWidth() - 116, 10, 100, 28);
 
-    place (roomW_, { 28, 122, 86, 118 });
-    place (roomD_, { 118, 122, 86, 118 });
-    place (roomH_, { 208, 122, 86, 118 });
+    place (order_,  { 30,  86, 148, 100 });
+    place (beta_,   { 30, 186, 148, 100 });
+    place (roomH_,  { 30, 286, 148, 100 });
+    randomize_.setBounds (30, 394, 148, 28);
 
-    place (srcX_, { 328, 122, 86, 118 });
-    place (srcY_, { 418, 122, 86, 118 });
-    place (srcZ_, { 508, 122, 86, 118 });
-    place (lisX_, { 328, 252, 86, 118 });
-    place (lisY_, { 418, 252, 86, 118 });
-    place (lisZ_, { 508, 252, 86, 118 });
+    planPanel_.setBounds (200, 56, 716, 400);
 
-    place (order_, { 628, 122, 86, 118 });
-    place (beta_,  { 718, 122, 86, 118 });
-    place (rt60_,  { 808, 122, 86, 118 });
-    randomize_.setBounds (636, 256, 248, 36);
-    bypass_.setBounds (636, 302, 248, 36);
+    place (preDelay_, { 934, 86,  140, 100 });
+    place (hfDamp_,   { 934, 186, 140, 100 });
+    place (outGain_,  { 934, 286, 140, 100 });
 
-    place (mix_,      { 36,  428, 108, 116 });
-    place (dryWet_,   { 152, 428, 108, 116 });
-    place (preDelay_, { 268, 428, 108, 116 });
-    place (hfDamp_,   { 384, 428, 108, 116 });
-    place (outGain_,  { 500, 428, 108, 116 });
+    srcZ_.title.setBounds  (32, 500, 52, 18);
+    srcZ_.slider.setBounds (86, 498, 200, 22);
+    lisZ_.title.setBounds  (32, 528, 52, 18);
+    lisZ_.slider.setBounds (86, 526, 200, 22);
+
+    place (dryWet_, { 360, 496, 140, 128 });
+    place (rt60_,   { 520, 496, 140, 128 });
+    place (mix_,    { 680, 496, 140, 128 });
 }
 
 FullReflectionReverbEditor::~FullReflectionReverbEditor()

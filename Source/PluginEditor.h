@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "RoomPlanPanel.h"
 
 class FullReflectionReverbEditor final : public juce::AudioProcessorEditor
 {
@@ -18,6 +19,8 @@ private:
         Look();
         void drawRotarySlider (juce::Graphics&, int, int, int, int,
                                float, float, float, juce::Slider&) override;
+        void drawLinearSlider (juce::Graphics&, int, int, int, int,
+                               float, float, float, juce::Slider::SliderStyle, juce::Slider&) override;
         void drawToggleButton (juce::Graphics&, juce::ToggleButton&,
                                bool, bool) override;
         juce::Font getTextButtonFont (juce::TextButton&, int) override;
@@ -35,17 +38,26 @@ private:
                     const juce::String& name, Look& lf, int decimals = 2);
     };
 
+    struct Meter
+    {
+        juce::Slider slider;
+        juce::Label  title;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attach;
+
+        void setup (FullReflectionReverbProcessor& proc, const juce::String& id,
+                    const juce::String& name, Look& lf, bool teal);
+    };
+
     FullReflectionReverbProcessor& proc_;
     Look look_;
 
-    Knob roomW_, roomD_, roomH_;
-    Knob srcX_, srcY_, srcZ_;
-    Knob lisX_, lisY_, lisZ_;
-    Knob order_, beta_, rt60_;
-    Knob mix_, dryWet_, preDelay_, hfDamp_, outGain_;
+    Knob order_, beta_, roomH_;
+    Knob preDelay_, hfDamp_, outGain_;
+    Knob dryWet_, rt60_, mix_;
+    Meter srcZ_, lisZ_;
 
-    juce::Label sizeLabel_;
-    juce::ComboBox sizeBox_;
+    RoomPlanPanel planPanel_;
+    juce::TooltipWindow tips_ { this, 450 };
 
     juce::ToggleButton randomize_ { "Randomize ISM" };
     juce::ToggleButton bypass_ { "Bypass" };

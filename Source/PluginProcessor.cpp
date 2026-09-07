@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "FanWrapPresets.h"
 #include "RoomSizePresets.h"
 
 namespace
@@ -83,6 +84,9 @@ fr::IsmConfig FullReflectionReverbProcessor::currentIsmConfig() const
     c.speedOfSound = fr::kSpeedOfSound;
     c.airAbsorption = readParam (IDs::airAbsorption);
     c.rt60 = readParam (IDs::rt60);
+    c.immersive = (getTotalNumOutputChannels() >= 16)
+                      ? fr::ImmersiveLayout::atmos916
+                      : fr::ImmersiveLayout::stereo;
     return c;
 }
 
@@ -99,17 +103,53 @@ fr::FdnConfig FullReflectionReverbProcessor::currentFdnConfig (float handoffSec,
     return c;
 }
 
+void FullReflectionReverbProcessor::setFloatParam (const char* id, float value)
+{
+    auto* p = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (id));
+    if (p == nullptr)
+        return;
+    p->beginChangeGesture();
+    p->setValueNotifyingHost (p->convertTo0to1 (value));
+    p->endChangeGesture();
+}
+
+void FullReflectionReverbProcessor::setChoiceIndex (const char* id, int index)
+{
+    auto* p = dynamic_cast<juce::AudioParameterChoice*> (apvts.getParameter (id));
+    if (p == nullptr)
+        return;
+    p->beginChangeGesture();
+    *p = index;
+    p->endChangeGesture();
+}
+
 void FullReflectionReverbProcessor::applyRoomSizePreset (int index)
 {
     fr::applyRoomSizePreset (index, [this] (const char* id, float value)
     {
-        auto* p = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (id));
-        if (p == nullptr)
-            return;
-        p->beginChangeGesture();
-        p->setValueNotifyingHost (p->convertTo0to1 (value));
-        p->endChangeGesture();
+        setFloatParam (id, value);
     });
+
+    if (index < 0 || index >= fr::kNumRoomSizePresets)
+        return;
+
+    setChoiceIndex (IDs::planShape, (int) fr::shapeForRoomSizeKey (fr::kRoomSizePresets[index].key));
+    setChoiceIndex (IDs::ceilingType, (int) fr::CeilingType::flat);
+}
+
+void FullReflectionReverbProcessor::applyFanWrapPreset (int index)
+{
+    fr::applyFanWrapPreset (index, [this] (const char* id, float value)
+    {
+        setFloatParam (id, value);
+    });
+
+    if (index < 0 || index >= fr::kNumFanWrapPresets)
+        return;
+
+    const auto& p = fr::kFanWrapPresets[index];
+    setChoiceIndex (IDs::planShape, (int) p.shape);
+    setChoiceIndex (IDs::ceilingType, (int) p.ceiling);
 }
 
 void FullReflectionReverbProcessor::clampPositionsToRoom()
@@ -169,6 +209,7 @@ void FullReflectionReverbProcessor::prepareToPlay (double sampleRate, int sample
 
     ism_.prepare (sampleRate, 1.80f);
     fdn_.prepare (sampleRate);
+    applyImmersiveRouting();
     rebuildEarly();
 
     const double ramp = 0.03;
@@ -189,15 +230,206 @@ void FullReflectionReverbProcessor::releaseResources()
     fdn_.reset();
 }
 
+namespace
+{
+    int channelIndexOf (const juce::AudioChannelSet& set, juce::AudioChannelSet::ChannelType t)
+    {
+        for (int i = 0; i < set.size(); ++i)
+            if (set.getTypeOfChannel (i) == t)
+                return i;
+        return -1;
+    }
+
+    void fillHostMap (const juce::AudioChannelSet& set, std::array<int, fr::kMaxSpeakers>& host)
+    {
+        using CT = juce::AudioChannelSet::ChannelType;
+        host.fill (-1);
+        auto assign = [&] (fr::SpkRole role, CT t)
+        {
+            const int r = (int) role;
+            if (host[(size_t) r] < 0)
+                host[(size_t) r] = channelIndexOf (set, t);
+        };
+
+        assign (fr::SpkRole::L,   CT::left);
+        assign (fr::SpkRole::R,   CT::right);
+        assign (fr::SpkRole::C,   CT::centre);
+        assign (fr::SpkRole::LFE, CT::LFE);
+        assign (fr::SpkRole::Lss, CT::leftSurroundSide);
+        assign (fr::SpkRole::Rss, CT::rightSurroundSide);
+        assign (fr::SpkRole::Lsr, CT::leftSurroundRear);
+        assign (fr::SpkRole::Rsr, CT::rightSurroundRear);
+        assign (fr::SpkRole::Lw,  CT::wideLeft);
+        assign (fr::SpkRole::Rw,  CT::wideRight);
+        assign (fr::SpkRole::Tfl, CT::topFrontLeft);
+        assign (fr::SpkRole::Tfr, CT::topFrontRight);
+        assign (fr::SpkRole::Tsl, CT::topSideLeft);
+        assign (fr::SpkRole::Tsr, CT::topSideRight);
+        assign (fr::SpkRole::Trl, CT::topRearLeft);
+        assign (fr::SpkRole::Trr, CT::topRearRight);
+
+        // ITU 9.1.6 aliases when Atmos-named types are absent.
+        if (host[(int) fr::SpkRole::Lss] < 0)
+            assign (fr::SpkRole::Lss, CT::leftSurround);
+        if (host[(int) fr::SpkRole::Rss] < 0)
+            assign (fr::SpkRole::Rss, CT::rightSurround);
+        if (host[(int) fr::SpkRole::Lw] < 0)
+            assign (fr::SpkRole::Lw, CT::leftCentre);
+        if (host[(int) fr::SpkRole::Rw] < 0)
+            assign (fr::SpkRole::Rw, CT::rightCentre);
+    }
+
+    bool isNineOneSix (const juce::AudioChannelSet& s)
+    {
+        return s == juce::AudioChannelSet::create9point1point6()
+            || s == juce::AudioChannelSet::create9point1point6ITU();
+    }
+}
+
 bool FullReflectionReverbProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto in = layouts.getMainInputChannelSet();
     const auto out = layouts.getMainOutputChannelSet();
 
-    if (out != juce::AudioChannelSet::stereo())
-        return false;
+    if (out == juce::AudioChannelSet::stereo())
+        return in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo();
 
-    return in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo();
+    if (isNineOneSix (out))
+        return in == out
+            || in == juce::AudioChannelSet::stereo()
+            || in == juce::AudioChannelSet::mono();
+
+    return false;
+}
+
+void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
+{
+    hostMap_.fill (-1);
+    inMixW_.fill (0.0f);
+
+    const auto out = getBusesLayout().getMainOutputChannelSet();
+    const auto in  = getBusesLayout().getMainInputChannelSet();
+
+    if (isNineOneSix (out) || out.size() >= 16)
+    {
+        float w[fr::kMaxSpeakers * fr::FdnReverb::kLines];
+        fr::fillFdnDecode916 (w);
+        fdn_.setSurroundDecode (w, fr::kMaxSpeakers);
+        fillHostMap (out, hostMap_);
+    }
+    else
+    {
+        fdn_.setSurroundDecode (nullptr, 0);
+    }
+
+    for (int i = 0; i < in.size() && i < (int) inMixW_.size(); ++i)
+    {
+        const auto t = in.getTypeOfChannel (i);
+        if (t == juce::AudioChannelSet::left || t == juce::AudioChannelSet::right)
+            inMixW_[(size_t) i] = 0.707f;
+        else if (t == juce::AudioChannelSet::centre)
+            inMixW_[(size_t) i] = 1.0f;
+        else if (t == juce::AudioChannelSet::LFE)
+            inMixW_[(size_t) i] = 0.0f;
+        else if (t == juce::AudioChannelSet::wideLeft || t == juce::AudioChannelSet::wideRight
+                 || t == juce::AudioChannelSet::leftCentre || t == juce::AudioChannelSet::rightCentre)
+            inMixW_[(size_t) i] = 0.60f;
+        else if (t == juce::AudioChannelSet::topFrontLeft || t == juce::AudioChannelSet::topFrontRight
+                 || t == juce::AudioChannelSet::topSideLeft || t == juce::AudioChannelSet::topSideRight
+                 || t == juce::AudioChannelSet::topRearLeft || t == juce::AudioChannelSet::topRearRight)
+            inMixW_[(size_t) i] = 0.40f;
+        else
+            inMixW_[(size_t) i] = 0.50f;
+    }
+
+    if (in.size() <= 2)
+    {
+        inMixW_[0] = in.size() == 1 ? 1.0f : 0.5f;
+        if (in.size() > 1)
+            inMixW_[1] = 0.5f;
+    }
+}
+
+void FullReflectionReverbProcessor::numChannelsChanged()
+{
+    applyImmersiveRouting();
+    geometryDirty_.store (true, std::memory_order_release);
+}
+
+void FullReflectionReverbProcessor::processorLayoutsChanged()
+{
+    applyImmersiveRouting();
+    geometryDirty_.store (true, std::memory_order_release);
+}
+
+void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& buffer,
+                                                     int n, int nIn, int nOut)
+{
+    const int chunk = juce::jmin (n, (int) inScratch_.size());
+    float* earlyPtr[fr::kMaxSpeakers];
+    float* latePtr[fr::kMaxSpeakers];
+    for (int c = 0; c < fr::kMaxSpeakers; ++c)
+    {
+        earlyPtr[c] = earlyN_[(size_t) c].data();
+        latePtr[c] = lateN_[(size_t) c].data();
+    }
+
+    int done = 0;
+    while (done < n)
+    {
+        const int m = juce::jmin (chunk, n - done);
+
+        for (int i = 0; i < m; ++i)
+        {
+            float s = 0.0f;
+            for (int ch = 0; ch < nIn; ++ch)
+                s += buffer.getReadPointer (ch)[done + i] * inMixW_[(size_t) ch];
+            inScratch_[(size_t) i] = s;
+        }
+
+        ism_.processSpeakers (inScratch_.data(), earlyPtr, fr::kMaxSpeakers, m);
+
+        for (int i = 0; i < m; ++i)
+        {
+            float e = 0.0f;
+            int k = 0;
+            for (int c = 0; c < fr::kMaxSpeakers; ++c)
+            {
+                if (c == (int) fr::SpkRole::LFE)
+                    continue;
+                e += earlyN_[(size_t) c][(size_t) i];
+                ++k;
+            }
+            inScratch_[(size_t) i] += 0.16f * (k > 0 ? e / (float) k : 0.0f);
+        }
+
+        fdn_.processSurround (inScratch_.data(), latePtr, fr::kMaxSpeakers, m);
+
+        for (int i = 0; i < m; ++i)
+        {
+            const float dw = dryWetSm_.getNextValue();
+            const float mix = mixSm_.getNextValue();
+            const float g = gainSm_.getNextValue();
+
+            for (int host = 0; host < nOut; ++host)
+            {
+                const float dry = host < nIn ? buffer.getReadPointer (host)[done + i] : 0.0f;
+                buffer.getWritePointer (host)[done + i] = dry * (1.0f - dw) * g;
+            }
+
+            for (int role = 0; role < fr::kMaxSpeakers; ++role)
+            {
+                const int host = hostMap_[(size_t) role];
+                if (host < 0 || host >= nOut)
+                    continue;
+                const float wet = (1.0f - mix) * earlyN_[(size_t) role][(size_t) i]
+                                + mix * lateN_[(size_t) role][(size_t) i];
+                buffer.getWritePointer (host)[done + i] += wet * dw * g;
+            }
+        }
+
+        done += m;
+    }
 }
 
 void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -225,6 +457,12 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
     dryWetSm_.setTargetValue (readParam (IDs::dryWet));
     mixSm_.setTargetValue (readParam (IDs::earlyLateMix));
     gainSm_.setTargetValue (fr::dbToGain (readParam (IDs::outputGain)));
+
+    if (nOut > 2)
+    {
+        processSurround (buffer, n, nIn, nOut);
+        return;
+    }
 
     const int chunk = juce::jmin (n, (int) inScratch_.size());
     float* outL = buffer.getWritePointer (0);

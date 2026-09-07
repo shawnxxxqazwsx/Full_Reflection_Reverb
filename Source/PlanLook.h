@@ -1,0 +1,345 @@
+#pragma once
+
+#include "PlanTypes.h"
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+/** Shared Fan Hall sketch tokens. Every PlanShape uses this craft; only the path changes. */
+namespace PlanLook
+{
+    const juce::Colour field    { 0xff12181f };
+    const juce::Colour panel    { 0xff151c24 };
+    const juce::Colour combo    { 0xff262c38 };
+    const juce::Colour gold     { 0xffc5a467 };
+    const juce::Colour goldDim  { 0x99c5a467 };
+    const juce::Colour teal     { 0xff5cb1b1 };
+    const juce::Colour text     { 0xffd1d5db };
+    const juce::Colour muted    { 0xff9aa3b2 };
+    const juce::Colour ink      { 0xff12181f };
+
+    constexpr float hairline   = 1.15f;
+    constexpr float boundary   = 1.40f;
+    constexpr float dashStroke = 1.05f;
+    constexpr float handle     = 6.0f;
+    constexpr float markerR    = 8.0f;
+    constexpr float focusR     = 16.5f;
+
+    inline juce::Font font (float height, bool bold = false)
+    {
+        auto f = juce::Font (juce::FontOptions{}.withHeight (height));
+        return bold ? f.boldened() : f;
+    }
+
+    inline void dashedStroke (juce::Graphics& g, const juce::Path& path,
+                              juce::Colour colour, float weight = dashStroke)
+    {
+        const float dashes[] = { 4.0f, 3.2f };
+        juce::Path dashed;
+        juce::PathStrokeType (weight).createDashedStroke (dashed, path, dashes, 2);
+        g.setColour (colour);
+        g.strokePath (dashed, juce::PathStrokeType (weight));
+    }
+
+    /** Front / stage is the BOTTOM edge of `box` (top-down, Y-up in metres). */
+    inline juce::Path boundaryPath (fr::PlanShape shape, juce::Rectangle<float> box)
+    {
+        juce::Path p;
+        const float l = box.getX();
+        const float r = box.getRight();
+        const float t = box.getY();
+        const float b = box.getBottom();
+        const float w = box.getWidth();
+        const float h = box.getHeight();
+        const float cx = box.getCentreX();
+
+        switch (shape)
+        {
+            case fr::PlanShape::shoeBox:
+            case fr::PlanShape::corridor:
+                p.addRectangle (box);
+                break;
+
+            case fr::PlanShape::fanHall:
+            {
+                const float frontW = w * 0.42f;
+                const float bl = cx - frontW * 0.5f;
+                const float br = cx + frontW * 0.5f;
+                p.startNewSubPath (bl, b);
+                p.lineTo (br, b);
+                p.cubicTo (br + (r - br) * 0.12f, b - h * 0.22f,
+                           r, t + h * 0.38f,
+                           r - w * 0.03f, t + h * 0.10f);
+                p.quadraticTo (cx, t - h * 0.045f, l + w * 0.03f, t + h * 0.10f);
+                p.cubicTo (l, t + h * 0.38f,
+                           bl - (bl - l) * 0.12f, b - h * 0.22f,
+                           bl, b);
+                p.closeSubPath();
+                break;
+            }
+
+            case fr::PlanShape::vineyard:
+            {
+                const float frontW = w * 0.50f;
+                const float bl = cx - frontW * 0.5f;
+                const float br = cx + frontW * 0.5f;
+                p.startNewSubPath (bl, b);
+                p.lineTo (br, b);
+                p.cubicTo (r - w * 0.02f, b - h * 0.26f,
+                           r, t + h * 0.42f,
+                           r - w * 0.05f, t + h * 0.12f);
+                p.quadraticTo (cx, t - h * 0.02f, l + w * 0.05f, t + h * 0.12f);
+                p.cubicTo (l, t + h * 0.42f,
+                           l + w * 0.02f, b - h * 0.26f,
+                           bl, b);
+                p.closeSubPath();
+                break;
+            }
+
+            case fr::PlanShape::ellipse:
+                p.addEllipse (box);
+                break;
+
+            case fr::PlanShape::lShape:
+            {
+                const float x1 = l + w * 0.54f;
+                const float y1 = t + h * 0.40f;
+                p.startNewSubPath (l, b);
+                p.lineTo (x1, b);
+                p.lineTo (x1, y1);
+                p.lineTo (r, y1);
+                p.lineTo (r, t);
+                p.lineTo (l, t);
+                p.closeSubPath();
+                break;
+            }
+
+            case fr::PlanShape::polygon:
+            {
+                p.startNewSubPath (l + w * 0.20f, b);
+                p.lineTo (r - w * 0.16f, b - h * 0.03f);
+                p.lineTo (r, t + h * 0.36f);
+                p.lineTo (r - w * 0.22f, t);
+                p.lineTo (l + w * 0.14f, t + h * 0.07f);
+                p.lineTo (l, t + h * 0.48f);
+                p.closeSubPath();
+                break;
+            }
+
+            case fr::PlanShape::horseshoe:
+            {
+                const float frontW = w * 0.36f;
+                p.startNewSubPath (cx - frontW * 0.5f, b);
+                p.cubicTo (l + w * 0.02f, b - h * 0.16f,
+                           l, t + h * 0.40f,
+                           l + w * 0.14f, t + h * 0.08f);
+                p.quadraticTo (cx, t - h * 0.01f, r - w * 0.14f, t + h * 0.08f);
+                p.cubicTo (r, t + h * 0.40f,
+                           r - w * 0.02f, b - h * 0.16f,
+                           cx + frontW * 0.5f, b);
+                p.closeSubPath();
+                break;
+            }
+
+            case fr::PlanShape::count:
+                p.addRectangle (box);
+                break;
+        }
+
+        return p;
+    }
+
+    inline juce::Rectangle<float> stageRect (juce::Rectangle<float> box)
+    {
+        const float w = box.getWidth() * 0.28f;
+        const float h = juce::jmax (13.0f, box.getHeight() * 0.10f);
+        return { box.getCentreX() - w * 0.5f, box.getBottom() - h - 1.5f, w, h };
+    }
+
+    inline void paintSeating (juce::Graphics& g, fr::PlanShape shape, juce::Rectangle<float> box)
+    {
+        const bool rings = shape == fr::PlanShape::fanHall
+                        || shape == fr::PlanShape::vineyard
+                        || shape == fr::PlanShape::horseshoe
+                        || shape == fr::PlanShape::ellipse;
+        if (! rings)
+        {
+            if (shape == fr::PlanShape::shoeBox || shape == fr::PlanShape::lShape
+                || shape == fr::PlanShape::polygon)
+            {
+                const float y0 = box.getY() + box.getHeight() * 0.18f;
+                const float y1 = box.getY() + box.getHeight() * 0.55f;
+                for (int i = 0; i < 4; ++i)
+                {
+                    const float y = y0 + (y1 - y0) * (float) i / 3.0f;
+                    juce::Path row;
+                    const float inset = box.getWidth() * (0.08f + 0.02f * (float) i);
+                    row.startNewSubPath (box.getX() + inset, y);
+                    row.lineTo (box.getRight() - inset, y);
+                    dashedStroke (g, row, goldDim, 0.95f);
+                }
+            }
+            return;
+        }
+
+        const float ox = box.getCentreX();
+        const float oy = box.getBottom() + box.getHeight() * 0.06f;
+        const int n = shape == fr::PlanShape::ellipse ? 4 : 5;
+        const float a0 = juce::degreesToRadians (198.0f);
+        const float a1 = juce::degreesToRadians (342.0f);
+
+        for (int i = 0; i < n; ++i)
+        {
+            const float t = 0.36f + (float) i * 0.105f;
+            float rx = box.getWidth() * (0.20f + (float) i * 0.085f);
+            float ry = box.getHeight() * t;
+            if (shape == fr::PlanShape::ellipse)
+            {
+                rx = box.getWidth() * (0.28f + (float) i * 0.085f);
+                ry = box.getHeight() * (0.28f + (float) i * 0.085f);
+            }
+            juce::Path arc;
+            if (shape == fr::PlanShape::ellipse)
+                arc.addCentredArc (box.getCentreX(), box.getCentreY(), rx, ry, 0.0f, a0, a1, true);
+            else
+                arc.addCentredArc (ox, oy, rx, ry, 0.0f, a0, a1, true);
+            dashedStroke (g, arc, goldDim, 1.0f);
+        }
+    }
+
+    inline void paintStage (juce::Graphics& g, juce::Rectangle<float> box)
+    {
+        const auto st = stageRect (box);
+        g.setColour (gold);
+        g.drawRect (st, hairline);
+        g.setColour (goldDim);
+        g.setFont (font (9.5f));
+        g.drawFittedText ("Stage",
+                          juce::Rectangle<int> ((int) st.getX() - 8, (int) st.getBottom() + 1,
+                                                (int) st.getWidth() + 16, 12),
+                          juce::Justification::centred, 1);
+    }
+
+    inline void paintMarkerS (juce::Graphics& g, juce::Point<float> c)
+    {
+        g.setColour (gold);
+        g.fillEllipse (c.x - markerR, c.y - markerR, markerR * 2.0f, markerR * 2.0f);
+        g.setColour (ink);
+        g.setFont (font (10.5f, true));
+        g.drawText ("S", juce::Rectangle<float> (c.x - markerR, c.y - markerR, markerR * 2.0f, markerR * 2.0f),
+                    juce::Justification::centred, false);
+    }
+
+    inline void paintMarkerL (juce::Graphics& g, juce::Point<float> c)
+    {
+        g.setColour (teal.withMultipliedAlpha (0.18f));
+        g.fillEllipse (c.x - focusR, c.y - focusR, focusR * 2.0f, focusR * 2.0f);
+        g.setColour (teal);
+        g.drawEllipse (c.x - focusR, c.y - focusR, focusR * 2.0f, focusR * 2.0f, hairline);
+        g.drawEllipse (c.x - markerR, c.y - markerR, markerR * 2.0f, markerR * 2.0f, 1.35f);
+        g.setFont (font (10.5f, true));
+        g.drawText ("L", juce::Rectangle<float> (c.x - markerR, c.y - markerR, markerR * 2.0f, markerR * 2.0f),
+                    juce::Justification::centred, false);
+    }
+
+    inline void paintHandle (juce::Graphics& g, juce::Point<float> c)
+    {
+        const float s = handle;
+        g.setColour (gold);
+        g.fillRect (c.x - s * 0.5f, c.y - s * 0.5f, s, s);
+    }
+
+    inline void paintBoundingBox (juce::Graphics& g, juce::Rectangle<float> box)
+    {
+        g.setColour (gold);
+        g.drawRect (box, hairline);
+        paintHandle (g, box.getTopLeft());
+        paintHandle (g, box.getTopRight());
+        paintHandle (g, box.getBottomLeft());
+        paintHandle (g, box.getBottomRight());
+        paintHandle (g, { box.getCentreX(), box.getY() });
+        paintHandle (g, { box.getCentreX(), box.getBottom() });
+    }
+
+    inline void paintDimArrows (juce::Graphics& g, juce::Rectangle<float> box)
+    {
+        g.setColour (gold);
+        const float y = box.getBottom() + 11.0f;
+        g.drawLine (box.getX(), y, box.getRight(), y, hairline);
+        g.drawLine (box.getX(), y - 3.5f, box.getX(), y + 3.5f, hairline);
+        g.drawLine (box.getRight(), y - 3.5f, box.getRight(), y + 3.5f, hairline);
+        g.setFont (font (10.0f));
+        g.setColour (muted);
+        g.drawFittedText ("Width",
+                          (int) box.getX(), (int) y + 2, (int) box.getWidth(), 12,
+                          juce::Justification::centred, 1);
+
+        const float x = box.getCentreX();
+        const float top = box.getY() - 12.0f;
+        g.setColour (gold);
+        g.drawLine (x, top, x, box.getY(), hairline);
+        g.drawLine (x - 3.5f, top, x + 3.5f, top, hairline);
+        g.drawLine (x - 3.5f, box.getY(), x + 3.5f, box.getY(), hairline);
+        g.setColour (muted);
+        g.drawFittedText ("Depth",
+                          (int) x - 28, (int) top - 13, 56, 12,
+                          juce::Justification::centred, 1);
+    }
+
+    inline juce::Path ceilingPath (fr::CeilingType type, juce::Rectangle<float> hall,
+                                   float& wallTopY)
+    {
+        juce::Path p;
+        const float l = hall.getX();
+        const float r = hall.getRight();
+        const float floor = hall.getBottom();
+        const float peak = hall.getY();
+        const float span = hall.getWidth();
+        const float cx = hall.getCentreX();
+        const float h = hall.getHeight();
+
+        switch (type)
+        {
+            case fr::CeilingType::flat:
+                wallTopY = peak;
+                p.startNewSubPath (l, peak);
+                p.lineTo (r, peak);
+                break;
+
+            case fr::CeilingType::barrel:
+            {
+                wallTopY = floor - h * 0.60f;
+                p.startNewSubPath (l, wallTopY);
+                p.cubicTo (l + span * 0.28f, peak, r - span * 0.28f, peak, r, wallTopY);
+                break;
+            }
+
+            case fr::CeilingType::dome:
+            {
+                wallTopY = floor - h * 0.36f;
+                const float ry = juce::jmax (8.0f, wallTopY - peak);
+                p.addCentredArc (cx, wallTopY, span * 0.5f, ry, 0.0f,
+                                 juce::MathConstants<float>::pi,
+                                 juce::MathConstants<float>::twoPi, true);
+                break;
+            }
+
+            case fr::CeilingType::wideBarrel:
+            {
+                wallTopY = floor - h * 0.76f;
+                p.startNewSubPath (l, wallTopY);
+                p.cubicTo (l + span * 0.32f, peak + h * 0.04f,
+                           r - span * 0.32f, peak + h * 0.04f,
+                           r, wallTopY);
+                break;
+            }
+
+            case fr::CeilingType::count:
+                wallTopY = peak;
+                p.startNewSubPath (l, peak);
+                p.lineTo (r, peak);
+                break;
+        }
+
+        return p;
+    }
+}

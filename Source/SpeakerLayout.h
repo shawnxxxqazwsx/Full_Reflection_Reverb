@@ -1,0 +1,231 @@
+#pragma once
+
+#include "DspCommon.h"
+
+#include <cmath>
+#include <cstdint>
+
+namespace fr {
+
+/** Immersive output (drawing-free). Stereo remains the default bus and process path. */
+enum class ImmersiveLayout : int
+{
+    stereo = 0,
+    atmos916,   // Dolby Atmos 9.1.6 (JUCE create9point1point6)
+    itu916      // ITU 9.1.6 (JUCE create9point1point6ITU) — same count, different bed
+};
+
+enum class SpkRole : int
+{
+    L = 0, R, C, LFE,
+    Lss, Rss, Lsr, Rsr,
+    Lw, Rw,
+    Tfl, Tfr, Tsl, Tsr, Trl, Trr,
+    Count
+};
+
+inline constexpr int kMaxSpeakers = (int) SpkRole::Count; // 16
+
+struct SpeakerDef
+{
+    SpkRole role;
+    float   azDeg;  // 0 = front, + = left
+    float   elDeg;  // 0 = ear height, + = up
+    bool    isLfe;
+};
+
+struct SpeakerLayout
+{
+    SpeakerDef spk[kMaxSpeakers] {};
+    float      dirX[kMaxSpeakers] {}; // room: +X right, +Y back, +Z up
+    float      dirY[kMaxSpeakers] {};
+    float      dirZ[kMaxSpeakers] {};
+    int        count = 0;
+    int        lfeIndex = -1;
+    ImmersiveLayout kind = ImmersiveLayout::stereo;
+};
+
+/** Room look: listener faces the front wall (Y = 0), so front = −Y, left = −X. */
+inline void azElToRoomDir (float azDeg, float elDeg, float& x, float& y, float& z) noexcept
+{
+    const float az = azDeg * (kPi / 180.0f);
+    const float el = elDeg * (kPi / 180.0f);
+    const float ce = std::cos (el);
+    const float front = ce * std::cos (az);
+    const float left  = ce * std::sin (az);
+    const float up    = std::sin (el);
+    x = -left;
+    y = -front;
+    z = up;
+}
+
+inline void finalizeLayout (SpeakerLayout& L) noexcept
+{
+    L.lfeIndex = -1;
+    for (int i = 0; i < L.count; ++i)
+    {
+        if (L.spk[i].isLfe)
+        {
+            L.lfeIndex = i;
+            L.dirX[i] = 0.0f;
+            L.dirY[i] = 0.0f;
+            L.dirZ[i] = 0.0f;
+            continue;
+        }
+        azElToRoomDir (L.spk[i].azDeg, L.spk[i].elDeg, L.dirX[i], L.dirY[i], L.dirZ[i]);
+    }
+}
+
+/** Atmos 9.1.6 bed + height, matching JUCE create9point1point6() type order. */
+inline SpeakerLayout makeAtmos916() noexcept
+{
+    SpeakerLayout L;
+    L.kind = ImmersiveLayout::atmos916;
+    const SpeakerDef defs[] = {
+        { SpkRole::L,    30.0f,  0.0f, false },
+        { SpkRole::R,   -30.0f,  0.0f, false },
+        { SpkRole::C,     0.0f,  0.0f, false },
+        { SpkRole::LFE,   0.0f,  0.0f, true  },
+        { SpkRole::Lss,  90.0f,  0.0f, false },
+        { SpkRole::Rss, -90.0f,  0.0f, false },
+        { SpkRole::Lsr, 135.0f,  0.0f, false },
+        { SpkRole::Rsr,-135.0f,  0.0f, false },
+        { SpkRole::Lw,   60.0f,  0.0f, false },
+        { SpkRole::Rw,  -60.0f,  0.0f, false },
+        { SpkRole::Tfl,  45.0f, 45.0f, false },
+        { SpkRole::Tfr, -45.0f, 45.0f, false },
+        { SpkRole::Tsl,  90.0f, 45.0f, false },
+        { SpkRole::Tsr, -90.0f, 45.0f, false },
+        { SpkRole::Trl, 135.0f, 45.0f, false },
+        { SpkRole::Trr,-135.0f, 45.0f, false }
+    };
+    L.count = (int) (sizeof (defs) / sizeof (defs[0]));
+    for (int i = 0; i < L.count; ++i)
+        L.spk[i] = defs[i];
+    finalizeLayout (L);
+    return L;
+}
+
+/** 4-loudspeaker amplitude pan. LFE is never selected. Energy ∑w² ≈ 1. */
+inline void panToSpeakers (const SpeakerLayout& L, float dx, float dy, float dz,
+                           uint8_t idx[4], float w[4]) noexcept
+{
+    idx[0] = idx[1] = idx[2] = idx[3] = 0;
+    w[0] = w[1] = w[2] = w[3] = 0.0f;
+
+    const float n = std::sqrt (dx * dx + dy * dy + dz * dz);
+    if (n < 1.0e-8f || L.count <= 0)
+        return;
+    dx /= n;
+    dy /= n;
+    dz /= n;
+
+    float score[kMaxSpeakers] {};
+    int   order[kMaxSpeakers] {};
+    int   nCand = 0;
+    for (int i = 0; i < L.count; ++i)
+    {
+        if (L.spk[i].isLfe)
+            continue;
+        const float s = dx * L.dirX[i] + dy * L.dirY[i] + dz * L.dirZ[i];
+        score[nCand] = s > 0.0f ? s : 0.0f;
+        order[nCand] = i;
+        ++nCand;
+    }
+
+    for (int a = 0; a < nCand; ++a)
+        for (int b = a + 1; b < nCand; ++b)
+            if (score[b] > score[a])
+            {
+                const float ts = score[a]; score[a] = score[b]; score[b] = ts;
+                const int ti = order[a]; order[a] = order[b]; order[b] = ti;
+            }
+
+    const int k = nCand < 4 ? nCand : 4;
+    float e = 0.0f;
+    for (int i = 0; i < k; ++i)
+    {
+        idx[i] = (uint8_t) order[i];
+        const float g = score[i] * score[i];
+        w[i] = g;
+        e += g * g;
+    }
+    if (e < 1.0e-12f)
+    {
+        // Front-centre fallback so a tap never disappears.
+        for (int i = 0; i < L.count; ++i)
+        {
+            if (L.spk[i].role == SpkRole::C)
+            {
+                idx[0] = (uint8_t) i;
+                w[0] = 1.0f;
+                return;
+            }
+        }
+        idx[0] = 0;
+        w[0] = 1.0f;
+        return;
+    }
+    const float inv = 1.0f / std::sqrt (e);
+    for (int i = 0; i < k; ++i)
+        w[i] *= inv;
+}
+
+/** FDN line → 9.1.6 speaker decode (row-major: speaker * kLines). Stereo unused. */
+inline void fillFdnDecode916 (float* w /* count * 16 */) noexcept
+{
+    constexpr int N = 16;
+    for (int i = 0; i < N * N; ++i)
+        w[i] = 0.0f;
+
+    // Skip LFE (index 3). Extra line folds into centre.
+    const int dest[N] = { 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 2 };
+    for (int line = 0; line < N; ++line)
+    {
+        const int d = dest[line];
+        w[d * N + line] += 0.22f;
+        const int neigh = dest[(line + 5) % N];
+        if (neigh != 3)
+            w[neigh * N + line] += 0.07f;
+        // Heights get a little of the longer lines (8–15).
+        if (line >= 8)
+        {
+            w[10 * N + line] += 0.04f;
+            w[11 * N + line] += 0.04f;
+        }
+        w[3 * N + line] += 0.035f; // LFE: quiet, no extra filter
+    }
+
+    for (int ch = 0; ch < N; ++ch)
+    {
+        float e = 0.0f;
+        for (int line = 0; line < N; ++line)
+            e += w[ch * N + line] * w[ch * N + line];
+        const float target = (ch == 3) ? 0.08f : 0.22f;
+        const float s = (e > 1.0e-12f) ? target / std::sqrt (e) : 0.0f;
+        for (int line = 0; line < N; ++line)
+            w[ch * N + line] *= s;
+    }
+}
+
+inline float downmixWeight (SpkRole role) noexcept
+{
+    switch (role)
+    {
+        case SpkRole::L:
+        case SpkRole::R:   return 0.707f;
+        case SpkRole::C:   return 1.00f;
+        case SpkRole::LFE: return 0.00f;
+        case SpkRole::Lw:
+        case SpkRole::Rw:  return 0.60f;
+        case SpkRole::Tfl:
+        case SpkRole::Tfr:
+        case SpkRole::Tsl:
+        case SpkRole::Tsr:
+        case SpkRole::Trl:
+        case SpkRole::Trr: return 0.40f;
+        default:           return 0.50f; // surrounds
+    }
+}
+
+} // namespace fr

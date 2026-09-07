@@ -128,6 +128,18 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                             tap.airPoleR = airPoleFromDistance (rR, fs, cfg.airAbsorption);
                             tap.gainL = betaProd * airL * inv4pi / rL;
                             tap.gainR = betaProd * airR * inv4pi / rR;
+                            {
+                                const float dx = ix - cfg.lis.x;
+                                const float dy = iy - cfg.lis.y;
+                                const float dz = iz - cfg.lis.z;
+                                const float dn = std::sqrt (dx * dx + dy * dy + dz * dz);
+                                if (dn > 1.0e-8f)
+                                {
+                                    tap.dirX = dx / dn;
+                                    tap.dirY = dy / dn;
+                                    tap.dirZ = dz / dn;
+                                }
+                            }
 
                             if (std::abs (tap.gainL) + std::abs (tap.gainR) < 1.0e-6f)
                                 continue;
@@ -249,6 +261,19 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
         tap.gainR *= w;
         if (w < 0.02f)
             continue;
+        if (cfg.immersive != ImmersiveLayout::stereo)
+        {
+            const auto layout = makeAtmos916();
+            uint8_t idx[4] {};
+            float ww[4] {};
+            panToSpeakers (layout, tap.dirX, tap.dirY, tap.dirZ, idx, ww);
+            const float gM = 0.5f * (std::abs (tap.gainL) + std::abs (tap.gainR));
+            for (int k = 0; k < 4; ++k)
+            {
+                tap.spkIndex[k] = idx[k];
+                tap.spkGain[k] = ww[k] * gM;
+            }
+        }
         scratch[(size_t) kept] = tap;
         ++kept;
     }
@@ -366,6 +391,66 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR, int 
 
         outL[n] = accL;
         outR[n] = accR;
+        w = (w + 1) & mask;
+    }
+
+    writePos_ = w;
+}
+
+void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int nCh, int numSamples) noexcept
+{
+    if (delay_.empty() || in == nullptr || out == nullptr || nCh <= 0)
+        return;
+
+    const int idx = publishedIndex_.load (std::memory_order_acquire);
+    const auto& bank = banks_[idx];
+    const uint32_t gen = publishedGen_.load (std::memory_order_acquire);
+    audioGen_.store (gen, std::memory_order_release);
+
+    if (gen != lastAirGen_)
+    {
+        airStateL_.fill (0.0f);
+        airStateR_.fill (0.0f);
+        lastAirGen_ = gen;
+    }
+
+    float* buf = delay_.data();
+    const int mask = delayMask_;
+    int w = writePos_;
+    const int nTaps = bank.count;
+    const float maxDelay = (float) mask - 4.0f;
+    const int chUse = nCh < kMaxSpeakers ? nCh : kMaxSpeakers;
+
+    for (int n = 0; n < numSamples; ++n)
+    {
+        buf[w] = in[n];
+
+        float acc[kMaxSpeakers] {};
+
+        for (int t = 0; t < nTaps; ++t)
+        {
+            const auto& tap = bank.taps[(size_t) t];
+            const int d = clampi (tap.delayIntL, 1, (int) maxDelay - 2);
+            float x = applyLagrange3 (buf, mask, w, d, tap.hL);
+            const float g = tap.airPoleL;
+            if (g > 1.0e-6f)
+            {
+                float& s = airStateL_[(size_t) t];
+                s += (1.0f - g) * (x - s);
+                x = s;
+            }
+            for (int k = 0; k < 4; ++k)
+            {
+                const int c = (int) tap.spkIndex[k];
+                if (c >= 0 && c < chUse && tap.spkGain[k] != 0.0f)
+                    acc[c] += x * tap.spkGain[k];
+            }
+        }
+
+        for (int c = 0; c < chUse; ++c)
+            if (out[c] != nullptr)
+                out[c][n] = acc[c];
+
         w = (w + 1) & mask;
     }
 
