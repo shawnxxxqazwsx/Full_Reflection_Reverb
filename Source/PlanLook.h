@@ -2,6 +2,7 @@
 
 #include "PlanTypes.h"
 
+#include <cmath>
 #include <juce_gui_basics/juce_gui_basics.h>
 
 /** Shared Fan Hall sketch tokens. Every PlanShape uses this craft; only the path changes. */
@@ -61,18 +62,18 @@ namespace PlanLook
 
             case fr::PlanShape::fanHall:
             {
-                // Catalog trapezoid + Phase 1 curved laterals, narrow stage at bottom.
+                // Narrow stage at bottom, flaring laterals, slightly bowed back wall.
                 const float frontW = w * 0.40f;
                 const float bl = cx - frontW * 0.5f;
                 const float br = cx + frontW * 0.5f;
                 p.startNewSubPath (bl, b);
                 p.lineTo (br, b);
-                p.cubicTo (br + (r - br) * 0.18f, b - h * 0.20f,
-                           r, t + h * 0.40f,
-                           r, t);
-                p.lineTo (l, t);
-                p.cubicTo (l, t + h * 0.40f,
-                           bl - (bl - l) * 0.18f, b - h * 0.20f,
+                p.cubicTo (br + (r - br) * 0.16f, b - h * 0.22f,
+                           r, t + h * 0.42f,
+                           r - w * 0.02f, t + h * 0.10f);
+                p.quadraticTo (cx, t - h * 0.02f, l + w * 0.02f, t + h * 0.10f);
+                p.cubicTo (l, t + h * 0.42f,
+                           bl - (bl - l) * 0.16f, b - h * 0.22f,
                            bl, b);
                 p.closeSubPath();
                 break;
@@ -80,15 +81,9 @@ namespace PlanLook
 
             case fr::PlanShape::vineyard:
             {
-                // Catalog: stage disc + wrap bowl (arcs are guides).
-                const float sr = juce::jmin (w, h) * 0.11f;
-                const float scy = b - sr * 1.20f;
-                p.startNewSubPath (cx - sr, scy);
-                p.cubicTo (l, scy - h * 0.12f, l, t + h * 0.32f, l + w * 0.10f, t + h * 0.10f);
-                p.quadraticTo (cx, t - h * 0.01f, r - w * 0.10f, t + h * 0.10f);
-                p.cubicTo (r, t + h * 0.32f, r, scy - h * 0.12f, cx + sr, scy);
-                p.addCentredArc (cx, scy, sr, sr, 0.0f, 0.0f, juce::MathConstants<float>::pi, false);
-                p.closeSubPath();
+                // Unified sheet: stadium / wrap bowl. Stage + seating are guides.
+                const float rad = juce::jmin (w, h) * 0.48f;
+                p.addRoundedRectangle (box, rad);
                 break;
             }
 
@@ -155,10 +150,40 @@ namespace PlanLook
         return { box.getCentreX() - w * 0.5f, box.getBottom() - h - 1.5f, w, h };
     }
 
-    /** Guide glyphs only. Colour / weight stay Fan Hall tokens — never a per-shape skin.
-        Concentric seating arcs: fan / vineyard / horseshoe. Other rooms: grid / axes / rows. */
+    inline void paintGrid (juce::Graphics& g, juce::Rectangle<float> box)
+    {
+        g.setColour (teal.withMultipliedAlpha (0.14f));
+        const int nx = 6;
+        const int ny = 6;
+        for (int i = 1; i < nx; ++i)
+        {
+            const float x = box.getX() + box.getWidth() * (float) i / (float) nx;
+            g.drawLine (x, box.getY(), x, box.getBottom(), 0.65f);
+        }
+        for (int i = 1; i < ny; ++i)
+        {
+            const float y = box.getY() + box.getHeight() * (float) i / (float) ny;
+            g.drawLine (box.getX(), y, box.getRight(), y, 0.65f);
+        }
+    }
+
+    inline void paintCentreAxes (juce::Graphics& g, juce::Rectangle<float> box)
+    {
+        juce::Path v, h;
+        v.startNewSubPath (box.getCentreX(), box.getBottom() - 2.0f);
+        v.lineTo (box.getCentreX(), box.getY() + 2.0f);
+        h.startNewSubPath (box.getX() + 2.0f, box.getCentreY());
+        h.lineTo (box.getRight() - 2.0f, box.getCentreY());
+        dashedStroke (g, v, teal.withMultipliedAlpha (0.85f), dashStroke);
+        dashedStroke (g, h, teal.withMultipliedAlpha (0.85f), dashStroke);
+    }
+
+    /** Guide glyphs only. Gold = walls / Stage / S / handles. Teal = guides + L.
+        Arc stacks: fan / vineyard / horseshoe. Other rooms: grid + axes / polyline. */
     inline void paintGuides (juce::Graphics& g, fr::PlanShape shape, juce::Rectangle<float> box)
     {
+        paintGrid (g, box);
+
         const bool arcs = shape == fr::PlanShape::fanHall
                        || shape == fr::PlanShape::vineyard
                        || shape == fr::PlanShape::horseshoe;
@@ -167,49 +192,56 @@ namespace PlanLook
         {
             const float ox = box.getCentreX();
             const float oy = shape == fr::PlanShape::vineyard
-                                 ? box.getBottom() - juce::jmin (box.getWidth(), box.getHeight()) * 0.13f
-                                 : box.getBottom() + box.getHeight() * 0.06f;
+                                 ? box.getBottom() - juce::jmin (box.getWidth(), box.getHeight()) * 0.08f
+                                 : box.getBottom() + box.getHeight() * 0.04f;
             const float a0 = juce::degreesToRadians (198.0f);
             const float a1 = juce::degreesToRadians (342.0f);
             const int n = shape == fr::PlanShape::vineyard ? 4 : 5;
             for (int i = 0; i < n; ++i)
             {
-                const float t = 0.30f + (float) i * 0.11f;
-                const float rx = box.getWidth() * (0.18f + (float) i * 0.09f);
+                const float t = 0.28f + (float) i * 0.11f;
+                const float rx = box.getWidth() * (0.16f + (float) i * 0.09f);
                 const float ry = box.getHeight() * t;
                 juce::Path arc;
                 arc.addCentredArc (ox, oy, rx, ry, 0.0f, a0, a1, true);
-                dashedStroke (g, arc, goldDim, dashStroke);
+                dashedStroke (g, arc, teal.withMultipliedAlpha (0.80f), dashStroke);
+            }
+
+            if (shape == fr::PlanShape::fanHall)
+            {
+                for (int i = -2; i <= 2; ++i)
+                {
+                    juce::Path ray;
+                    const float spread = juce::degreesToRadians ((float) i * 14.0f);
+                    ray.startNewSubPath (ox, box.getBottom() - 3.0f);
+                    ray.lineTo (ox + std::sin (spread) * box.getWidth() * 0.48f,
+                                box.getBottom() - std::cos (spread) * box.getHeight() * 0.88f);
+                    dashedStroke (g, ray, teal.withMultipliedAlpha (0.50f), dashStroke);
+                }
             }
             return;
         }
 
-        // Shoe-box / corridor / ellipse / L / polygon: sparse rows + a centre axis.
-        const float y0 = box.getY() + box.getHeight() * 0.18f;
-        const float y1 = box.getY() + box.getHeight() * 0.58f;
-        const int rows = 4;
-        for (int i = 0; i < rows; ++i)
-        {
-            const float y = y0 + (y1 - y0) * (float) i / (float) (rows - 1);
-            juce::Path row;
-            const float inset = box.getWidth() * (0.10f + 0.02f * (float) i);
-            row.startNewSubPath (box.getX() + inset, y);
-            row.lineTo (box.getRight() - inset, y);
-            dashedStroke (g, row, goldDim, dashStroke);
-        }
+        // Shoe-box / corridor / ellipse / L / polygon: grid + centre crosshair, no Fan arcs.
+        paintCentreAxes (g, box);
 
-        juce::Path axis;
-        axis.startNewSubPath (box.getCentreX(), box.getBottom() - 4.0f);
-        axis.lineTo (box.getCentreX(), box.getY() + 8.0f);
-        dashedStroke (g, axis, goldDim, dashStroke);
+        if (shape == fr::PlanShape::lShape || shape == fr::PlanShape::polygon)
+        {
+            juce::Path row;
+            const float y = box.getY() + box.getHeight() * 0.38f;
+            row.startNewSubPath (box.getX() + box.getWidth() * 0.12f, y);
+            row.lineTo (box.getRight() - box.getWidth() * 0.12f, y);
+            dashedStroke (g, row, teal.withMultipliedAlpha (0.70f), dashStroke);
+        }
     }
 
     inline void paintStage (juce::Graphics& g, juce::Rectangle<float> box)
     {
         const auto st = stageRect (box);
+        g.setColour (gold.withMultipliedAlpha (0.28f));
+        g.fillRect (st);
         g.setColour (gold);
         g.drawRect (st, hairline);
-        g.setColour (goldDim);
         g.setFont (font (9.5f));
         g.drawFittedText ("Stage",
                           juce::Rectangle<int> ((int) st.getX() - 8, (int) st.getBottom() + 1,
@@ -244,20 +276,27 @@ namespace PlanLook
         const float x = canvas.getX() + 2.0f;
         const float y = canvas.getBottom() - 8.0f;
         g.setColour (gold);
-        g.fillEllipse (x, y - 4.0f, 8.0f, 8.0f);
+        g.fillRect (x, y - 2.0f, 10.0f, 5.0f);
+        g.fillEllipse (x + 16.0f, y - 4.0f, 8.0f, 8.0f);
         g.setColour (ink);
         g.setFont (font (8.0f, true));
-        g.drawText ("S", juce::Rectangle<float> (x, y - 4.0f, 8.0f, 8.0f),
+        g.drawText ("S", juce::Rectangle<float> (x + 16.0f, y - 4.0f, 8.0f, 8.0f),
                     juce::Justification::centred, false);
         g.setColour (teal);
-        g.drawEllipse (x + 28.0f, y - 4.0f, 8.0f, 8.0f, 1.1f);
+        g.drawEllipse (x + 40.0f, y - 4.0f, 8.0f, 8.0f, 1.1f);
         g.setFont (font (8.0f, true));
-        g.drawText ("L", juce::Rectangle<float> (x + 28.0f, y - 4.0f, 8.0f, 8.0f),
+        g.drawText ("L", juce::Rectangle<float> (x + 40.0f, y - 4.0f, 8.0f, 8.0f),
                     juce::Justification::centred, false);
+        juce::Path tick;
+        tick.startNewSubPath (x + 56.0f, y);
+        tick.lineTo (x + 70.0f, y);
+        dashedStroke (g, tick, teal.withMultipliedAlpha (0.85f), 1.0f);
+        g.setColour (gold);
+        g.fillRect (x + 76.0f, y - 3.0f, 6.0f, 6.0f);
         g.setColour (muted);
-        g.setFont (font (9.0f));
-        g.drawFittedText ("source          listener",
-                          (int) x + 40, (int) y - 6, 110, 12,
+        g.setFont (font (8.5f));
+        g.drawFittedText ("Stage  S  L  guide  handle",
+                          (int) x + 86, (int) y - 6, 140, 12,
                           juce::Justification::centredLeft, 1);
     }
 
@@ -278,6 +317,8 @@ namespace PlanLook
         paintHandle (g, box.getBottomRight());
         paintHandle (g, { box.getCentreX(), box.getY() });
         paintHandle (g, { box.getCentreX(), box.getBottom() });
+        paintHandle (g, { box.getX(), box.getCentreY() });
+        paintHandle (g, { box.getRight(), box.getCentreY() });
     }
 
     inline void paintDimArrows (juce::Graphics& g, juce::Rectangle<float> box)

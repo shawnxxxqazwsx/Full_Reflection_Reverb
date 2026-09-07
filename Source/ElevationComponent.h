@@ -5,8 +5,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-/** Side-view roof glyph. Height brace writes `roomHeight`; ceiling type is drawing only.
-    HOLD: not docked in the editor until UI delivers `v2.3-with-elevation` art. */
+/** Side-view roof glyph. Height brace writes `roomHeight`; ceiling type is drawing only. */
 class ElevationComponent final : public juce::Component,
                                  public juce::SettableTooltipClient,
                                  private juce::AudioProcessorValueTreeState::Listener

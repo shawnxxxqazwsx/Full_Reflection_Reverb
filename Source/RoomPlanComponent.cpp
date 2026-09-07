@@ -118,6 +118,8 @@ RoomPlanComponent::Hit RoomPlanComponent::hitTest (juce::Point<float> p) const
     if (nearPoint (p, b.getBottomRight(), kHandleHit)) return Hit::cornerBR;
     if (nearPoint (p, { b.getCentreX(), b.getY() }, kHandleHit))        return Hit::depthT;
     if (nearPoint (p, { b.getCentreX(), b.getBottom() }, kHandleHit))   return Hit::depthB;
+    if (nearPoint (p, { b.getX(), b.getCentreY() }, kHandleHit))        return Hit::widthL;
+    if (nearPoint (p, { b.getRight(), b.getCentreY() }, kHandleHit))    return Hit::widthR;
 
     const float yW = b.getBottom() + 11.0f;
     if (std::abs (p.y - yW) < 8.0f && p.x >= b.getX() - 6.0f && p.x <= b.getRight() + 6.0f)

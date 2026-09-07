@@ -4,6 +4,7 @@ ElevationComponent::ElevationComponent (FullReflectionReverbProcessor& p)
     : proc_ (p)
 {
     setRepaintsOnMouseActivity (true);
+    setTooltip (fr::kCeilingHonestyTooltip);
     listened_.addArray ({
         IDs::roomWidth, IDs::roomHeight, IDs::ceilingType,
         IDs::srcX, IDs::srcZ, IDs::lisX, IDs::lisZ
@@ -36,16 +37,17 @@ void ElevationComponent::parameterChanged (const juce::String&, float)
 
 juce::Rectangle<float> ElevationComponent::hallRect() const
 {
-    auto r = getLocalBounds().toFloat().reduced (16.0f, 28.0f);
-    r.removeFromRight (22.0f);
-    r.removeFromBottom (6.0f);
+    auto r = getLocalBounds().toFloat().reduced (8.0f, 26.0f);
+    r.removeFromLeft (30.0f);
+    r.removeFromRight (6.0f);
+    r.removeFromBottom (16.0f);
     return r;
 }
 
 bool ElevationComponent::overHeightGrip (juce::Point<float> p) const
 {
     const auto hall = hallRect();
-    const float hx = hall.getRight() + 12.0f;
+    const float hx = hall.getX() - 16.0f;
     return std::abs (p.x - hx) <= 10.0f
         && p.y >= hall.getY() - 6.0f
         && p.y <= hall.getBottom() + 6.0f;
@@ -69,17 +71,20 @@ void ElevationComponent::paint (juce::Graphics& g)
                       { 8, 16, getWidth() - 12, 14 }, juce::Justification::centredLeft, 1);
 
     const auto hall = hallRect();
-    const float floor = hall.getBottom();
+    const float floorY = hall.getBottom();
     const float left = hall.getX();
     const float right = hall.getRight();
 
     float wallTop = hall.getY();
     auto roof = PlanLook::ceilingPath (ceil, hall, wallTop);
 
+    const float thick = 2.4f;
     g.setColour (PlanLook::gold);
-    g.drawLine (left, floor, right, floor, PlanLook::hairline);
-    g.drawLine (left, floor, left, wallTop, PlanLook::hairline);
-    g.drawLine (right, floor, right, wallTop, PlanLook::hairline);
+    g.drawLine (left, floorY, right, floorY, PlanLook::boundary);
+    g.drawLine (left, floorY, left, wallTop, PlanLook::boundary);
+    g.drawLine (right, floorY, right, wallTop, PlanLook::boundary);
+    g.drawLine (left + thick, floorY - 0.5f, left + thick, wallTop, PlanLook::hairline);
+    g.drawLine (right - thick, floorY - 0.5f, right - thick, wallTop, PlanLook::hairline);
     g.strokePath (roof, juce::PathStrokeType (PlanLook::boundary,
                                               juce::PathStrokeType::curved,
                                               juce::PathStrokeType::rounded));
@@ -94,23 +99,42 @@ void ElevationComponent::paint (juce::Graphics& g)
                              juce::MathConstants<float>::pi,
                              juce::MathConstants<float>::twoPi, true);
         PlanLook::dashedStroke (g, inner, PlanLook::goldDim, PlanLook::dashStroke);
+
+        juce::Path crown;
+        const float peakY = hall.getY();
+        crown.addTriangle (cx - 4.0f, peakY + 1.0f, cx + 4.0f, peakY + 1.0f, cx, peakY - 5.0f);
+        g.setColour (PlanLook::gold);
+        g.fillPath (crown);
     }
 
-    const float hx = right + 12.0f;
+    const float hx = left - 16.0f;
+    juce::Path brace;
+    brace.startNewSubPath (hx, hall.getY());
+    brace.lineTo (hx, floorY);
+    PlanLook::dashedStroke (g, brace, PlanLook::gold, PlanLook::hairline);
     g.setColour (PlanLook::gold);
-    g.drawLine (hx, hall.getY(), hx, floor, PlanLook::hairline);
     g.drawLine (hx - 3.5f, hall.getY(), hx + 3.5f, hall.getY(), PlanLook::hairline);
-    g.drawLine (hx - 3.5f, floor, hx + 3.5f, floor, PlanLook::hairline);
-    g.setColour (PlanLook::muted);
-    g.setFont (PlanLook::font (10.0f));
-    g.drawFittedText ("H", (int) hx - 14, (int) hall.getCentreY() - 16, 12, 14,
+    g.drawLine (hx - 3.5f, floorY, hx + 3.5f, floorY, PlanLook::hairline);
+    g.setColour (PlanLook::teal);
+    g.setFont (PlanLook::font (10.0f, true));
+    g.drawFittedText ("H", (int) hx - 14, (int) hall.getCentreY() - 16, 16, 14,
                       juce::Justification::centred, 1);
     g.drawFittedText (juce::String (H, 1) + " m",
-                      (int) hx - 22, (int) hall.getCentreY() - 2, 28, 14,
+                      (int) hx - 18, (int) hall.getCentreY() - 2, 36, 14,
+                      juce::Justification::centred, 1);
+
+    const float wy = floorY + 10.0f;
+    g.setColour (PlanLook::gold);
+    g.drawLine (left, wy, right, wy, PlanLook::hairline);
+    g.drawLine (left, wy - 3.0f, left, wy + 3.0f, PlanLook::hairline);
+    g.drawLine (right, wy - 3.0f, right, wy + 3.0f, PlanLook::hairline);
+    g.setColour (PlanLook::muted);
+    g.setFont (PlanLook::font (8.5f));
+    g.drawFittedText ("Width", (int) left, (int) wy + 2, (int) hall.getWidth(), 12,
                       juce::Justification::centred, 1);
 
     auto xOf = [&] (float x) { return left + (x / W) * hall.getWidth(); };
-    auto yOf = [&] (float z) { return floor - (z / H) * hall.getHeight(); };
+    auto yOf = [&] (float z) { return floorY - (z / H) * hall.getHeight(); };
 
     const auto s = juce::Point<float> (xOf (read (IDs::srcX)), yOf (read (IDs::srcZ)));
     const auto l = juce::Point<float> (xOf (read (IDs::lisX)), yOf (read (IDs::lisZ)));
@@ -118,12 +142,6 @@ void ElevationComponent::paint (juce::Graphics& g)
     g.fillEllipse (s.x - 3.2f, s.y - 3.2f, 6.4f, 6.4f);
     g.setColour (PlanLook::teal);
     g.drawEllipse (l.x - 3.6f, l.y - 3.6f, 7.2f, 7.2f, 1.2f);
-
-    g.setColour (PlanLook::muted);
-    g.setFont (PlanLook::font (9.0f));
-    g.drawFittedText ("H links Room Height",
-                      getLocalBounds().removeFromBottom (16).reduced (6, 0),
-                      juce::Justification::centred, 1);
 }
 
 juce::String ElevationComponent::getTooltip()

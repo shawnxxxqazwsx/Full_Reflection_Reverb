@@ -204,7 +204,7 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
     addAndMakeVisible (lisZ_.slider);
     addAndMakeVisible (lisZ_.title);
 
-    roomH_.slider.setTooltip ("Room Height (metres).");
+    roomH_.slider.setTooltip ("Room Height — linked to Elevation H.");
     order_.slider.setTooltip ("ISM image order (2–5). Shoe-box early field.");
     beta_.slider.setTooltip ("Global wall reflection coefficient.");
 
@@ -239,6 +239,10 @@ void FullReflectionReverbEditor::paint (juce::Graphics& g)
     paintRegion (g, { 924, 56, 160, 400 }, "LATE");
     paintRegion (g, { 16, 468, 1068, 168 }, "MIX");
 
+    g.setColour (kMuted);
+    g.setFont (uiFont (10.0f));
+    g.drawFittedText ("H  ↔  Elevation",
+                      { 26, 402, 156, 16 }, juce::Justification::centred, 1);
 }
 
 void FullReflectionReverbEditor::resized()

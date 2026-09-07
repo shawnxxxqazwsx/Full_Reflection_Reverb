@@ -6,9 +6,9 @@ UI Phase 1 (drawing + presets) and the first immersive bus. Stereo listening fro
 
 ### Editor (v2.3-strict-r3)
 
-- Window rebuilt to locked r3 regions: title + Bypass; **EARLY** (ISM Order, Wall Beta, Room Height, Randomize ISM); centre **ROOM PLAN**; **LATE** (Pre-Delay, HF Damping, Output Gain); **MIX** (Dry/Wet, RT60, Early/Late + Src Z / Lis Z)
-- Elevation strip is **HOLD** until `v2.3-with-elevation` art. Height stays on the EARLY Room Height rotary
-- Plan ink follows STRICT-ORIGINAL / Fan Hall: matte `#12181F`, gold hairline, teal L + focus ring
+- Window rebuilt to locked r3 regions: title + Bypass; **EARLY** (ISM Order, Wall Beta, Room Height, Randomize ISM); centre **ROOM PLAN** + **ELEVATION**; **LATE** (Pre-Delay, HF Damping, Output Gain); **MIX** (Dry/Wet, RT60, Early/Late + Src Z / Lis Z)
+- Elevation dock (~160 px): Flat / Barrel / Dome roof paths, H brace writes `roomHeight` (APVTS 2–14 m), floor span follows `roomWidth`
+- Plan ink: gold walls / Stage / S / handles; teal guides + L. Arc stacks only on Fan / Vineyard / Horseshoe
 - Shared `PlanLook` for every PlanShape (path / seating glyphs only). Ceiling enum is visual
 - 8 Fan/Wrap Size rows write existing room IDs plus `planShape` / `ceilingType` (not in the ISM dirty list)
 - Honest English tooltips: non-shoe-box plan and ceiling curves are preview until curved DSP
