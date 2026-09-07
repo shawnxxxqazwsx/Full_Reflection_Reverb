@@ -129,7 +129,7 @@ void FdnReverb::updateGains() noexcept
         lp_[(size_t) i] = clampf (0.72f * cfg_.hfDamping, 0.0f, 0.92f);
     }
 
-    inputScale_ = 0.22f * cfg_.handoffGain;
+    inputScale_ = 0.40f * cfg_.handoffGain;
 }
 
 float FdnReverb::totalDelaySeconds() const noexcept

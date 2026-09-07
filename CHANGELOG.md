@@ -21,9 +21,9 @@ DSP-only sprint toward true full-reflection stereo, plus 12 factory shoe-box Siz
 ### Stronger early→late handoff
 
 - `tMix` stays in **50–80 ms**: first 4 ms EDR bin whose remaining ISM energy ≤ 45% of the total, else 80 ms
-- 16 ms equal-power cosine fade; FDN gain from `handoffGainFromEdr` (theory \(10^{-3t/T_{60}}\) + pre-fade window energy)
+- 16 ms equal-power cosine fade from `fade0 = tMix − 8 ms`; FDN gain from `handoffGainFromEdr` (theory \(10^{-3t/T_{60}}\) + pre-fade window energy)
 - RT60 changes recompute that gain without rebuilding taps
-- FDN onset = `predelay + tMix − shortest line`, so the tank no longer arrives ~28 ms after the ISM fade (the old hollow)
+- FDN onset = `predelay + fade0 − shortest line`, so the tank overlaps the ISM fade instead of starting after it
 
 ### Factory Size presets
 

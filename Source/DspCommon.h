@@ -124,7 +124,7 @@ inline float handoffGainFromEdr (float tMixSeconds, float bandEnergy, float rt60
     const float pRms = std::sqrt (std::max (bandEnergy, 0.0f) + 1.0e-12f);
     // Blend theoretical decay (floor — avoids a hollow join when the
     // window is sparse) with measured ISM envelope (ceiling — avoids boom).
-    return clampf (0.18f * pTheory + 0.20f * pRms, 0.08f, 0.50f);
+    return clampf (0.22f * pTheory + 0.55f * pRms, 0.10f, 0.62f);
 }
 
 } // namespace fr

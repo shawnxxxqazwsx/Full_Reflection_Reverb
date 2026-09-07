@@ -290,10 +290,19 @@ int main()
         // First-order Right (x=Lx) must use only β_Right, not the global fallback.
         const float tR = allenBerkleyTime (pw.src, pw.lis, pw.lx, pw.ly, pw.lz,
                                            1, 0, 0, 1, 0, 0, pw.speedOfSound);
-        const auto* tapR = nearestTap (multi, tR);
+        const fr::IsmTap* tapR = nullptr;
+        for (int i = 0; i < multi.count; ++i)
+        {
+            const auto& t = multi.taps[(size_t) i];
+            if (t.order == 1 && std::abs (t.delaySeconds - tR) < 0.00015f)
+                tapR = &t;
+        }
         const float rR = tR * pw.speedOfSound;
         const float habetsR = 0.80f / (4.0f * 3.14159265358979323846f * rR);
         const float relR = tapR ? std::abs (tapR->gainL - habetsR) / habetsR : 1.0f;
+        std::printf ("  Habets A(Right)  expect %.6f  found %.6f  relerr %.4f  βprod %.4f\n",
+                     habetsR, tapR ? tapR->gainL : -1.0f, relR,
+                     tapR ? tapR->betaProd : -1.0f);
         expectTrue (tapR != nullptr && relR < 0.02f, "per-wall β Right face is independent");
     }
 
@@ -366,9 +375,9 @@ int main()
         std::printf ("  handoff tMix=%.1f ms  gain=%.3f  bandE=%.4f  taps=%d\n",
                      early.lateHandoffSeconds * 1000.0f, early.lateHandoffGain,
                      early.handoffBandEnergy, early.count);
-        expectTrue (early.lateHandoffSeconds >= 0.050f && early.lateHandoffSeconds <= 0.080f,
-                    "EDR tMix stays in the 50–80 ms window");
-        expectTrue (early.lateHandoffGain >= 0.08f && early.lateHandoffGain <= 0.50f,
+        expectTrue (early.lateHandoffSeconds >= 0.040f && early.lateHandoffSeconds <= 0.080f,
+                    "EDR fade0 / FDN onset stays in the 40–80 ms window");
+        expectTrue (early.lateHandoffGain >= 0.10f && early.lateHandoffGain <= 0.62f,
                     "EDR handoff gain is in the designed range");
 
         const float gShort = fr::handoffGainFromEdr (early.lateHandoffSeconds,
@@ -402,7 +411,7 @@ int main()
         fdnH.process (mono.data(), lL.data(), lR.data(), kNh);
 
         const float mix = 0.42f;
-        double eEarly = 0.0, eJoin = 0.0, eLate = 0.0;
+        double ePre = 0.0, eJoin = 0.0, eLate = 0.0;
         bool hyFinite = true;
         for (int i = 0; i < kNh; ++i)
         {
@@ -411,19 +420,19 @@ int main()
             if (! std::isfinite (wetL) || ! std::isfinite (wetR))
                 hyFinite = false;
             const double e = (double) wetL * wetL + (double) wetR * wetR;
-            if (i >= 240 && i < 1920)       // 5–40 ms
-                eEarly += e;
-            else if (i >= 2400 && i < 4320) // 50–90 ms
+            if (i >= 1680 && i < 2400)      // 35–50 ms, last full ISM
+                ePre += e;
+            else if (i >= 2400 && i < 3840) // 50–80 ms, fade + FDN onset
                 eJoin += e;
             else if (i >= 4800 && i < 9600) // 100–200 ms
                 eLate += e;
         }
-        std::printf ("  hybrid E  early=%.3e  join=%.3e  late=%.3e\n", eEarly, eJoin, eLate);
+        std::printf ("  hybrid E  pre=%.3e  join=%.3e  late=%.3e\n", ePre, eJoin, eLate);
         expectTrue (hyFinite, "hybrid ISM+FDN impulse is finite");
-        expectTrue (eEarly > 1.0e-10 && eJoin > 1.0e-10 && eLate > 1.0e-12,
-                    "hybrid impulse has energy in early, join, and late windows");
-        expectTrue (eJoin > 0.04 * eEarly, "join window is not hollow vs early field");
-        expectTrue (eJoin < 16.0 * eEarly, "join window is not booming vs early field");
+        expectTrue (ePre > 1.0e-10 && eJoin > 1.0e-10 && eLate > 1.0e-12,
+                    "hybrid impulse has energy in pre-join, join, and late windows");
+        expectTrue (eJoin > 0.12 * ePre, "join window is not hollow vs the last ISM slice");
+        expectTrue (eJoin < 12.0 * ePre, "join window is not booming vs the last ISM slice");
         expectTrue (eLate > 0.01 * eJoin, "late field continues after the join");
     }
 
@@ -473,8 +482,8 @@ int main()
             pc.sampleRate = 48000.0f;
             const auto built = fr::ImageSourceEngine::buildTaps (pc);
             expectTrue (built.count >= 8, p.displayName);
-            expectTrue (built.lateHandoffSeconds >= 0.050f && built.lateHandoffSeconds <= 0.080f,
-                        "preset handoff stays in 50–80 ms");
+            expectTrue (built.lateHandoffSeconds >= 0.040f && built.lateHandoffSeconds <= 0.080f,
+                        "preset handoff stays in 40–80 ms");
         }
         expectTrue (allNonCubic, "every factory Size preset is non-cubic");
         expectTrue (allInside, "src/lis of every preset sit inside the box");

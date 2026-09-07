@@ -178,7 +178,7 @@ The hybrid split is intentional:
 
 - 16 delay lines, **Hadamard** unitary feedback.
 - \(g_i = 10^{-3 m_i / (T_{60} f_s)}\) plus one-pole HF damping.
-- Input pre-delay + **50–80 ms** early→late handoff. `tMix` is the first 4 ms EDR bin in that window whose remaining ISM energy drops to ≤45% of the total (else 80 ms). 16 ms equal-power cosine fade; FDN gain blends \(10^{-3 t_{\mathrm{mix}}/T_{60}}\) with the **pre-fade** window energy. The FDN predelay is `predelay + tMix − minLine` so the shortest tank line lands on the join instead of ~28 ms late.
+- Input pre-delay + **50–80 ms** early→late handoff. `tMix` is the first 4 ms EDR bin in that window whose remaining ISM energy drops to ≤45% of the total (else 80 ms). 16 ms equal-power cosine fade starting at `fade0 = tMix − 8 ms`; FDN gain blends \(10^{-3 t_{\mathrm{mix}}/T_{60}}\) with the **pre-fade** window energy. The FDN delay is `predelay + fade0 − minLine` so the shortest tank line overlaps the ISM fade (default 8 ms predelay lands near `tMix`).
 
 ### Sweeping echo
 

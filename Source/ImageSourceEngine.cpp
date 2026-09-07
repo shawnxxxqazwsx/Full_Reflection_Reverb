@@ -258,7 +258,9 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     out.taps = scratch;
     out.maxDelaySeconds = tMax;
     out.energy = energy;
-    out.lateHandoffSeconds = tMix;
+    // FDN target onset is fade0; with the default 8 ms predelay this lands near tMix
+    // so the tank overlaps the ISM fade instead of starting after it.
+    out.lateHandoffSeconds = fade0;
     out.handoffBandEnergy = bandEnergy;
     out.lateHandoffGain = handoffGainFromEdr (tMix, bandEnergy, cfg.rt60);
     return out;
