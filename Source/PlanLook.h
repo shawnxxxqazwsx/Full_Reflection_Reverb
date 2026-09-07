@@ -233,81 +233,120 @@ namespace PlanLook
         dashedStroke (g, h, teal.withMultipliedAlpha (0.85f), dashStroke);
     }
 
-    /** Guide glyphs only. Gold = walls / Stage / S / handles. Teal = guides + L.
-        Arc stacks: fan / vineyard / horseshoe. Other rooms: grid + axes / polyline. */
+    /** Fan seating stack + rays. Do not call for shoe-box / corridor / L / ellipse / polygon. */
+    inline void paintFanArcGuides (juce::Graphics& g, juce::Rectangle<float> box)
+    {
+        const float ox = box.getCentreX();
+        const float oy = box.getBottom() + box.getHeight() * 0.04f;
+        const float a0 = juce::degreesToRadians (198.0f);
+        const float a1 = juce::degreesToRadians (342.0f);
+        for (int i = 0; i < 5; ++i)
+        {
+            juce::Path arc;
+            arc.addCentredArc (ox, oy,
+                               box.getWidth() * (0.16f + (float) i * 0.09f),
+                               box.getHeight() * (0.28f + (float) i * 0.11f),
+                               0.0f, a0, a1, true);
+            dashedStroke (g, arc, teal.withMultipliedAlpha (0.80f), dashStroke);
+        }
+        for (int i = -2; i <= 2; ++i)
+        {
+            juce::Path ray;
+            const float spread = juce::degreesToRadians ((float) i * 14.0f);
+            ray.startNewSubPath (ox, box.getBottom() - 3.0f);
+            ray.lineTo (ox + std::sin (spread) * box.getWidth() * 0.48f,
+                        box.getBottom() - std::cos (spread) * box.getHeight() * 0.88f);
+            dashedStroke (g, ray, teal.withMultipliedAlpha (0.50f), dashStroke);
+        }
+    }
+
+    /** Wrap-bowl arcs around the stage disc — not a Fan hall stack. */
+    inline void paintVineyardArcGuides (juce::Graphics& g, juce::Rectangle<float> box)
+    {
+        const float ox = box.getCentreX();
+        const float oy = box.getBottom() - juce::jmin (box.getWidth(), box.getHeight()) * 0.13f;
+        const float a0 = juce::degreesToRadians (200.0f);
+        const float a1 = juce::degreesToRadians (340.0f);
+        for (int i = 0; i < 4; ++i)
+        {
+            juce::Path arc;
+            arc.addCentredArc (ox, oy,
+                               box.getWidth() * (0.20f + (float) i * 0.10f),
+                               box.getHeight() * (0.22f + (float) i * 0.12f),
+                               0.0f, a0, a1, true);
+            dashedStroke (g, arc, teal.withMultipliedAlpha (0.80f), dashStroke);
+        }
+    }
+
+    /** U-bowl arcs from the back of the horseshoe — not Fan seating layers. */
+    inline void paintHorseshoeArcGuides (juce::Graphics& g, juce::Rectangle<float> box)
+    {
+        const float ox = box.getCentreX();
+        const float oy = box.getY() + box.getHeight() * 0.42f;
+        for (int i = 0; i < 3; ++i)
+        {
+            juce::Path u;
+            u.addCentredArc (ox, oy,
+                             box.getWidth() * (0.20f + (float) i * 0.09f),
+                             box.getHeight() * (0.18f + (float) i * 0.08f),
+                             0.0f,
+                             juce::MathConstants<float>::pi,
+                             juce::MathConstants<float>::twoPi, true);
+            dashedStroke (g, u, teal.withMultipliedAlpha (0.80f), dashStroke);
+        }
+    }
+
+    /** Guide glyphs only. Teal = guides. Fan concentric stacks never leave Fan Hall. */
     inline void paintGuides (juce::Graphics& g, fr::PlanShape shape, juce::Rectangle<float> box)
     {
         paintGrid (g, box);
 
-        const bool arcs = shape == fr::PlanShape::fanHall
-                       || shape == fr::PlanShape::vineyard
-                       || shape == fr::PlanShape::horseshoe;
-
-        if (arcs)
+        switch (shape)
         {
-            const float ox = box.getCentreX();
-            const float oy = shape == fr::PlanShape::vineyard
-                                 ? box.getBottom() - juce::jmin (box.getWidth(), box.getHeight()) * 0.08f
-                                 : box.getBottom() + box.getHeight() * 0.04f;
-            const float a0 = juce::degreesToRadians (198.0f);
-            const float a1 = juce::degreesToRadians (342.0f);
-            const int n = shape == fr::PlanShape::vineyard ? 4 : 5;
-            for (int i = 0; i < n; ++i)
+            case fr::PlanShape::fanHall:
+                paintFanArcGuides (g, box);
+                return;
+            case fr::PlanShape::vineyard:
+                paintVineyardArcGuides (g, box);
+                return;
+            case fr::PlanShape::horseshoe:
+                paintHorseshoeArcGuides (g, box);
+                return;
+            case fr::PlanShape::corridor:
             {
-                const float t = 0.28f + (float) i * 0.11f;
-                const float rx = box.getWidth() * (0.16f + (float) i * 0.09f);
-                const float ry = box.getHeight() * t;
-                juce::Path arc;
-                arc.addCentredArc (ox, oy, rx, ry, 0.0f, a0, a1, true);
-                dashedStroke (g, arc, teal.withMultipliedAlpha (0.80f), dashStroke);
+                juce::Path aisle;
+                aisle.startNewSubPath (box.getX() + 6.0f, box.getCentreY());
+                aisle.lineTo (box.getRight() - 6.0f, box.getCentreY());
+                dashedStroke (g, aisle, teal.withMultipliedAlpha (0.85f), dashStroke);
+                return;
             }
-
-            if (shape == fr::PlanShape::fanHall)
-            {
-                for (int i = -2; i <= 2; ++i)
+            case fr::PlanShape::shoeBox:
+                paintCentreAxes (g, box);
                 {
-                    juce::Path ray;
-                    const float spread = juce::degreesToRadians ((float) i * 14.0f);
-                    ray.startNewSubPath (ox, box.getBottom() - 3.0f);
-                    ray.lineTo (ox + std::sin (spread) * box.getWidth() * 0.48f,
-                                box.getBottom() - std::cos (spread) * box.getHeight() * 0.88f);
-                    dashedStroke (g, ray, teal.withMultipliedAlpha (0.50f), dashStroke);
+                    const float y0 = box.getY() + box.getHeight() * 0.22f;
+                    const float y1 = box.getY() + box.getHeight() * 0.62f;
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        juce::Path row;
+                        const float y = y0 + (y1 - y0) * (float) i / 2.0f;
+                        row.startNewSubPath (box.getX() + box.getWidth() * 0.10f, y);
+                        row.lineTo (box.getRight() - box.getWidth() * 0.10f, y);
+                        dashedStroke (g, row, teal.withMultipliedAlpha (0.65f), dashStroke);
+                    }
                 }
-            }
-            return;
-        }
-
-        // Non-arc rooms: grid / axes / polyline only — never Fan concentric stacks.
-        if (shape == fr::PlanShape::corridor)
-        {
-            juce::Path aisle;
-            aisle.startNewSubPath (box.getX() + 6.0f, box.getCentreY());
-            aisle.lineTo (box.getRight() - 6.0f, box.getCentreY());
-            dashedStroke (g, aisle, teal.withMultipliedAlpha (0.85f), dashStroke);
-            return;
-        }
-
-        paintCentreAxes (g, box);
-
-        if (shape == fr::PlanShape::shoeBox)
-        {
-            const float y0 = box.getY() + box.getHeight() * 0.22f;
-            const float y1 = box.getY() + box.getHeight() * 0.62f;
-            for (int i = 0; i < 3; ++i)
-            {
-                juce::Path row;
-                const float y = y0 + (y1 - y0) * (float) i / 2.0f;
-                row.startNewSubPath (box.getX() + box.getWidth() * 0.10f, y);
-                row.lineTo (box.getRight() - box.getWidth() * 0.10f, y);
-                dashedStroke (g, row, teal.withMultipliedAlpha (0.65f), dashStroke);
-            }
-            return;
-        }
-
-        if (shape == fr::PlanShape::lShape || shape == fr::PlanShape::polygon)
-        {
-            auto inset = boundaryPath (shape, box.reduced (wallInset (box) * 2.4f));
-            dashedStroke (g, inset, teal.withMultipliedAlpha (0.70f), dashStroke);
+                return;
+            case fr::PlanShape::ellipse:
+                paintCentreAxes (g, box);
+                return;
+            case fr::PlanShape::lShape:
+            case fr::PlanShape::polygon:
+                paintCentreAxes (g, box);
+                dashedStroke (g, boundaryPath (shape, box.reduced (wallInset (box) * 2.4f)),
+                              teal.withMultipliedAlpha (0.70f), dashStroke);
+                return;
+            case fr::PlanShape::count:
+                paintCentreAxes (g, box);
+                return;
         }
     }
 
