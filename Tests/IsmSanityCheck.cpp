@@ -202,6 +202,46 @@ int main()
     expectTrue (eAll > 1.0e-8f && eOnset > 1.0e-10f, "FDN produces energy after an impulse");
     expectTrue (eLate < eOnset, "short-RT60 FDN tail is decaying");
 
+    // Late-only M/S: impulse → FDN tail must keep Mid hot (not L ≈ −R).
+    {
+        fr::FdnReverb fdnMs;
+        fr::FdnConfig sc = fc;
+        sc.rt60 = 2.5f;
+        sc.hfDamping = 0.35f;
+        sc.predelaySeconds = 0.0f;
+        sc.handoffSeconds = 0.0f;
+        sc.handoffGain = 0.5f;
+        sc.roomMean = 4.333f;
+        fdnMs.prepare (48000.0);
+        fdnMs.setConfig (sc);
+
+        constexpr int kNs = 24000;
+        std::vector<float> xin (kNs, 0.0f), lch (kNs), rch (kNs);
+        xin[0] = 1.0f;
+        fdnMs.process (xin.data(), lch.data(), rch.data(), kNs);
+
+        double eMid = 0.0, eSide = 0.0, eLch = 0.0, eRch = 0.0, eLR = 0.0;
+        for (int i = 3000; i < kNs; ++i)
+        {
+            const double L = (double) lch[(size_t) i];
+            const double R = (double) rch[(size_t) i];
+            const double mid = 0.5 * (L + R);
+            const double sid = 0.5 * (L - R);
+            eMid += mid * mid;
+            eSide += sid * sid;
+            eLch += L * L;
+            eRch += R * R;
+            eLR += L * R;
+        }
+        const double corr = eLR / std::sqrt (std::max (1.0e-30, eLch * eRch));
+        const double bal = std::abs (eLch - eRch) / std::max (1.0e-30, eLch + eRch);
+        std::printf ("  FDN late M/S  mid=%.3e  side=%.3e  corr=%.3f  LRbal=%.3f\n",
+                     eMid, eSide, corr, bal);
+        expectTrue (eMid > 2.0 * eSide, "FDN late tail has more Mid than Side energy");
+        expectTrue (corr > 0.55 && corr < 0.95, "FDN late L/R correlation is musical (not Side-only)");
+        expectTrue (bal < 0.20, "FDN late RMS(L) ≈ RMS(R)");
+    }
+
     // Real-time-ish process path: prepare engine, publish, render a block.
     fr::ImageSourceEngine eng;
     eng.prepare (48000.0, 1.5f);

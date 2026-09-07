@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4 — Late stereo Mid energy
+
+- FDN output matrix no longer uses alternating opposite L/R signs (`outR ≈ −outL`), which cancelled Mid
+- Late field is shared-mid + mild orthogonal side (Pearson ~0.80); `IsmSanityCheck` asserts tail Mid ≫ Side
+
 ## 1.0.3 — English-only plugin GUI
 
 - Plugin editor draws **English-only** labels (no CJK in `PluginEditor`); host parameter names stay English

@@ -32,13 +32,26 @@ void FdnReverb::prepare (double sampleRate)
     predelay_.assign ((size_t) predNeed, 0.0f);
     predMask_ = predNeed - 1;
 
+    // Late stereo: shared positive mid + mild orthogonal side.
+    // The old (i&1) / ((i+3)&1) pair was outR ≈ -outL, so Mid cancelled.
+    // Target Pearson ~0.80: ρ = (m² − s²) / (m² + s²) with unit-RMS side.
+    constexpr float kMidW = 0.24f;
+    constexpr float kSideW = 0.08f;
+    float side[kLines];
+    float sideE = 0.0f;
     for (int i = 0; i < kLines; ++i)
     {
-        const float a = ((i * 37) % 16) / 16.0f;
-        outL_[(size_t) i] = (i & 1) ? -0.28f : 0.28f;
-        outR_[(size_t) i] = ((i + 3) & 1) ? -0.28f : 0.28f;
-        outL_[(size_t) i] += 0.06f * std::cos (kTwoPi * a);
-        outR_[(size_t) i] += 0.06f * std::sin (kTwoPi * a);
+        const float s1 = ((i >> 1) & 1) ? -1.0f : 1.0f;
+        const float s2 = ((i >> 2) & 1) ? -1.0f : 1.0f;
+        side[i] = 0.72f * s1 + 0.28f * s2;
+        sideE += side[i] * side[i];
+    }
+    const float invRms = 1.0f / std::sqrt (std::max (1.0e-12f, sideE / (float) kLines));
+    for (int i = 0; i < kLines; ++i)
+    {
+        const float s = side[i] * invRms;
+        outL_[(size_t) i] = kMidW + kSideW * s;
+        outR_[(size_t) i] = kMidW - kSideW * s;
     }
 
     applyDelayLengths();
