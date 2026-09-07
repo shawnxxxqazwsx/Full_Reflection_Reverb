@@ -8,7 +8,7 @@ UI Phase 1 (drawing + presets) and the first immersive bus. Stereo listening fro
 
 - Window rebuilt to locked r3 regions: title + Bypass; **EARLY** (ISM Order, Wall Beta, Room Height, Randomize ISM); centre **ROOM PLAN** + **ELEVATION**; **LATE** (Pre-Delay, HF Damping, Output Gain); **MIX** (Dry/Wet, RT60, Early/Late + Src Z / Lis Z)
 - Elevation dock (~160 px): Flat / Barrel / Dome roof paths, H brace writes `roomHeight` (APVTS 2–14 m), floor span follows `roomWidth`
-- Plan ink: gold walls / Stage / S / handles; teal guides + L. Fan concentric arcs stay on Fan Hall; horseshoe / vineyard use their own bowl arcs; shoe-box / corridor / L / ellipse / polygon are grid / axes / polyline only
+- Plan two-color: gold walls / Stage / S / handles; teal guides + L. Non-Fan guides are sparse grid / axes / polyline. Fan concentric arcs stay on Fan Hall; vineyard / horseshoe use their own bowl arcs
 - Shared `PlanLook` for every PlanShape at Fan Hall craft (fillets / cubics / double wall). Ceiling enum is visual. Not polished-v2/v3
 - 8 Fan/Wrap Size rows write existing room IDs plus `planShape` / `ceilingType` (not in the ISM dirty list)
 - Honest English tooltips: non-shoe-box plan and ceiling curves are preview until curved DSP

@@ -5,7 +5,10 @@
 #include <cmath>
 #include <juce_gui_basics/juce_gui_basics.h>
 
-/** Shared Fan Hall sketch tokens. Every PlanShape uses this craft; only the path changes. */
+/** Shared Fan Hall sketch tokens. Every PlanShape uses this craft; only the path changes.
+    Two-color grammar (r3 / STRICT-ORIGINAL):
+      gold  = walls, Stage, S, handles / bbox
+      teal  = guide lines + L marker */
 namespace PlanLook
 {
     const juce::Colour field    { 0xff12181f };
@@ -14,6 +17,7 @@ namespace PlanLook
     const juce::Colour gold     { 0xffc5a467 };
     const juce::Colour goldDim  { 0x99c5a467 };
     const juce::Colour teal     { 0xff5cb1b1 };
+    const juce::Colour guide    { 0xff5cb1b1 }; // alias: teal guides + L
     const juce::Colour text     { 0xffd1d5db };
     const juce::Colour muted    { 0xff9aa3b2 };
     const juce::Colour ink      { 0xff12181f };
@@ -205,19 +209,15 @@ namespace PlanLook
         return { box.getCentreX() - w * 0.5f, box.getBottom() - h - 1.5f, w, h };
     }
 
-    inline void paintGrid (juce::Graphics& g, juce::Rectangle<float> box)
+    inline void paintGrid (juce::Graphics& g, juce::Rectangle<float> box, int divs = 3)
     {
-        g.setColour (teal.withMultipliedAlpha (0.14f));
-        const int nx = 6;
-        const int ny = 6;
-        for (int i = 1; i < nx; ++i)
+        g.setColour (guide.withMultipliedAlpha (0.16f));
+        const int n = juce::jmax (2, divs);
+        for (int i = 1; i < n; ++i)
         {
-            const float x = box.getX() + box.getWidth() * (float) i / (float) nx;
+            const float x = box.getX() + box.getWidth() * (float) i / (float) n;
+            const float y = box.getY() + box.getHeight() * (float) i / (float) n;
             g.drawLine (x, box.getY(), x, box.getBottom(), 0.65f);
-        }
-        for (int i = 1; i < ny; ++i)
-        {
-            const float y = box.getY() + box.getHeight() * (float) i / (float) ny;
             g.drawLine (box.getX(), y, box.getRight(), y, 0.65f);
         }
     }
@@ -229,8 +229,8 @@ namespace PlanLook
         v.lineTo (box.getCentreX(), box.getY() + 2.0f);
         h.startNewSubPath (box.getX() + 2.0f, box.getCentreY());
         h.lineTo (box.getRight() - 2.0f, box.getCentreY());
-        dashedStroke (g, v, teal.withMultipliedAlpha (0.85f), dashStroke);
-        dashedStroke (g, h, teal.withMultipliedAlpha (0.85f), dashStroke);
+        dashedStroke (g, v, guide.withMultipliedAlpha (0.85f), dashStroke);
+        dashedStroke (g, h, guide.withMultipliedAlpha (0.85f), dashStroke);
     }
 
     /** Fan seating stack + rays. Do not call for shoe-box / corridor / L / ellipse / polygon. */
@@ -247,7 +247,7 @@ namespace PlanLook
                                box.getWidth() * (0.16f + (float) i * 0.09f),
                                box.getHeight() * (0.28f + (float) i * 0.11f),
                                0.0f, a0, a1, true);
-            dashedStroke (g, arc, teal.withMultipliedAlpha (0.80f), dashStroke);
+            dashedStroke (g, arc, guide.withMultipliedAlpha (0.80f), dashStroke);
         }
         for (int i = -2; i <= 2; ++i)
         {
@@ -256,7 +256,7 @@ namespace PlanLook
             ray.startNewSubPath (ox, box.getBottom() - 3.0f);
             ray.lineTo (ox + std::sin (spread) * box.getWidth() * 0.48f,
                         box.getBottom() - std::cos (spread) * box.getHeight() * 0.88f);
-            dashedStroke (g, ray, teal.withMultipliedAlpha (0.50f), dashStroke);
+            dashedStroke (g, ray, guide.withMultipliedAlpha (0.50f), dashStroke);
         }
     }
 
@@ -274,7 +274,7 @@ namespace PlanLook
                                box.getWidth() * (0.20f + (float) i * 0.10f),
                                box.getHeight() * (0.22f + (float) i * 0.12f),
                                0.0f, a0, a1, true);
-            dashedStroke (g, arc, teal.withMultipliedAlpha (0.80f), dashStroke);
+            dashedStroke (g, arc, guide.withMultipliedAlpha (0.80f), dashStroke);
         }
     }
 
@@ -292,15 +292,13 @@ namespace PlanLook
                              0.0f,
                              juce::MathConstants<float>::pi,
                              juce::MathConstants<float>::twoPi, true);
-            dashedStroke (g, u, teal.withMultipliedAlpha (0.80f), dashStroke);
+            dashedStroke (g, u, guide.withMultipliedAlpha (0.80f), dashStroke);
         }
     }
 
-    /** Guide glyphs only. Teal = guides. Fan concentric stacks never leave Fan Hall. */
+    /** Guide glyphs only (teal). Fan concentric stacks never leave Fan Hall. */
     inline void paintGuides (juce::Graphics& g, fr::PlanShape shape, juce::Rectangle<float> box)
     {
-        paintGrid (g, box);
-
         switch (shape)
         {
             case fr::PlanShape::fanHall:
@@ -314,13 +312,15 @@ namespace PlanLook
                 return;
             case fr::PlanShape::corridor:
             {
+                paintGrid (g, box, 3);
                 juce::Path aisle;
                 aisle.startNewSubPath (box.getX() + 6.0f, box.getCentreY());
                 aisle.lineTo (box.getRight() - 6.0f, box.getCentreY());
-                dashedStroke (g, aisle, teal.withMultipliedAlpha (0.85f), dashStroke);
+                dashedStroke (g, aisle, guide.withMultipliedAlpha (0.85f), dashStroke);
                 return;
             }
             case fr::PlanShape::shoeBox:
+                paintGrid (g, box, 3);
                 paintCentreAxes (g, box);
                 {
                     const float y0 = box.getY() + box.getHeight() * 0.22f;
@@ -331,18 +331,20 @@ namespace PlanLook
                         const float y = y0 + (y1 - y0) * (float) i / 2.0f;
                         row.startNewSubPath (box.getX() + box.getWidth() * 0.10f, y);
                         row.lineTo (box.getRight() - box.getWidth() * 0.10f, y);
-                        dashedStroke (g, row, teal.withMultipliedAlpha (0.65f), dashStroke);
+                        dashedStroke (g, row, guide.withMultipliedAlpha (0.65f), dashStroke);
                     }
                 }
                 return;
             case fr::PlanShape::ellipse:
+                paintGrid (g, box, 3);
                 paintCentreAxes (g, box);
                 return;
             case fr::PlanShape::lShape:
             case fr::PlanShape::polygon:
+                paintGrid (g, box, 3);
                 paintCentreAxes (g, box);
                 dashedStroke (g, boundaryPath (shape, box.reduced (wallInset (box) * 2.4f)),
-                              teal.withMultipliedAlpha (0.70f), dashStroke);
+                              guide.withMultipliedAlpha (0.70f), dashStroke);
                 return;
             case fr::PlanShape::count:
                 paintCentreAxes (g, box);
@@ -376,9 +378,9 @@ namespace PlanLook
 
     inline void paintMarkerL (juce::Graphics& g, juce::Point<float> c)
     {
-        g.setColour (teal.withMultipliedAlpha (0.18f));
+        g.setColour (guide.withMultipliedAlpha (0.18f));
         g.fillEllipse (c.x - focusR, c.y - focusR, focusR * 2.0f, focusR * 2.0f);
-        g.setColour (teal);
+        g.setColour (guide);
         g.drawEllipse (c.x - focusR, c.y - focusR, focusR * 2.0f, focusR * 2.0f, hairline);
         g.drawEllipse (c.x - markerR, c.y - markerR, markerR * 2.0f, markerR * 2.0f, 1.35f);
         g.setFont (font (10.5f, true));
@@ -397,7 +399,7 @@ namespace PlanLook
         g.setFont (font (8.0f, true));
         g.drawText ("S", juce::Rectangle<float> (x + 16.0f, y - 4.0f, 8.0f, 8.0f),
                     juce::Justification::centred, false);
-        g.setColour (teal);
+        g.setColour (guide);
         g.drawEllipse (x + 40.0f, y - 4.0f, 8.0f, 8.0f, 1.1f);
         g.setFont (font (8.0f, true));
         g.drawText ("L", juce::Rectangle<float> (x + 40.0f, y - 4.0f, 8.0f, 8.0f),
@@ -405,7 +407,7 @@ namespace PlanLook
         juce::Path tick;
         tick.startNewSubPath (x + 56.0f, y);
         tick.lineTo (x + 70.0f, y);
-        dashedStroke (g, tick, teal.withMultipliedAlpha (0.85f), 1.0f);
+        dashedStroke (g, tick, guide.withMultipliedAlpha (0.85f), 1.0f);
         g.setColour (gold);
         g.fillRect (x + 76.0f, y - 3.0f, 6.0f, 6.0f);
         g.setColour (muted);
