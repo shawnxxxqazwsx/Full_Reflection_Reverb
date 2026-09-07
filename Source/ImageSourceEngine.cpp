@@ -81,22 +81,29 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                             if (order == 0 && ! cfg.includeDirect)
                                 continue;
 
-                            float ix = (1 - 2 * p) * cfg.src.x + 2.0f * (float) l * cfg.lx;
-                            float iy = (1 - 2 * q) * cfg.src.y + 2.0f * (float) m * cfg.ly;
-                            float iz = (1 - 2 * r) * cfg.src.z + 2.0f * (float) n * cfg.lz;
+                            const float ix = (1 - 2 * p) * cfg.src.x + 2.0f * (float) l * cfg.lx;
+                            const float iy = (1 - 2 * q) * cfg.src.y + 2.0f * (float) m * cfg.ly;
+                            const float iz = (1 - 2 * r) * cfg.src.z + 2.0f * (float) n * cfg.lz;
 
+                            float rL = std::max (0.05f, dist3 (ix, iy, iz, earLx, cfg.lis.y, cfg.lis.z));
+                            float rR = std::max (0.05f, dist3 (ix, iy, iz, earRx, cfg.lis.y, cfg.lis.z));
+
+                            // De Sena RIM: jitter path length by ±0.08 m (their MATLAB Nr = 0.08/c).
                             if (cfg.randomize)
                             {
                                 const uint32_t h = hash6 (l, m, n, p, q, r, cfg.seed);
-                                ix += hashToSigned (h) * jitterM;
-                                iy += hashToSigned (hashU32 (h ^ 0x9e3779b9u)) * jitterM;
-                                iz += hashToSigned (hashU32 (h ^ 0x85ebca6bu)) * jitterM * 0.6f;
+                                const float dj = hashToSigned (h) * jitterM;
+                                rL = std::max (0.05f, rL + dj);
+                                rR = std::max (0.05f, rR + dj);
                             }
 
-                            const float rL = std::max (0.05f, dist3 (ix, iy, iz, earLx, cfg.lis.y, cfg.lis.z));
-                            const float rR = std::max (0.05f, dist3 (ix, iy, iz, earRx, cfg.lis.y, cfg.lis.z));
-
-                            const float betaProd = std::pow (cfg.beta, (float) order);
+                            // Habets / Allen–Berkley per-wall product (equal β on all six faces).
+                            const float betaProd = std::pow (cfg.beta, (float) hitsX0)
+                                                 * std::pow (cfg.beta, (float) hitsXL)
+                                                 * std::pow (cfg.beta, (float) hitsY0)
+                                                 * std::pow (cfg.beta, (float) hitsYW)
+                                                 * std::pow (cfg.beta, (float) hitsZ0)
+                                                 * std::pow (cfg.beta, (float) hitsZH);
                             const float airL = std::exp (-cfg.airAbsorption * rL);
                             const float airR = std::exp (-cfg.airAbsorption * rR);
 
@@ -105,14 +112,6 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                             tap.delaySeconds = 0.5f * (rL + rR) / c;
                             tap.delaySamplesL = (rL / c) * fs;
                             tap.delaySamplesR = (rR / c) * fs;
-
-                            if (cfg.randomize)
-                            {
-                                const uint32_t hd = hash6 (l + 17, m, n, p, q, r, cfg.seed ^ 0x51edu);
-                                const float extra = hashToSigned (hd) * 0.00018f * fs; // ±0.18 ms
-                                tap.delaySamplesL = std::max (1.0f, tap.delaySamplesL + extra);
-                                tap.delaySamplesR = std::max (1.0f, tap.delaySamplesR + extra);
-                            }
 
                             tap.gainL = betaProd * airL * inv4pi / rL;
                             tap.gainR = betaProd * airR * inv4pi / rR;
@@ -162,29 +161,31 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
         tMax = std::max (tMax, t.delaySeconds);
     }
 
-    // 1/(4πr) is physically small; a fixed makeup keeps wet usable at 30% mix.
-    const float makeup = 10.0f;
-    float peak = 0.0f;
-    for (int i = 0; i < nTaps; ++i)
+    if (cfg.applyMakeup)
     {
-        scratch[(size_t) i].gainL *= makeup;
-        scratch[(size_t) i].gainR *= makeup;
-        peak = std::max (peak, std::max (std::abs (scratch[(size_t) i].gainL),
-                                         std::abs (scratch[(size_t) i].gainR)));
-    }
-    if (peak > 0.85f)
-    {
-        const float s = 0.85f / peak;
+        const float makeup = 10.0f;
+        float peak = 0.0f;
         for (int i = 0; i < nTaps; ++i)
         {
-            scratch[(size_t) i].gainL *= s;
-            scratch[(size_t) i].gainR *= s;
+            scratch[(size_t) i].gainL *= makeup;
+            scratch[(size_t) i].gainR *= makeup;
+            peak = std::max (peak, std::max (std::abs (scratch[(size_t) i].gainL),
+                                             std::abs (scratch[(size_t) i].gainR)));
         }
-        energy *= s * s;
-    }
-    else
-    {
-        energy *= makeup * makeup;
+        if (peak > 0.85f)
+        {
+            const float s = 0.85f / peak;
+            for (int i = 0; i < nTaps; ++i)
+            {
+                scratch[(size_t) i].gainL *= s;
+                scratch[(size_t) i].gainR *= s;
+            }
+            energy *= s * s;
+        }
+        else
+        {
+            energy *= makeup * makeup;
+        }
     }
 
     // Early→late split ~50–80 ms with a 12 ms equal-power crossfade (cos).

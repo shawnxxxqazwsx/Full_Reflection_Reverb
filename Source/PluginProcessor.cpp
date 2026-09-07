@@ -94,6 +94,14 @@ void FullReflectionReverbProcessor::rebuildEarly() noexcept
     fdn_.setConfig (fdnCfg);
 }
 
+void FullReflectionReverbProcessor::applyLateConfig() noexcept
+{
+    auto fdnCfg = currentFdnConfig (ism_.publishedHandoffSeconds(), ism_.publishedHandoffGain());
+    const float rt = fr::clampf (fdnCfg.rt60, 0.3f, 8.0f);
+    fdnCfg.handoffGain *= fr::clampf (0.70f + 0.18f * (rt / 2.5f), 0.5f, 1.4f);
+    fdn_.setConfig (fdnCfg); // no allocation — safe on the audio thread
+}
+
 void FullReflectionReverbProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     sampleRate_ = sampleRate;
@@ -149,8 +157,10 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
     if (readParam (IDs::bypass) >= 0.5f)
         return;
 
-    if (geometryDirty_.exchange (false) || lateDirty_.exchange (false))
+    if (geometryDirty_.exchange (false))
         triggerAsyncUpdate();
+    if (lateDirty_.exchange (false))
+        applyLateConfig();
 
     dryWetSm_.setTargetValue (readParam (IDs::dryWet));
     mixSm_.setTargetValue (readParam (IDs::earlyLateMix));

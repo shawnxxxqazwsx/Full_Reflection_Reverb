@@ -30,6 +30,7 @@ public:
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
 
     [[nodiscard]] float currentRt60() const noexcept { return cfg_.rt60; }
+    [[nodiscard]] float totalDelaySeconds() const noexcept;
 
 private:
     void updateGains() noexcept;

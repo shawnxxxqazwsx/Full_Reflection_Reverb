@@ -98,6 +98,22 @@ int main()
         expectTrue (tap != nullptr && errMs < 0.02f, c.name);
     }
 
+    // Habets RIR-Generator amplitude: β_product / (4π r)  (physical metres, no cTs).
+    fr::IsmConfig habets = cfg;
+    habets.applyMakeup = false;
+    habets.includeDirect = true;
+    habets.randomize = false;
+    const auto raw = fr::ImageSourceEngine::buildTaps (habets);
+    const float tX0 = allenBerkleyTime (cfg.src, cfg.lis, cfg.lx, cfg.ly, cfg.lz,
+                                        0, 0, 0, 1, 0, 0, cfg.speedOfSound);
+    const auto* tapX0 = nearestTap (raw, tX0);
+    const float rX0 = tX0 * cfg.speedOfSound;
+    const float habetsA = 0.98f / (4.0f * 3.14159265358979323846f * rX0);
+    const float gainErr = tapX0 ? std::abs (tapX0->gainL - habetsA) / habetsA : 1.0f;
+    std::printf ("  Habets A(x=0)  expect %.6f  found %.6f  relerr %.4f\n",
+                 habetsA, tapX0 ? tapX0->gainL : -1.0f, gainErr);
+    expectTrue (tapX0 != nullptr && gainErr < 0.02f, "Habets first-order amplitude 1/(4πr)");
+
     fr::IsmConfig noDirect = cfg;
     noDirect.includeDirect = false;
     const auto earlyOnly = fr::ImageSourceEngine::buildTaps (noDirect);
@@ -146,6 +162,9 @@ int main()
     fc.handoffGain = 0.5f;
     fdn.prepare (48000.0);
     fdn.setConfig (fc);
+    std::printf ("  FDN Σ m_i = %.3f s (target 0.5–1.5 s @ 48 kHz)\n", fdn.totalDelaySeconds());
+    expectTrue (fdn.totalDelaySeconds() > 0.50f && fdn.totalDelaySeconds() < 1.50f,
+                "FDN delay-line sum is in the Jot 0.5–1.5 s band");
 
     constexpr int kN = 16384;
     std::vector<float> in (kN, 0.0f), oL (kN), oR (kN);

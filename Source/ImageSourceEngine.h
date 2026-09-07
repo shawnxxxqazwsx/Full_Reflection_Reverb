@@ -31,6 +31,7 @@ struct IsmConfig
     float airAbsorption = 0.0012f;
     float sampleRate = 48000.0f;
     bool  includeDirect = false;
+    bool  applyMakeup = true; // plugin level; tests can disable for Habets gain check
 };
 
 struct IsmTap

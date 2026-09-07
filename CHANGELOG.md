@@ -21,8 +21,24 @@ Complete hybrid engine on the PR branch: Allen–Berkley ISM (early) + Jot FDN (
 
 ### Remains for Mac-side (cannot finish on Linux)
 
-- Configure with `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"` and Xcode as in the README
-- AU (`.component`) is generated only on Apple (`FORMATS AU` is gated)
-- Host scan in Logic / Live / Reaper; `auval -v aufx FrRv FlRf`
-- Optional codesign / notarization of the `.vst3` and `.component` bundles
-- `COPY_PLUGIN_AFTER_BUILD` copies into `~/Library/Audio/Plug-Ins/` on Apple only
+These are **link / package / sign** steps, not missing source:
+
+```bash
+./scripts/macos-build.sh
+# produces:
+#   build/FullReflectionReverb_artefacts/Release/VST3/Full Reflection Reverb.vst3
+#   build/FullReflectionReverb_artefacts/Release/AU/Full Reflection Reverb.component
+
+auval -v aufx FrRv FlRf
+
+# optional ad-hoc sign (not Apple notarization):
+codesign --force --deep --sign - \
+  "build/FullReflectionReverb_artefacts/Release/VST3/Full Reflection Reverb.vst3"
+codesign --force --deep --sign - \
+  "build/FullReflectionReverb_artefacts/Release/AU/Full Reflection Reverb.component"
+```
+
+- AU (`.component`) is generated only on Apple (`FORMATS` includes AU only if `APPLE`)
+- `COPY_PLUGIN_AFTER_BUILD` + hardened runtime are enabled on Apple
+- Deployment target defaults to macOS 10.13 (`CMAKE_OSX_DEPLOYMENT_TARGET`)
+- Host scan in Logic / Live / Reaper after copy to `~/Library/Audio/Plug-Ins/`

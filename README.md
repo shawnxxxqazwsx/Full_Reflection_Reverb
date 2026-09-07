@@ -51,8 +51,15 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
 ```bash
 git clone https://github.com/shawnxxxqazwsx/Full_Reflection_Reverb.git
 cd Full_Reflection_Reverb
+chmod +x scripts/macos-build.sh && ./scripts/macos-build.sh
+```
 
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+或手动：
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
 cmake --build build --config Release -j$(sysctl -n hw.ncpu)
 
 # 产物（路径随 CMake/JUCE 略有差异）
@@ -94,7 +101,9 @@ cmake --build build-tests -j
 1. 把 `.vst3` / `.component` 拷到上面的目录。  
 2. 重启 DAW（Logic、Live、Reaper、GarageBand 等）。  
 3. 在效果器列表里找 **全反射混响** / Full Reflection Reverb（分类 Reverb）。  
-4. 插在立体声轨上。AU 若看不到：`killall -9 AudioComponentRegistrar` 后再开宿主；必要时用 `auval -v aufx FrRv FlRf` 校验。
+4. 插在立体声轨上。AU 若看不到：`killall -9 AudioComponentRegistrar` 后再开宿主；必要时用 `auval -v aufx FrRv FlRf` 校验。  
+5. 本仓库在 Linux 上可编 VST3 做冒烟；**AU / 通用二进制 / 公证签名只能在 Mac 完成**。可选 ad-hoc：  
+   `codesign --force --deep --sign - ".../Full Reflection Reverb.vst3"`
 
 ### 参数（默认）
 
@@ -157,8 +166,11 @@ Requirements: Xcode, CMake ≥ 3.22, Git, network (JUCE 8.0.10 via FetchContent)
 ```bash
 git clone https://github.com/shawnxxxqazwsx/Full_Reflection_Reverb.git
 cd Full_Reflection_Reverb
-
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+./scripts/macos-build.sh
+# or:
+cmake -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
 cmake --build build --config Release -j$(sysctl -n hw.ncpu)
 ```
 

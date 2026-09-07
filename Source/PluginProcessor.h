@@ -45,6 +45,7 @@ private:
     void parameterChanged (const juce::String& parameterID, float newValue) override;
     void handleAsyncUpdate() override;
     void rebuildEarly() noexcept;
+    void applyLateConfig() noexcept;
     fr::IsmConfig currentIsmConfig() const;
     fr::FdnConfig currentFdnConfig (float handoffSec, float handoffGain) const;
     float readParam (const char* id) const;

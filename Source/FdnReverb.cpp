@@ -105,6 +105,14 @@ void FdnReverb::updateGains() noexcept
     inputScale_ = 0.22f * cfg_.handoffGain;
 }
 
+float FdnReverb::totalDelaySeconds() const noexcept
+{
+    int samples = 0;
+    for (int i = 0; i < kLines; ++i)
+        samples += length_[i];
+    return (float) samples / std::max (1.0f, cfg_.sampleRate);
+}
+
 void FdnReverb::process (const float* in, float* outL, float* outR, int numSamples) noexcept
 {
     if (in == nullptr || outL == nullptr || outR == nullptr || predelay_.empty())

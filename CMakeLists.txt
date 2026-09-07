@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
 
+# Must be set before project() so Xcode/Ninja get -mmacosx-version-min.
+if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
+endif()
+
 project(FullReflectionReverb VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -44,8 +49,10 @@ if(FULLREFLECTION_BUILD_PLUGIN)
 
     if(APPLE)
         set(FR_FORMATS VST3 AU Standalone)
+        set(FR_COPY_AFTER_BUILD TRUE)
     else()
         set(FR_FORMATS VST3 Standalone)
+        set(FR_COPY_AFTER_BUILD FALSE)
     endif()
 
     juce_add_plugin(FullReflectionReverb
@@ -55,14 +62,18 @@ if(FULLREFLECTION_BUILD_PLUGIN)
         PLUGIN_CODE FrRv
         FORMATS ${FR_FORMATS}
         PRODUCT_NAME "Full Reflection Reverb"
+        VERSION ${PROJECT_VERSION}
         IS_SYNTH FALSE
         NEEDS_MIDI_INPUT FALSE
         NEEDS_MIDI_OUTPUT FALSE
         IS_MIDI_EFFECT FALSE
         EDITOR_WANTS_KEYBOARD_FOCUS FALSE
-        COPY_PLUGIN_AFTER_BUILD ${APPLE}
+        COPY_PLUGIN_AFTER_BUILD ${FR_COPY_AFTER_BUILD}
         VST3_CATEGORIES Reverb
         AU_MAIN_TYPE kAudioUnitType_Effect
+        AU_EXPORT_PREFIX FullReflectionReverbAU
+        AU_SANDBOX_SAFE TRUE
+        HARDENED_RUNTIME_ENABLED ${APPLE}
         MICROPHONE_PERMISSION_ENABLED FALSE
     )
 
