@@ -190,7 +190,7 @@ The hybrid split is intentional:
 - Anti sweeping-echo: **non-cubic default 6×4×3 m** and **Randomized ISM** (deterministic position/delay jitter), toggle **default ON**.
 - Factory **Size** combo (ROOM PLAN): 12 shoe-box + 8 Fan/Wrap rows. Writes room / positions / `wallBeta` / `rt60`. Fan/Wrap also set drawing-only `planShape` / `ceilingType`. Curved-wall ISM is **Phase 2**.
 
-### Immersive buses (9.1.6 first)
+### Immersive buses (9.1.6 + Auro 13.1)
 
 Default layout is still **stereo in / stereo out**. The shipped stereo `process()` path (ISM L/R ears + Mid/Side FDN) is unchanged.
 

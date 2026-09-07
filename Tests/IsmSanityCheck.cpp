@@ -943,11 +943,12 @@ int main()
         fr::ImageSourceEngine ismSt;
         ismSt.prepare (48000.0, 1.0f);
         ismSt.publish (builtSt);
-        std::vector<float> eL ((size_t) 256, 0.0f), eR ((size_t) 256, 0.0f), xin ((size_t) 256, 0.0f);
+        constexpr int kSt = 4096;
+        std::vector<float> eL ((size_t) kSt, 0.0f), eR ((size_t) kSt, 0.0f), xin ((size_t) kSt, 0.0f);
         xin[0] = 1.0f;
-        ismSt.process (xin.data(), eL.data(), eR.data(), 256);
+        ismSt.process (xin.data(), eL.data(), eR.data(), kSt);
         float sE = 0.0f;
-        for (int i = 0; i < 256; ++i)
+        for (int i = 0; i < kSt; ++i)
             sE += eL[(size_t) i] * eL[(size_t) i] + eR[(size_t) i] * eR[(size_t) i];
         expectTrue (sE > 0.0f, "stereo process() still has early energy after Auro tables");
     }
