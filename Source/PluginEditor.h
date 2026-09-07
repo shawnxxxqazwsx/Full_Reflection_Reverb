@@ -44,8 +44,8 @@ private:
     Knob order_, beta_, rt60_;
     Knob mix_, dryWet_, preDelay_, hfDamp_, outGain_;
 
-    juce::ToggleButton randomize_ { "Randomize ISM  随机化" };
-    juce::ToggleButton bypass_ { "Bypass  旁通" };
+    juce::ToggleButton randomize_ { "Randomize ISM" };
+    juce::ToggleButton bypass_ { "Bypass" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> randomizeAt_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAt_;
 

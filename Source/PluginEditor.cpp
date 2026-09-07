@@ -11,42 +11,9 @@ namespace
     const juce::Colour kMuted   { 0xff8b93a4 };
     const juce::Colour kLine    { 0xff323a48 };
 
-    juce::String uiTypefaceName()
-    {
-        static juce::String face;
-        static bool resolved = false;
-        if (! resolved)
-        {
-            resolved = true;
-#if JUCE_MAC
-            // Unconditional: do not probe findAllTypefaceNames() and fall through
-            // to Helvetica Neue. The enumerator often omits "PingFang SC" while
-            // listing Latin faces, which drew every CJK label as boxes/mojibake.
-            face = "PingFang SC";
-#else
-            const juce::StringArray preferred {
-                "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK",
-                "Noto Sans SC", "Source Han Sans SC", "WenQuanYi Micro Hei", "sans-serif"
-            };
-            const auto available = juce::Font::findAllTypefaceNames();
-            face = preferred[0];
-            for (const auto& name : preferred)
-            {
-                if (available.contains (name))
-                {
-                    face = name;
-                    break;
-                }
-            }
-#endif
-        }
-        return face;
-    }
-
     juce::Font uiFont (float height, bool bold = false)
     {
-        auto opt = juce::FontOptions{}.withName (uiTypefaceName()).withHeight (height);
-        auto f = juce::Font (opt);
+        auto f = juce::Font (juce::FontOptions{}.withHeight (height));
         if (bold)
             f = f.boldened();
         return f;
@@ -55,12 +22,6 @@ namespace
 
 FullReflectionReverbEditor::Look::Look()
 {
-#if JUCE_MAC
-    setDefaultSansSerifTypefaceName ("PingFang SC");
-#else
-    setDefaultSansSerifTypefaceName (uiTypefaceName());
-#endif
-
     setColour (juce::ResizableWindow::backgroundColourId, kBg);
     setColour (juce::Slider::textBoxTextColourId, kText);
     setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff12161d));
@@ -170,23 +131,23 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
         addAndMakeVisible (k.title);
     };
 
-    add (roomW_, IDs::roomWidth,  "宽 W", 2);
-    add (roomD_, IDs::roomDepth,  "深 D", 2);
-    add (roomH_, IDs::roomHeight, "高 H", 2);
-    add (srcX_,  IDs::srcX, "源 X", 2);
-    add (srcY_,  IDs::srcY, "源 Y", 2);
-    add (srcZ_,  IDs::srcZ, "源 Z", 2);
-    add (lisX_,  IDs::lisX, "听 X", 2);
-    add (lisY_,  IDs::lisY, "听 Y", 2);
-    add (lisZ_,  IDs::lisZ, "听 Z", 2);
-    add (order_, IDs::ismOrder, "阶数 N", 0);
-    add (beta_,  IDs::wallBeta, "β 反射", 3);
+    add (roomW_, IDs::roomWidth,  "Width", 2);
+    add (roomD_, IDs::roomDepth,  "Depth", 2);
+    add (roomH_, IDs::roomHeight, "Height", 2);
+    add (srcX_,  IDs::srcX, "Src X", 2);
+    add (srcY_,  IDs::srcY, "Src Y", 2);
+    add (srcZ_,  IDs::srcZ, "Src Z", 2);
+    add (lisX_,  IDs::lisX, "Lis X", 2);
+    add (lisY_,  IDs::lisY, "Lis Y", 2);
+    add (lisZ_,  IDs::lisZ, "Lis Z", 2);
+    add (order_, IDs::ismOrder, "Order", 0);
+    add (beta_,  IDs::wallBeta, "Beta", 3);
     add (rt60_,  IDs::rt60, "RT60", 2);
-    add (mix_,   IDs::earlyLateMix, "早/后", 2);
-    add (dryWet_, IDs::dryWet, "干/湿", 2);
-    add (preDelay_, IDs::preDelay, "预延 ms", 1);
-    add (hfDamp_, IDs::hfDamping, "高频 HF", 2);
-    add (outGain_, IDs::outputGain, "输出 dB", 1);
+    add (mix_,   IDs::earlyLateMix, "Early/Late", 2);
+    add (dryWet_, IDs::dryWet, "Dry/Wet", 2);
+    add (preDelay_, IDs::preDelay, "Predelay", 1);
+    add (hfDamp_, IDs::hfDamping, "HF Damp", 2);
+    add (outGain_, IDs::outputGain, "Output", 1);
 
     randomize_.setLookAndFeel (&look_);
     bypass_.setLookAndFeel (&look_);
@@ -210,20 +171,19 @@ void FullReflectionReverbEditor::paint (juce::Graphics& g)
     g.fillRect (0, 72, getWidth(), 2);
 
     g.setColour (kText);
-    g.setFont (uiFont (28.0f, true));
-    g.drawFittedText (juce::CharPointer_UTF8 ("全反射混响"),
-                      { 20, 8, 400, 32 }, juce::Justification::centredLeft, 1);
+    g.setFont (uiFont (24.0f, true));
+    g.drawFittedText ("Full Reflection Reverb",
+                      { 20, 10, 480, 32 }, juce::Justification::centredLeft, 1);
 
     g.setColour (kGold);
-    g.setFont (uiFont (14.0f));
-    g.drawFittedText ("Full Reflection Reverb",
-                      { 20, 38, 400, 22 }, juce::Justification::centredLeft, 1);
+    g.setFont (uiFont (13.0f));
+    g.drawFittedText ("Early Allen-Berkley ISM  +  Late Jot FDN",
+                      { 20, 40, 480, 22 }, juce::Justification::centredLeft, 1);
 
     g.setColour (kMuted);
     g.setFont (uiFont (12.0f));
-    g.drawFittedText ("Early Allen–Berkley ISM  +  Late Jot FDN\n"
-                      "Near-specular shoe-box  ·  β → 1  ·  not optical TIR",
-                      getWidth() - 430, 12, 410, 50, juce::Justification::centredRight, 2);
+    g.drawFittedText ("Near-specular shoe-box  ·  beta -> 1  ·  not optical TIR",
+                      getWidth() - 430, 22, 410, 32, juce::Justification::centredRight, 1);
 
     auto panel = [] (juce::Graphics& gg, juce::Rectangle<int> r, const juce::String& title)
     {
@@ -237,10 +197,10 @@ void FullReflectionReverbEditor::paint (juce::Graphics& g)
                            juce::Justification::centredLeft, 1);
     };
 
-    panel (g, { 16, 88, 288, 296 },  juce::CharPointer_UTF8 ("房间 Room · 6×4×3 m"));
-    panel (g, { 316, 88, 288, 296 }, juce::CharPointer_UTF8 ("位置 Positions · 源/听"));
-    panel (g, { 616, 88, 288, 296 }, juce::CharPointer_UTF8 ("早期/后期 Early · Late"));
-    panel (g, { 16, 396, 888, 160 }, juce::CharPointer_UTF8 ("混合 Mix · 输出 Output"));
+    panel (g, { 16, 88, 288, 296 },  "Room");
+    panel (g, { 316, 88, 288, 296 }, "Positions");
+    panel (g, { 616, 88, 288, 296 }, "Early / Late");
+    panel (g, { 16, 396, 888, 160 }, "Mix / Output");
 }
 
 void FullReflectionReverbEditor::resized()

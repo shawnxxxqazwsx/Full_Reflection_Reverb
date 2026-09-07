@@ -121,7 +121,7 @@ cmake --build build-tests -j
 | Randomize ISM | **ON** | 打破规则格点 |
 | Bypass / Output gain | off / 0 dB | 旁通与输出 |
 
-宿主（Logic / Live / Reaper 等）自动化列表里的参数名是 **英文**（Room Width、ISM Order、Dry/Wet…）。中文只画在插件自定义界面上，并由 PingFang SC / Hiragino Sans GB 等 CJK 字体渲染，避免 VST3/AU 把非 ASCII 参数名显示成乱码。
+宿主自动化列表与插件 GUI 内的控件文字均为 **英文**（Room Width、ISM Order、Dry/Wet…），避免 VST3/AU 及部分 Mac 字体把中文显示成乱码。文档里仍可用中文产品名「全反射混响」。
 
 实时线程：`processBlock` 不分配内存。ISM 抽头在消息线程重建，经双缓冲 + 代数握手再交给音频线程。
 
@@ -214,7 +214,7 @@ cmake --build build-tests -j
 
 See the Chinese table above. Defaults: **6×4×3 m**, **β = 0.98**, **order 3**, **RT60 = 2.5 s**, **wet = 30%**, **Randomize ISM on**.
 
-Host automation lists use **English-only** AudioParameter names (`Room Width`, `ISM Order`, `Dry/Wet`, …). Bilingual / Chinese labels appear only in the custom GUI and are drawn with an explicit CJK face (PingFang SC on Mac).
+Host automation lists and the in-plugin GUI are **English-only** (`Room Width`, `ISM Order`, `Dry/Wet`, …) so VST3/AU hosts and default Mac faces do not mojibake CJK. Docs may still use the Chinese product name.
 
 ### Layout
 

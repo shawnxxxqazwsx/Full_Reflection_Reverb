@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.3 — English-only plugin GUI
+
+- Plugin editor draws **English-only** labels (no CJK in `PluginEditor`); host parameter names stay English
+- Removed PingFang / CJK typeface special-casing; default JUCE sans is used
+
 ## 1.0.2 — Mac parameter labels
 
 - Host-facing AudioParameter **names are English-only** (IDs unchanged) so VST3/AU hosts do not mojibake Chinese names
