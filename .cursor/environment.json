@@ -1,0 +1,5 @@
+{
+  "name": "Full Reflection Reverb (Linux VST3 + Standalone)",
+  "user": "ubuntu",
+  "install": "bash scripts/cloud-agent-setup.sh"
+}
