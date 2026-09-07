@@ -261,7 +261,18 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
         tap.gainR *= w;
         if (w < 0.02f)
             continue;
-        if (cfg.immersive != ImmersiveLayout::stereo)
+        if (cfg.immersive == ImmersiveLayout::foa)
+        {
+            float wyxz[4] {};
+            encodeFoaAcnSn3d (tap.dirX, tap.dirY, tap.dirZ, wyxz);
+            const float gM = 0.5f * (std::abs (tap.gainL) + std::abs (tap.gainR));
+            for (int k = 0; k < 4; ++k)
+            {
+                tap.spkIndex[k] = (uint8_t) k; // ACN: W Y Z X
+                tap.spkGain[k] = wyxz[k] * gM;
+            }
+        }
+        else if (cfg.immersive != ImmersiveLayout::stereo)
         {
             const auto layout = layoutFor (cfg.immersive);
             uint8_t idx[4] {};

@@ -953,6 +953,121 @@ int main()
         expectTrue (sE > 0.0f, "stereo process() still has early energy after Auro tables");
     }
 
+    // FOA ACN/SN3D smoke. Stereo / 9.1.6 / Auro tables stay on their own paths.
+    {
+        float front[4] {}, left[4] {}, up[4] {};
+        fr::encodeFoaAcnSn3d (0.0f, -1.0f, 0.0f, front); // room front = −Y
+        fr::encodeFoaAcnSn3d (-1.0f, 0.0f, 0.0f, left);  // room left = −X
+        fr::encodeFoaAcnSn3d (0.0f, 0.0f, 1.0f, up);
+        auto e4 = [] (const float* a)
+        {
+            return a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[3] * a[3];
+        };
+        expectTrue (std::abs (e4 (front) - 2.0f) < 0.05f, "SN3D plane-wave energy is ~2");
+        expectTrue (front[3] > 0.9f && std::abs (front[1]) < 0.05f, "front image encodes to +X");
+        expectTrue (left[1] > 0.9f && std::abs (left[3]) < 0.05f, "left image encodes to +Y");
+        expectTrue (up[2] > 0.9f, "up image encodes to +Z");
+
+        float dec[4 * 16];
+        fr::fillFdnDecodeFoa (dec);
+        float eW = 0, eY = 0, eZ = 0, eX = 0;
+        for (int line = 0; line < 16; ++line)
+        {
+            eW += dec[0 * 16 + line] * dec[0 * 16 + line];
+            eY += dec[1 * 16 + line] * dec[1 * 16 + line];
+            eZ += dec[2 * 16 + line] * dec[2 * 16 + line];
+            eX += dec[3 * 16 + line] * dec[3 * 16 + line];
+        }
+        expectTrue (eW > eY && eW > eX, "FOA FDN W is louder than first-order");
+        expectTrue (eY > 0.0f && eZ > 0.0f && eX > 0.0f, "FOA FDN lights Y/Z/X");
+
+        fr::IsmConfig fc = cfg;
+        fc.immersive = fr::ImmersiveLayout::foa;
+        fc.includeDirect = false;
+        fc.randomize = false;
+        fc.airAbsorption = 0.0f;
+        const auto builtF = fr::ImageSourceEngine::buildTaps (fc);
+        expectTrue (builtF.count > 4, "FOA ISM still builds shoe-box taps");
+        bool anyW = false, signedXyz = false;
+        for (int i = 0; i < builtF.count; ++i)
+        {
+            if (std::abs (builtF.taps[(size_t) i].spkGain[0]) > 1.0e-8f)
+                anyW = true;
+            for (int k = 1; k < 4; ++k)
+                if (builtF.taps[(size_t) i].spkGain[k] < 0.0f)
+                    signedXyz = true;
+        }
+        expectTrue (anyW, "FOA taps carry W");
+        expectTrue (signedXyz, "FOA first-order gains may be negative");
+
+        fr::ImageSourceEngine ismF;
+        ismF.prepare (48000.0, 1.0f);
+        ismF.publish (builtF);
+        constexpr int kN = 4096;
+        std::vector<float> impulse ((size_t) kN, 0.0f);
+        impulse[0] = 1.0f;
+        std::array<std::vector<float>, 4> ch {};
+        float* ptrs[4];
+        for (int c = 0; c < 4; ++c)
+        {
+            ch[(size_t) c].assign ((size_t) kN, 0.0f);
+            ptrs[c] = ch[(size_t) c].data();
+        }
+        ismF.processSpeakers (impulse.data(), ptrs, 4, kN);
+        float eCh[4] {};
+        for (int c = 0; c < 4; ++c)
+            for (int i = 0; i < kN; ++i)
+                eCh[c] += ch[(size_t) c][(size_t) i] * ch[(size_t) c][(size_t) i];
+        expectTrue (eCh[0] > 0.0f, "FOA early W has energy");
+        expectTrue (eCh[1] + eCh[2] + eCh[3] > 0.0f, "FOA early YZX have energy");
+
+        fr::FdnReverb fdnF;
+        fdnF.prepare (48000.0);
+        fr::FdnConfig fcfg;
+        fcfg.sampleRate = 48000.0f;
+        fcfg.rt60 = 1.2f;
+        fcfg.handoffSeconds = 0.020f;
+        fcfg.predelaySeconds = 0.0f;
+        fcfg.handoffGain = 0.3f;
+        fdnF.setConfig (fcfg);
+        fdnF.setSurroundDecode (dec, 4);
+        std::vector<float> ones ((size_t) kN, 0.0f);
+        ones[0] = 1.0f;
+        for (int c = 0; c < 4; ++c)
+        {
+            ch[(size_t) c].assign ((size_t) kN, 0.0f);
+            ptrs[c] = ch[(size_t) c].data();
+        }
+        fdnF.processSurround (ones.data(), ptrs, 4, kN);
+        int live = 0;
+        float lateSum = 0.0f;
+        for (int c = 0; c < 4; ++c)
+        {
+            float e = 0.0f;
+            for (int i = 0; i < kN; ++i)
+                e += ch[(size_t) c][(size_t) i] * ch[(size_t) c][(size_t) i];
+            lateSum += e;
+            if (e > 1.0e-12f)
+                ++live;
+        }
+        expectTrue (lateSum > 0.0f && live == 4, "FOA FDN decode lights W Y Z X");
+
+        fr::IsmConfig st = cfg;
+        st.immersive = fr::ImmersiveLayout::stereo;
+        st.randomize = false;
+        const auto builtSt = fr::ImageSourceEngine::buildTaps (st);
+        fr::ImageSourceEngine ismSt;
+        ismSt.prepare (48000.0, 1.0f);
+        ismSt.publish (builtSt);
+        std::vector<float> eL ((size_t) kN, 0.0f), eR ((size_t) kN, 0.0f), xin ((size_t) kN, 0.0f);
+        xin[0] = 1.0f;
+        ismSt.process (xin.data(), eL.data(), eR.data(), kN);
+        float sE = 0.0f;
+        for (int i = 0; i < kN; ++i)
+            sE += eL[(size_t) i] * eL[(size_t) i] + eR[(size_t) i] * eR[(size_t) i];
+        expectTrue (sE > 0.0f, "stereo process() still has early energy after FOA tables");
+    }
+
     if (gFails != 0)
     {
         std::fprintf (stderr, "\n%d check(s) failed\n", gFails);

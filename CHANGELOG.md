@@ -19,11 +19,11 @@ UI Phase 1 (drawing + presets) and the first immersive bus. Stereo listening fro
 - Hosts may select Atmos `create9point1point6` or ITU `create9point1point6ITU` (mono/stereo in allowed)
 - Early: image direction → 4-speaker VBAP (no LFE). Late: 16 FDN lines decoded across the bed + quiet LFE
 - **Auro-3D 13.1 (usable):** 7.1 bed + HL/HR/HLs/HRs/HC + VOG. JUCE has no named factory — the plug-in advertises a 14-channel typed set (`topFrontCentre` + `topMiddle`). Stereo `process()` unchanged
-- Ambisonic FOA is **not** in this milestone
+- **Ambisonic FOA (usable):** ACN / SN3D `ambisonic(1)`. Early images encoded from room direction (X front, Y left, Z up). Late: 16 FDN lines as spherical virtual sources → FOA. HOA not in this milestone. Stereo `process()` unchanged
 
 ### Tests
 
-- Fan/Wrap preset table + 9.1.6 / Auro 13.1 VBAP / `processSpeakers` / FDN surround smoke
+- Fan/Wrap preset table + 9.1.6 / Auro 13.1 / FOA encode–decode smoke
 
 ## 1.1.0 — Algorithm Sprint 1 + factory Size presets
 

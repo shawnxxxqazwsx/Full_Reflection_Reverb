@@ -13,8 +13,11 @@ enum class ImmersiveLayout : int
     stereo = 0,
     atmos916,   // Dolby Atmos 9.1.6 (JUCE create9point1point6)
     itu916,     // ITU 9.1.6 (JUCE create9point1point6ITU) — same count, different bed
-    auro131     // Auro-3D 13.1 (7.1 + 5 height + VOG). JUCE has no named factory.
+    auro131,    // Auro-3D 13.1 (7.1 + 5 height + VOG). JUCE has no named factory.
+    foa         // First-order Ambisonics, ACN / SN3D (JUCE ambisonic(1))
 };
+
+inline constexpr int kFoaChannels = 4; // W Y Z X
 
 enum class SpkRole : int
 {
@@ -144,8 +147,67 @@ inline SpeakerLayout layoutFor (ImmersiveLayout kind) noexcept
         case ImmersiveLayout::atmos916:
         case ImmersiveLayout::itu916:  return makeAtmos916();
         case ImmersiveLayout::auro131: return makeAuro131();
+        case ImmersiveLayout::foa:
         case ImmersiveLayout::stereo:
         default:                       return {};
+    }
+}
+
+/** Room (+X right, +Y back, +Z up) → Ambisonic ACN/SN3D (X front, Y left, Z up).
+    `wyxz` is W, Y, Z, X to match JUCE `ambisonic(1)` channel order. */
+inline void encodeFoaAcnSn3d (float dx, float dy, float dz, float wyxz[4]) noexcept
+{
+    wyxz[0] = 1.0f;
+    wyxz[1] = wyxz[2] = wyxz[3] = 0.0f;
+    const float n = std::sqrt (dx * dx + dy * dy + dz * dz);
+    if (n < 1.0e-8f)
+        return;
+    dx /= n;
+    dy /= n;
+    dz /= n;
+    const float ax = -dy; // front
+    const float ay = -dx; // left
+    const float az =  dz;
+    wyxz[0] = 1.0f;
+    wyxz[1] = ay;
+    wyxz[2] = az;
+    wyxz[3] = ax;
+}
+
+/** 16 FDN lines → FOA (row-major: ACN * 16). Each line is a virtual source on a sphere. */
+inline void fillFdnDecodeFoa (float* w /* 4 * 16 */) noexcept
+{
+    constexpr int N = 16;
+    constexpr int C = kFoaChannels;
+    for (int i = 0; i < C * N; ++i)
+        w[i] = 0.0f;
+
+    const float azEl[N][2] = {
+        {   0.0f,  0.0f }, {  45.0f,  0.0f }, {  90.0f,  0.0f }, { 135.0f,  0.0f },
+        { 180.0f,  0.0f }, { -135.0f, 0.0f }, { -90.0f,  0.0f }, { -45.0f,  0.0f },
+        {  30.0f, 35.0f }, { -30.0f, 35.0f }, { 150.0f, 35.0f }, { -150.0f, 35.0f },
+        {   0.0f,-25.0f }, { 180.0f,-25.0f }, {  90.0f, 55.0f }, { -90.0f, 55.0f }
+    };
+
+    for (int line = 0; line < N; ++line)
+    {
+        float rx, ry, rz;
+        azElToRoomDir (azEl[line][0], azEl[line][1], rx, ry, rz);
+        float foa[4];
+        encodeFoaAcnSn3d (rx, ry, rz, foa);
+        for (int ch = 0; ch < C; ++ch)
+            w[ch * N + line] += foa[ch];
+    }
+
+    const float target[C] = { 0.28f, 0.16f, 0.16f, 0.16f }; // W, Y, Z, X
+    for (int ch = 0; ch < C; ++ch)
+    {
+        float e = 0.0f;
+        for (int line = 0; line < N; ++line)
+            e += w[ch * N + line] * w[ch * N + line];
+        const float s = (e > 1.0e-12f) ? target[ch] / std::sqrt (e) : 0.0f;
+        for (int line = 0; line < N; ++line)
+            w[ch * N + line] *= s;
     }
 }
 

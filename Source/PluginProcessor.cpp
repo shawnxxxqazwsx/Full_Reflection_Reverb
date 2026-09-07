@@ -321,12 +321,34 @@ namespace
             && channelIndexOf (s, juce::AudioChannelSet::topSideLeft) < 0;
     }
 
+    bool isFoa (const juce::AudioChannelSet& s)
+    {
+        return s == juce::AudioChannelSet::ambisonic (1)
+            || s.getAmbisonicOrder() == 1;
+    }
+
+    void fillFoaHostMap (const juce::AudioChannelSet& set, std::array<int, fr::kMaxSpeakers>& host)
+    {
+        using CT = juce::AudioChannelSet::ChannelType;
+        host.fill (-1);
+        const CT acn[fr::kFoaChannels] = {
+            CT::ambisonicACN0, CT::ambisonicACN1, CT::ambisonicACN2, CT::ambisonicACN3
+        };
+        for (int i = 0; i < fr::kFoaChannels; ++i)
+        {
+            int idx = channelIndexOf (set, acn[i]);
+            host[(size_t) i] = idx >= 0 ? idx : i;
+        }
+    }
+
     fr::ImmersiveLayout immersiveOf (const juce::AudioChannelSet& out)
     {
         if (isNineOneSix (out))
             return fr::ImmersiveLayout::atmos916;
         if (isAuro131 (out))
             return fr::ImmersiveLayout::auro131;
+        if (isFoa (out))
+            return fr::ImmersiveLayout::foa;
         return fr::ImmersiveLayout::stereo;
     }
 }
@@ -339,7 +361,7 @@ bool FullReflectionReverbProcessor::isBusesLayoutSupported (const BusesLayout& l
     if (out == juce::AudioChannelSet::stereo())
         return in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo();
 
-    if (isNineOneSix (out) || isAuro131 (out))
+    if (isNineOneSix (out) || isAuro131 (out) || isFoa (out))
         return in == out
             || in == juce::AudioChannelSet::stereo()
             || in == juce::AudioChannelSet::mono();
@@ -375,6 +397,15 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
         fdn_.setSurroundDecode (w, 14);
         fillHostMap (layout, out, hostMap_);
     }
+    else if (immersiveKind_ == fr::ImmersiveLayout::foa)
+    {
+        float w[fr::kFoaChannels * fr::FdnReverb::kLines];
+        fr::fillFdnDecodeFoa (w);
+        fdn_.setSurroundDecode (w, fr::kFoaChannels);
+        layoutCount_ = fr::kFoaChannels;
+        lfeIndex_ = -1;
+        fillFoaHostMap (out, hostMap_);
+    }
     else
     {
         fdn_.setSurroundDecode (nullptr, 0);
@@ -400,6 +431,12 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
                  || t == juce::AudioChannelSet::topRearLeft || t == juce::AudioChannelSet::topRearRight
                  || t == juce::AudioChannelSet::topFrontCentre || t == juce::AudioChannelSet::topMiddle)
             inMixW_[(size_t) i] = 0.40f;
+        else if (t == juce::AudioChannelSet::ambisonicACN0)
+            inMixW_[(size_t) i] = 1.0f;
+        else if (t == juce::AudioChannelSet::ambisonicACN1
+                 || t == juce::AudioChannelSet::ambisonicACN2
+                 || t == juce::AudioChannelSet::ambisonicACN3)
+            inMixW_[(size_t) i] = 0.0f;
         else
             inMixW_[(size_t) i] = 0.50f;
     }
@@ -409,6 +446,13 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
         inMixW_[0] = in.size() == 1 ? 1.0f : 0.5f;
         if (in.size() > 1)
             inMixW_[1] = 0.5f;
+    }
+    else if (isFoa (in))
+    {
+        inMixW_.fill (0.0f);
+        const int wCh = channelIndexOf (in, juce::AudioChannelSet::ambisonicACN0);
+        if (wCh >= 0)
+            inMixW_[(size_t) wCh] = 1.0f;
     }
 }
 
@@ -454,16 +498,23 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
 
         for (int i = 0; i < m; ++i)
         {
-            float e = 0.0f;
-            int k = 0;
-            for (int c = 0; c < nSpk; ++c)
+            if (immersiveKind_ == fr::ImmersiveLayout::foa)
             {
-                if (c == lfeIndex_)
-                    continue;
-                e += earlyN_[(size_t) c][(size_t) i];
-                ++k;
+                inScratch_[(size_t) i] += 0.16f * earlyN_[0][(size_t) i]; // W only
             }
-            inScratch_[(size_t) i] += 0.16f * (k > 0 ? e / (float) k : 0.0f);
+            else
+            {
+                float e = 0.0f;
+                int k = 0;
+                for (int c = 0; c < nSpk; ++c)
+                {
+                    if (c == lfeIndex_)
+                        continue;
+                    e += earlyN_[(size_t) c][(size_t) i];
+                    ++k;
+                }
+                inScratch_[(size_t) i] += 0.16f * (k > 0 ? e / (float) k : 0.0f);
+            }
         }
 
         fdn_.processSurround (inScratch_.data(), latePtr, nSpk, m);

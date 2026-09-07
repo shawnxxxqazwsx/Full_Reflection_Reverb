@@ -190,7 +190,7 @@ The hybrid split is intentional:
 - Anti sweeping-echo: **non-cubic default 6×4×3 m** and **Randomized ISM** (deterministic position/delay jitter), toggle **default ON**.
 - Factory **Size** combo (ROOM PLAN): 12 shoe-box + 8 Fan/Wrap rows. Writes room / positions / `wallBeta` / `rt60`. Fan/Wrap also set drawing-only `planShape` / `ceilingType`. Curved-wall ISM is **Phase 2**.
 
-### Immersive buses (9.1.6 + Auro 13.1)
+### Immersive buses (9.1.6 + Auro 13.1 + FOA)
 
 Default layout is still **stereo in / stereo out**. The shipped stereo `process()` path (ISM L/R ears + Mid/Side FDN) is unchanged.
 
@@ -201,9 +201,10 @@ Default layout is still **stereo in / stereo out**. The shipped stereo `process(
 | Atmos 9.1.6 (`create9point1point6`) | **Usable** | Early images VBAP to bed/height (no LFE); FDN lines decoded across 16 speakers, quiet LFE |
 | ITU 9.1.6 | Usable | Same engine; host channels remapped by type (`leftSurround`/`leftCentre` aliases) |
 | Auro-3D 13.1 | **Usable** | 7.1 + 5 height (30°) + VOG. Typed 14-channel set (`topFrontCentre`, `topMiddle`). Not 7.1.6 |
-| Ambisonic FOA / HOA | Not yet | Next immersive milestone |
+| Ambisonic FOA (`ambisonic(1)`) | **Usable** | ACN / SN3D B-format. Early: image dir → W Y Z X. Late: FDN lines encoded on a sphere. FOA in uses **W** as the tank send |
+| Ambisonic HOA | Not yet | After FOA |
 
-**Host limitations:** Logic / Pro Tools / Nuendo / Reaper can ask for 9.1.6 if the session bed matches. Auro 13.1 needs a host that will instantiate the 14-channel typed set (Nuendo / some Pyramix / Reaper custom). Many hosts (Live, GarageBand, this repo’s Linux Standalone) stay stereo. VST3 must be scanned after a rebuild. No object/binaural render — speaker bed only. Ambisonic FOA is next.
+**Host limitations:** Logic / Pro Tools / Nuendo / Reaper can ask for 9.1.6 if the session bed matches. Auro 13.1 needs a host that will instantiate the 14-channel typed set (Nuendo / some Pyramix / Reaper custom). FOA needs a host that instantiates JUCE `ambisonic(1)` (Reaper Ambisonics, Nuendo, Ardour, some IEM/SPARTA chains). Many hosts (Live, GarageBand, this repo’s Linux Standalone) stay stereo and never call the surround/FOA path. VST3 must be scanned after a rebuild. No object/binaural/HOA render.
 
 New host IDs (English, automatable, **not** geometry-dirty): `planShape`, `ceilingType`.
 
@@ -305,8 +306,8 @@ Source/
   RoomPlanComponent.*        Top-down plan, S/L + W/D
   ElevationComponent.*       Ceiling glyph + H brace (right dock)
   RoomPlanPanel.*            Shape / Size / Ceiling + plan + elevation
-  SpeakerLayout.h            9.1.6 / Auro 13.1 tables, VBAP, FDN decode
-  PluginProcessor.h/.cpp     Stereo default + 9.1.6 / Auro 13.1 surround
+  SpeakerLayout.h            9.1.6 / Auro 13.1 / FOA encode, VBAP, FDN decode
+  PluginProcessor.h/.cpp     Stereo default + 9.1.6 / Auro 13.1 / FOA
   PluginEditor.h/.cpp        v2.3-strict-r3 chrome
 Tests/IsmSanityCheck.cpp     Tap times vs closed-form Allen–Berkley + FDN / β / air / handoff / Size smoke
 ```
