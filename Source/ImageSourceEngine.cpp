@@ -49,8 +49,9 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     const int N = cfg.order;
     const float c = cfg.speedOfSound;
     const float fs = cfg.sampleRate;
-    const float jitterM = cfg.randomize ? 0.035f * std::min (cfg.lx, std::min (cfg.ly, cfg.lz))
-                                        : 0.0f;
+    const float inv4pi = 1.0f / (4.0f * kPi);
+    // De Sena Randomized Image Method: ~8 cm positional jitter (once per geometry).
+    const float jitterM = cfg.randomize ? 0.08f : 0.0f;
 
     std::array<IsmTap, IsmBuildResult::kMaxTaps> scratch {};
     int nTaps = 0;
@@ -113,8 +114,8 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                                 tap.delaySamplesR = std::max (1.0f, tap.delaySamplesR + extra);
                             }
 
-                            tap.gainL = betaProd * airL / rL;
-                            tap.gainR = betaProd * airR / rR;
+                            tap.gainL = betaProd * airL * inv4pi / rL;
+                            tap.gainR = betaProd * airR * inv4pi / rR;
 
                             if (std::abs (tap.gainL) + std::abs (tap.gainR) < 1.0e-6f)
                                 continue;
@@ -153,37 +154,71 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
 
     float energy = 0.0f;
     float tMax = 0.0f;
-    float tSumW = 0.0f;
-    float wSum = 0.0f;
 
     for (int i = 0; i < nTaps; ++i)
     {
         const auto& t = scratch[(size_t) i];
-        const float e = t.gainL * t.gainL + t.gainR * t.gainR;
-        energy += e;
+        energy += t.gainL * t.gainL + t.gainR * t.gainR;
         tMax = std::max (tMax, t.delaySeconds);
-        tSumW += t.delaySeconds * e;
-        wSum += e;
     }
 
-    const float norm = 0.42f / std::sqrt (std::max (energy, 1.0e-12f));
+    // 1/(4πr) is physically small; a fixed makeup keeps wet usable at 30% mix.
+    const float makeup = 10.0f;
+    float peak = 0.0f;
     for (int i = 0; i < nTaps; ++i)
     {
-        scratch[(size_t) i].gainL *= norm;
-        scratch[(size_t) i].gainR *= norm;
+        scratch[(size_t) i].gainL *= makeup;
+        scratch[(size_t) i].gainR *= makeup;
+        peak = std::max (peak, std::max (std::abs (scratch[(size_t) i].gainL),
+                                         std::abs (scratch[(size_t) i].gainR)));
     }
+    if (peak > 0.85f)
+    {
+        const float s = 0.85f / peak;
+        for (int i = 0; i < nTaps; ++i)
+        {
+            scratch[(size_t) i].gainL *= s;
+            scratch[(size_t) i].gainR *= s;
+        }
+        energy *= s * s;
+    }
+    else
+    {
+        energy *= makeup * makeup;
+    }
+
+    // Early→late split ~50–80 ms with a 12 ms equal-power crossfade (cos).
+    const float tMix = clampf (0.050f + 0.30f * std::min (tMax, 0.10f), 0.050f, 0.080f);
+    const float fade = 0.012f;
+    const float fade0 = tMix - 0.5f * fade;
+    float fadeEnergy = 0.0f;
+
+    int kept = 0;
+    for (int i = 0; i < nTaps; ++i)
+    {
+        auto tap = scratch[(size_t) i];
+        const float x = clampf ((tap.delaySeconds - fade0) / fade, 0.0f, 1.0f);
+        const float w = std::cos (x * kPi * 0.5f);
+        tap.gainL *= w;
+        tap.gainR *= w;
+        if (x > 0.0f && x < 1.0f)
+            fadeEnergy += tap.gainL * tap.gainL + tap.gainR * tap.gainR;
+        if (w < 0.02f)
+            continue;
+        scratch[(size_t) kept] = tap;
+        ++kept;
+    }
+    nTaps = kept;
 
     out.count = nTaps;
     out.taps = scratch;
     out.maxDelaySeconds = tMax;
-    out.energy = energy * norm * norm;
+    out.energy = energy;
+    out.lateHandoffSeconds = fade0;
 
-    const float tMean = (wSum > 1.0e-12f) ? (tSumW / wSum) : 0.03f;
-    out.lateHandoffSeconds = clampf (std::max (tMean * 1.15f, tMax * 0.55f), 0.012f, 0.18f);
-
-    const float decay = std::pow (10.0f, -3.0f * out.lateHandoffSeconds / 2.5f);
-    out.lateHandoffGain = clampf (0.20f * std::sqrt (std::max (out.energy, 1.0e-6f)) * (0.65f + 0.35f * decay),
-                                 0.04f, 0.55f);
+    const float decay = std::pow (10.0f, -3.0f * tMix / 2.5f);
+    out.lateHandoffGain = clampf (0.16f + 0.22f * std::sqrt (fadeEnergy + 1.0e-6f) + 0.10f * decay,
+                                 0.06f, 0.55f);
     return out;
 }
 

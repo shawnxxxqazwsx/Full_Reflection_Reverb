@@ -24,7 +24,7 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
    = \bigl((1-2p)x_s + 2l L_x,\; (1-2q)y_s + 2m L_y,\; (1-2r)z_s + 2n L_z\bigr)
    \]
 
-   各墙命中次数为 \(|l-p|,|l|,|m-q|,|m|,|n-r|,|n|\)，阶数 \(N\) 为其和（默认 3，范围 2–5）。幅度 \(\sim \beta^{\text{hits}} / r\)，延迟 \(r/c\)（\(c \approx 343\,\mathrm{m/s}\)）。分数延迟为 **3 阶 Lagrange**。空气吸收为轻度指数衰减 \(\mathrm{e}^{-\alpha r}\)。立体声：听者左右耳偏移（ITD / ILD）。
+   各墙命中次数为 \(|l-p|,|l|,|m-q|,|m|,|n-r|,|n|\)，阶数 \(N\) 为其和（默认 3，范围 2–5）。幅度 \(A = \beta^{\text{hits}} / (4\pi r)\)，延迟 \(r/c\)（\(c \approx 343\,\mathrm{m/s}\)）。分数延迟为 **3 阶 Lagrange**。空气吸收为轻度指数衰减 \(\mathrm{e}^{-\alpha r}\)。立体声：听者左右耳偏移（ITD / ILD）。早后期在约 50–80 ms 等功率交叉。
 
 2. **后期 · Jot FDN**  
    16 条延迟线，**Householder** 酉反馈 \(I - \frac{2}{N}\mathbf{1}\mathbf{1}^{T}\)。逐线增益  
@@ -44,7 +44,7 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
 
 ### 在 Mac 上编译 VST3 / AU
 
-需要：Xcode、CMake ≥ 3.22、Git、网络（首次会 FetchContent 拉取 JUCE 8.0.8）。
+需要：Xcode、CMake ≥ 3.22、Git、网络（首次会 FetchContent 拉取 JUCE 8.0.10）。
 
 **命令行（Release，推荐）：**
 
@@ -56,8 +56,9 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_6
 cmake --build build --config Release -j$(sysctl -n hw.ncpu)
 
 # 产物（路径随 CMake/JUCE 略有差异）
-# VST3: build/FullReflectionReverb_artefacts/Release/VST3/全反射混响.vst3
-# AU:   build/FullReflectionReverb_artefacts/Release/AU/全反射混响.component
+# VST3: build/FullReflectionReverb_artefacts/Release/VST3/Full Reflection Reverb.vst3
+# AU:   build/FullReflectionReverb_artefacts/Release/AU/Full Reflection Reverb.component
+# 宿主显示名：全反射混响
 ```
 
 安装到系统插件目录（宿主才能扫描到）：
@@ -132,7 +133,7 @@ The hybrid split is intentional:
 **Early — Allen–Berkley ISM**
 
 - Source / listener positions, room `Lx, Ly, Lz` in metres.
-- Image lattice with per-wall hit counts; amplitude \(\sim \beta_{\mathrm{product}} / r\); delay \(r / c\) with \(c \approx 343\).
+- Image lattice with per-wall hit counts; amplitude \(A = \beta_{\mathrm{product}} / (4\pi r)\); delay \(r / c\) with \(c \approx 343\).
 - Order \(N = 2\ldots 5\) (default 3). Direct sound is left on the dry path.
 - Fractional delay: 3rd-order **Lagrange**.
 - Mild air absorption \(\exp(-\alpha r)\).
@@ -143,7 +144,7 @@ The hybrid split is intentional:
 
 - 16 delay lines, **Householder** unitary feedback.
 - \(g_i = 10^{-3 m_i / (T_{60} f_s)}\) plus one-pole HF damping.
-- Input pre-delay + energy-aware early→late handoff (time from the ISM pattern, gain scaled with early energy / RT60).
+- Input pre-delay + 50–80 ms early→late handoff (12 ms equal-power fade, gain matched near the crossover).
 
 ### Sweeping echo
 
@@ -151,7 +152,7 @@ Cubic rooms + high β make image arrival times nearly harmonic. Sweeps and noise
 
 ### macOS VST3 / AU build
 
-Requirements: Xcode, CMake ≥ 3.22, Git, network (JUCE 8.0.8 via FetchContent).
+Requirements: Xcode, CMake ≥ 3.22, Git, network (JUCE 8.0.10 via FetchContent).
 
 ```bash
 git clone https://github.com/shawnxxxqazwsx/Full_Reflection_Reverb.git

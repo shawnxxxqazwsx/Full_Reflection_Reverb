@@ -37,7 +37,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
     include(FetchContent)
     FetchContent_Declare(JUCE
         GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-        GIT_TAG        8.0.8
+        GIT_TAG        8.0.10
         GIT_SHALLOW    TRUE
     )
     FetchContent_MakeAvailable(JUCE)
@@ -54,7 +54,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
         PLUGIN_MANUFACTURER_CODE FlRf
         PLUGIN_CODE FrRv
         FORMATS ${FR_FORMATS}
-        PRODUCT_NAME "全反射混响"
+        PRODUCT_NAME "Full Reflection Reverb"
         IS_SYNTH FALSE
         NEEDS_MIDI_INPUT FALSE
         NEEDS_MIDI_OUTPUT FALSE
@@ -86,7 +86,6 @@ if(FULLREFLECTION_BUILD_PLUGIN)
             JUCE_WEB_BROWSER=0
             JUCE_USE_CURL=0
             JUCE_VST3_CAN_REPLACE_VST2=0
-            JUCE_DISPLAY_SPLASH_SCREEN=0
             JUCE_REPORT_APP_USAGE=0
     )
 

@@ -132,8 +132,8 @@ int main()
     std::printf ("Default 6x4x3 order-3 randomized taps: %d  handoff %.1f ms\n",
                  def.count, def.lateHandoffSeconds * 1000.0f);
     expectTrue (def.count >= 20, "default non-cubic room produces a useful early pattern");
-    expectTrue (def.lateHandoffSeconds > 0.01f && def.lateHandoffSeconds < 0.20f,
-                "early→late handoff time is in a sensible range");
+    expectTrue (def.lateHandoffSeconds > 0.040f && def.lateHandoffSeconds < 0.085f,
+                "early→late handoff sits in the 50–80 ms window");
 
     // FDN: impulse in, finite out, short RT60 decays after the delay-line onset.
     fr::FdnReverb fdn;
@@ -160,7 +160,7 @@ int main()
             finite = false;
         const float e = oL[(size_t) i] * oL[(size_t) i] + oR[(size_t) i] * oR[(size_t) i];
         eAll += e;
-        if (i >= 1400 && i < 2400)
+        if (i >= 2600 && i < 4200)
             eOnset += e;
         if (i >= kN - 1024)
             eLate += e;

@@ -7,9 +7,10 @@ namespace fr {
 namespace {
 
 // Coprime-ish base lengths in samples at 48 kHz (~28–52 ms). Scaled with fs and room size.
+// Incommensurate lengths; sum ≈ 1.00 s at 48 kHz (target 0.5–1.5 s for T60=2.5).
 constexpr int kBase48k[FdnReverb::kLines] = {
-    1361, 1427, 1499, 1559, 1619, 1669, 1721, 1783,
-    1861, 1931, 2011, 2083, 2137, 2203, 2269, 2423
+    2203, 2293, 2417, 2503, 2609, 2693, 2777, 2879,
+    2999, 3119, 3229, 3343, 3461, 3571, 3697, 3907
 };
 
 } // namespace
@@ -97,9 +98,8 @@ void FdnReverb::updateGains() noexcept
         const float m = (float) length_[i];
         gain_[(size_t) i] = std::pow (10.0f, -3.0f * m / (t60 * fs));
 
-        // One-pole HF damper: brighter at 0, darker at 1. Stays stable in the loop.
-        const float damp = cfg_.hfDamping;
-        lp_[(size_t) i] = clampf (0.12f + 0.78f * damp, 0.05f, 0.95f);
+        // Jot loop filter G(z) = g (1-a)/(1-a z^-1); a=0 leaves DC T60 intact.
+        lp_[(size_t) i] = clampf (0.72f * cfg_.hfDamping, 0.0f, 0.92f);
     }
 
     inputScale_ = 0.22f * cfg_.handoffGain;
@@ -133,10 +133,10 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
             int rp = write_[i] - len;
             while (rp < 0)
                 rp += len;
-            float s = line[(size_t) rp];
-            s = (1.0f - lp_[i]) * s + lp_[i] * lpState_[i];
-            lpState_[i] = s;
-            z[i] = s * gain_[i];
+            const float s = line[(size_t) rp];
+            const float a = lp_[i];
+            z[i] = gain_[i] * (1.0f - a) * s + a * lpState_[i];
+            lpState_[i] = z[i];
         }
 
         float sum = 0.0f;
