@@ -284,14 +284,19 @@ namespace
     juce::AudioChannelSet makeAuro131Set()
     {
         using CT = juce::AudioChannelSet::ChannelType;
-        return juce::AudioChannelSet ({
+        // Public API only — AudioChannelSet(initializer_list) is private (Xcode / JUCE 8).
+        juce::Array<CT> chans;
+        const CT list[] = {
             CT::left, CT::right, CT::centre, CT::LFE,
             CT::leftSurround, CT::rightSurround,
             CT::leftSurroundRear, CT::rightSurroundRear,
             CT::topFrontLeft, CT::topFrontRight,
             CT::topRearLeft, CT::topRearRight,
             CT::topFrontCentre, CT::topMiddle
-        });
+        };
+        for (auto c : list)
+            chans.add (c);
+        return juce::AudioChannelSet::channelSetWithChannels (chans);
     }
 
     void fillHostMap (const fr::SpeakerLayout& layout, const juce::AudioChannelSet& set,
