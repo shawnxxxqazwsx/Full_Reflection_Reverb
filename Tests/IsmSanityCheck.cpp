@@ -765,26 +765,28 @@ int main()
         fr::ImageSourceEngine ismS;
         ismS.prepare (48000.0, 1.0f);
         ismS.publish (builtS);
-        std::vector<float> impulse (256, 0.0f);
+        constexpr int kEarlyN = 4096;
+        std::vector<float> impulse ((size_t) kEarlyN, 0.0f);
         impulse[0] = 1.0f;
         std::array<std::vector<float>, 16> ch {};
         float* ptrs[16];
         for (int c = 0; c < 16; ++c)
         {
-            ch[(size_t) c].assign (256, 0.0f);
+            ch[(size_t) c].assign ((size_t) kEarlyN, 0.0f);
             ptrs[c] = ch[(size_t) c].data();
         }
-        ismS.processSpeakers (impulse.data(), ptrs, 16, 256);
-        float eL = 0, eR = 0, eBed = 0, eH = 0;
-        for (int i = 0; i < 256; ++i)
+        ismS.processSpeakers (impulse.data(), ptrs, 16, kEarlyN);
+        float eL = 0, eR = 0, eBed = 0, eH = 0, eLfe = 0;
+        for (int i = 0; i < kEarlyN; ++i)
         {
             eL += ch[0][(size_t) i] * ch[0][(size_t) i];
             eR += ch[1][(size_t) i] * ch[1][(size_t) i];
             eBed += ch[2][(size_t) i] * ch[2][(size_t) i] + ch[4][(size_t) i] * ch[4][(size_t) i];
             eH += ch[10][(size_t) i] * ch[10][(size_t) i] + ch[14][(size_t) i] * ch[14][(size_t) i];
+            eLfe += ch[3][(size_t) i] * ch[3][(size_t) i];
         }
         expectTrue (eL + eR + eBed > 0.0f, "9.1.6 early field has bed energy");
-        expectTrue (ch[3][1] * ch[3][1] < (eL + eR) * 0.05f + 1.0e-12f, "LFE early stays near silent");
+        expectTrue (eLfe < (eL + eR + eBed) * 0.05f + 1.0e-12f, "LFE early stays near silent");
         expectTrue (eH >= 0.0f, "height energy is finite");
 
         fr::FdnReverb fdnS;
@@ -792,20 +794,26 @@ int main()
         fr::FdnConfig fc;
         fc.sampleRate = 48000.0f;
         fc.rt60 = 1.2f;
+        fc.handoffSeconds = 0.020f;
+        fc.predelaySeconds = 0.0f;
         fc.handoffGain = 0.3f;
         fdnS.setConfig (fc);
         fdnS.setSurroundDecode (dec, 16);
-        std::vector<float> ones (512, 0.0f);
+        constexpr int kLateN = 4096;
+        std::vector<float> ones ((size_t) kLateN, 0.0f);
         ones[0] = 1.0f;
         for (int c = 0; c < 16; ++c)
-            ch[(size_t) c].assign (512, 0.0f);
-        fdnS.processSurround (ones.data(), ptrs, 16, 512);
+        {
+            ch[(size_t) c].assign ((size_t) kLateN, 0.0f);
+            ptrs[c] = ch[(size_t) c].data();
+        }
+        fdnS.processSurround (ones.data(), ptrs, 16, kLateN);
         float lateSum = 0.0f;
         int live = 0;
         for (int c = 0; c < 16; ++c)
         {
             float e = 0.0f;
-            for (int i = 0; i < 512; ++i)
+            for (int i = 0; i < kLateN; ++i)
                 e += ch[(size_t) c][(size_t) i] * ch[(size_t) c][(size_t) i];
             lateSum += e;
             if (e > 1.0e-12f)
