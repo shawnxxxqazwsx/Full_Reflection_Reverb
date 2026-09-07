@@ -181,6 +181,8 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
             inScratch_[(size_t) i] = 0.5f * (inL[done + i] + inR[done + i]);
 
         ism_.process (inScratch_.data(), earlyL_.data(), earlyR_.data(), m);
+        for (int i = 0; i < m; ++i)
+            inScratch_[(size_t) i] += 0.12f * 0.5f * (earlyL_[(size_t) i] + earlyR_[(size_t) i]);
         fdn_.process (inScratch_.data(), lateL_.data(), lateR_.data(), m);
 
         for (int i = 0; i < m; ++i)

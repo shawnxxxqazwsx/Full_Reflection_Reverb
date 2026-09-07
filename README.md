@@ -27,7 +27,7 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
    各墙命中次数为 \(|l-p|,|l|,|m-q|,|m|,|n-r|,|n|\)，阶数 \(N\) 为其和（默认 3，范围 2–5）。幅度 \(A = \beta^{\text{hits}} / (4\pi r)\)，延迟 \(r/c\)（\(c \approx 343\,\mathrm{m/s}\)）。分数延迟为 **3 阶 Lagrange**。空气吸收为轻度指数衰减 \(\mathrm{e}^{-\alpha r}\)。立体声：听者左右耳偏移（ITD / ILD）。早后期在约 50–80 ms 等功率交叉。
 
 2. **后期 · Jot FDN**  
-   16 条延迟线，**Householder** 酉反馈 \(I - \frac{2}{N}\mathbf{1}\mathbf{1}^{T}\)。逐线增益  
+   16 条延迟线，**Hadamard** 酉反馈。逐线增益  
    \(g_i = 10^{-3 m_i / (T_{60} f_s)}\)，并加一阶高频阻尼。FDN 输入带预延迟 + 与早期最大/能量相关的交接时间，避免早期几何与后期尾巴抢能量。
 
 3. **不要这样理解本插件**  
@@ -40,7 +40,7 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
 高 β、规则镜像格点、尤其 **立方体房间** 时，反射到达时间呈高度谐波关系，扫频或噪声会听到金属「嗖」声 / flutter。缓解（默认已开）：
 
 - 默认房间 **6×4×3 m（非立方）**
-- **Randomize ISM**：对镜像位置做确定性抖动（可关）
+- **Randomize ISM**：对镜像**位置**做 ±0.08 m 确定性抖动（De Sena RIM，可关）
 
 ### 在 Mac 上编译 VST3 / AU
 
@@ -144,14 +144,14 @@ The hybrid split is intentional:
 - Source / listener positions, room `Lx, Ly, Lz` in metres.
 - Image lattice with per-wall hit counts; amplitude \(A = \beta_{\mathrm{product}} / (4\pi r)\); delay \(r / c\) with \(c \approx 343\).
 - Order \(N = 2\ldots 5\) (default 3). Direct sound is left on the dry path.
-- Fractional delay: 3rd-order **Lagrange**.
+- Fractional delay: 3rd-order **Lagrange**, integer+weights packed on geometry commit.
 - Mild air absorption \(\exp(-\alpha r)\).
 - Stereo: ±8.75 cm ear offset (ITD + 1/r ILD).
 - Anti sweeping-echo: **non-cubic default 6×4×3 m** and **Randomized ISM** (deterministic position/delay jitter), toggle **default ON**.
 
 **Late — Jot FDN**
 
-- 16 delay lines, **Householder** unitary feedback.
+- 16 delay lines, **Hadamard** unitary feedback.
 - \(g_i = 10^{-3 m_i / (T_{60} f_s)}\) plus one-pole HF damping.
 - Input pre-delay + 50–80 ms early→late handoff (12 ms equal-power fade, gain matched near the crossover).
 
@@ -220,7 +220,7 @@ LICENSE                 MIT (plugin sources). JUCE is GPL/commercial — binarie
 Source/
   DspCommon.h
   ImageSourceEngine.h/.cpp   Allen–Berkley ISM, Lagrange, lock-free tap swap
-  FdnReverb.h/.cpp           16-line Jot FDN, Householder
+  FdnReverb.h/.cpp           16-line Jot FDN, Hadamard
   Parameters.h               APVTS layout
   PluginProcessor.h/.cpp
   PluginEditor.h/.cpp

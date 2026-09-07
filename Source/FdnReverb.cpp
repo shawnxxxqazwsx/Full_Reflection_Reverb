@@ -122,8 +122,8 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
     const float extraDelay = (cfg_.predelaySeconds + cfg_.handoffSeconds) * fs;
     const float maxPred = (float) predMask_ - 4.0f;
     const float predDelay = clampf (extraDelay, 1.0f, maxPred);
-    const float house = 2.0f / (float) kLines;
     const float inS = inputScale_;
+    const float hadamardScale = 0.25f; // 1/sqrt(16) — unitary Hadamard
 
     float* pred = predelay_.data();
     int pw = predWrite_;
@@ -147,25 +147,37 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
             lpState_[i] = z[i];
         }
 
-        float sum = 0.0f;
-        for (int i = 0; i < kLines; ++i)
-            sum += z[i];
-        sum *= house;
-
         float accL = 0.0f;
         float accR = 0.0f;
         for (int i = 0; i < kLines; ++i)
         {
-            const float fb = z[i] - sum; // Householder: I - 2/N 11^T
+            accL += z[i] * outL_[i];
+            accR += z[i] * outR_[i];
+        }
+
+        // In-place fast Walsh–Hadamard (unitary after 1/sqrt(N)).
+        for (int len = 1; len < kLines; len <<= 1)
+        {
+            for (int i = 0; i < kLines; i += len << 1)
+            {
+                for (int j = 0; j < len; ++j)
+                {
+                    const float a = z[i + j];
+                    const float b = z[i + j + len];
+                    z[i + j] = a + b;
+                    z[i + j + len] = a - b;
+                }
+            }
+        }
+
+        for (int i = 0; i < kLines; ++i)
+        {
             auto& line = lines_[(size_t) i];
             const int len = length_[i];
-            line[(size_t) write_[i]] = fb + x;
+            line[(size_t) write_[i]] = z[i] * hadamardScale + x;
             write_[i] = write_[i] + 1;
             if (write_[i] >= len)
                 write_[i] = 0;
-
-            accL += z[i] * outL_[i];
-            accR += z[i] * outR_[i];
         }
 
         outL[n] = accL;

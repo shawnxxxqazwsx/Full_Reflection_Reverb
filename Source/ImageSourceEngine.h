@@ -36,9 +36,11 @@ struct IsmConfig
 
 struct IsmTap
 {
-    float delaySamplesL = 0.0f;
-    float delaySamplesR = 0.0f;
-    float delaySeconds  = 0.0f; // mean L/R, for tests / handoff
+    int   delayIntL = 1;
+    int   delayIntR = 1;
+    float hL[4] {};
+    float hR[4] {};
+    float delaySeconds = 0.0f; // mean L/R, for tests / handoff
     float gainL = 0.0f;
     float gainR = 0.0f;
     int   order = 0;

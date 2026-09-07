@@ -55,29 +55,43 @@ inline float hashToSigned (uint32_t h) noexcept
     return ((h & 0xffffffu) / 16777215.0f) * 2.0f - 1.0f;
 }
 
-/** 3rd-order Lagrange interpolation from a power-of-two circular buffer. */
-inline float interpolateLagrange3 (const float* buf, int mask, float readPos) noexcept
+inline void packLagrange3 (float delaySamples, int& delayInt, float h[4]) noexcept
 {
-    const float floorPos = std::floor (readPos);
-    const int i1 = (int) floorPos;
-    const float f = readPos - floorPos;
-
-    const float y0 = buf[(i1 - 1) & mask];
-    const float y1 = buf[i1 & mask];
-    const float y2 = buf[(i1 + 1) & mask];
-    const float y3 = buf[(i1 + 2) & mask];
-
+    const float floorPos = std::floor (delaySamples);
+    delayInt = (int) floorPos;
+    const float f = delaySamples - floorPos;
     const float d0 = f + 1.0f;
     const float d1 = f;
     const float d2 = f - 1.0f;
     const float d3 = f - 2.0f;
+    h[0] = (d1 * d2 * d3) * (-1.0f / 6.0f);
+    h[1] = (d0 * d2 * d3) * ( 1.0f / 2.0f);
+    h[2] = (d0 * d1 * d3) * (-1.0f / 2.0f);
+    h[3] = (d0 * d1 * d2) * ( 1.0f / 6.0f);
+}
 
-    const float h0 = (d1 * d2 * d3) * (-1.0f / 6.0f);
-    const float h1 = (d0 * d2 * d3) * ( 1.0f / 2.0f);
-    const float h2 = (d0 * d1 * d3) * (-1.0f / 2.0f);
-    const float h3 = (d0 * d1 * d2) * ( 1.0f / 6.0f);
+inline float applyLagrange3 (const float* buf, int mask, int writePos,
+                             int delayInt, const float h[4]) noexcept
+{
+    const int i1 = writePos - delayInt;
+    return h[0] * buf[(i1 - 1) & mask]
+         + h[1] * buf[i1 & mask]
+         + h[2] * buf[(i1 + 1) & mask]
+         + h[3] * buf[(i1 + 2) & mask];
+}
 
-    return h0 * y0 + h1 * y1 + h2 * y2 + h3 * y3;
+/** 3rd-order Lagrange from a fractional read index (FDN predelay). */
+inline float interpolateLagrange3 (const float* buf, int mask, float readPos) noexcept
+{
+    const float floorPos = std::floor (readPos);
+    const int i1 = (int) floorPos;
+    int unused = 0;
+    float h[4];
+    packLagrange3 (readPos - floorPos, unused, h);
+    return h[0] * buf[(i1 - 1) & mask]
+         + h[1] * buf[i1 & mask]
+         + h[2] * buf[(i1 + 1) & mask]
+         + h[3] * buf[(i1 + 2) & mask];
 }
 
 inline float dbToGain (float db) noexcept

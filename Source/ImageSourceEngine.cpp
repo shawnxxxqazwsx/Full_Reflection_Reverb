@@ -81,21 +81,21 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                             if (order == 0 && ! cfg.includeDirect)
                                 continue;
 
-                            const float ix = (1 - 2 * p) * cfg.src.x + 2.0f * (float) l * cfg.lx;
-                            const float iy = (1 - 2 * q) * cfg.src.y + 2.0f * (float) m * cfg.ly;
-                            const float iz = (1 - 2 * r) * cfg.src.z + 2.0f * (float) n * cfg.lz;
+                            float ix = (1 - 2 * p) * cfg.src.x + 2.0f * (float) l * cfg.lx;
+                            float iy = (1 - 2 * q) * cfg.src.y + 2.0f * (float) m * cfg.ly;
+                            float iz = (1 - 2 * r) * cfg.src.z + 2.0f * (float) n * cfg.lz;
 
-                            float rL = std::max (0.05f, dist3 (ix, iy, iz, earLx, cfg.lis.y, cfg.lis.z));
-                            float rR = std::max (0.05f, dist3 (ix, iy, iz, earRx, cfg.lis.y, cfg.lis.z));
-
-                            // De Sena RIM: jitter path length by ±0.08 m (their MATLAB Nr = 0.08/c).
+                            // De Sena RIM: jitter image *position* by ~0.08 m once per geometry.
                             if (cfg.randomize)
                             {
                                 const uint32_t h = hash6 (l, m, n, p, q, r, cfg.seed);
-                                const float dj = hashToSigned (h) * jitterM;
-                                rL = std::max (0.05f, rL + dj);
-                                rR = std::max (0.05f, rR + dj);
+                                ix += hashToSigned (h) * jitterM;
+                                iy += hashToSigned (hashU32 (h ^ 0x9e3779b9u)) * jitterM;
+                                iz += hashToSigned (hashU32 (h ^ 0x85ebca6bu)) * jitterM;
                             }
+
+                            const float rL = std::max (0.05f, dist3 (ix, iy, iz, earLx, cfg.lis.y, cfg.lis.z));
+                            const float rR = std::max (0.05f, dist3 (ix, iy, iz, earRx, cfg.lis.y, cfg.lis.z));
 
                             // Habets / Allen–Berkley per-wall product (equal β on all six faces).
                             const float betaProd = std::pow (cfg.beta, (float) hitsX0)
@@ -110,9 +110,8 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                             IsmTap tap;
                             tap.order = order;
                             tap.delaySeconds = 0.5f * (rL + rR) / c;
-                            tap.delaySamplesL = (rL / c) * fs;
-                            tap.delaySamplesR = (rR / c) * fs;
-
+                            packLagrange3 (std::max (1.0f, (rL / c) * fs), tap.delayIntL, tap.hL);
+                            packLagrange3 (std::max (1.0f, (rR / c) * fs), tap.delayIntR, tap.hR);
                             tap.gainL = betaProd * airL * inv4pi / rL;
                             tap.gainR = betaProd * airR * inv4pi / rR;
 
@@ -217,8 +216,9 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     out.energy = energy;
     out.lateHandoffSeconds = fade0;
 
+    // Match EDR at t_mix: pressure ~ 10^(-3 t / T60); use fade-window energy as the local envelope.
     const float decay = std::pow (10.0f, -3.0f * tMix / 2.5f);
-    out.lateHandoffGain = clampf (0.16f + 0.22f * std::sqrt (fadeEnergy + 1.0e-6f) + 0.10f * decay,
+    out.lateHandoffGain = clampf (0.14f * decay + 0.35f * std::sqrt (fadeEnergy + 1.0e-8f),
                                  0.06f, 0.55f);
     return out;
 }
@@ -284,12 +284,10 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR, int 
         for (int t = 0; t < nTaps; ++t)
         {
             const auto& tap = bank.taps[(size_t) t];
-            const float dL = clampf (tap.delaySamplesL, 1.0f, maxDelay);
-            const float dR = clampf (tap.delaySamplesR, 1.0f, maxDelay);
-            const float rpL = (float) w - dL;
-            const float rpR = (float) w - dR;
-            accL += interpolateLagrange3 (buf, mask, rpL) * tap.gainL;
-            accR += interpolateLagrange3 (buf, mask, rpR) * tap.gainR;
+            const int dL = clampi (tap.delayIntL, 1, (int) maxDelay - 2);
+            const int dR = clampi (tap.delayIntR, 1, (int) maxDelay - 2);
+            accL += applyLagrange3 (buf, mask, w, dL, tap.hL) * tap.gainL;
+            accR += applyLagrange3 (buf, mask, w, dR, tap.hR) * tap.gainR;
         }
 
         outL[n] = accL;

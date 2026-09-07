@@ -18,7 +18,7 @@ struct FdnConfig
     float roomMean = (6.0f + 4.0f + 3.0f) / 3.0f;
 };
 
-/** Jot FDN late reverb: 16 delay lines + Householder unitary feedback. */
+/** Jot FDN late reverb: 16 delay lines + unitary Hadamard feedback. */
 class FdnReverb
 {
 public:
