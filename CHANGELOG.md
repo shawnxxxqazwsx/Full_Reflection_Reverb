@@ -17,6 +17,13 @@
 - Size / Fan-Wrap presets reset face trims to 0.98 so the global slider means “all walls”
 - Habets product checks unchanged
 
+### Plan paint (C3 / v7e)
+
+- Ellipse: gold boundary + teal axes + two inner dashed ellipses
+- Horseshoe: deeper U + flat proscenium; three inner U-bowl dashes
+- Corridor: crosshair; bbox handles are hollow gold squares
+- Fan Hall stays STRICT-ORIGINAL. Chrome / Mix knobs unchanged
+
 UI Phase 1 (drawing + presets), immersive buses, and Geometry Phase 2. Stereo listening from 1.1.0 is unchanged.
 
 ### Editor (v2.3-strict-r3)

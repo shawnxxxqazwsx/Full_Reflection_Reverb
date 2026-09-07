@@ -206,7 +206,7 @@ Default layout is still **stereo in / stereo out**. The shipped stereo `process(
 
 **Host limitations:** Logic / Pro Tools / Nuendo / Reaper can ask for 9.1.6 if the session bed matches. Auro 13.1 needs a host that will instantiate the 14-channel typed set (Nuendo / some Pyramix / Reaper custom). FOA needs a host that instantiates JUCE `ambisonic(1)` (Reaper Ambisonics, Nuendo, Ardour, some IEM/SPARTA chains). Many hosts (Live, GarageBand, this repo’s Linux Standalone) stay stereo and never call the surround/FOA path. VST3 must be scanned after a rebuild. No object/binaural/HOA render.
 
-Host IDs: `planShape` is **geometry-dirty** (rebuilds taps). `ceilingType` stays drawing-only.
+Host IDs: `planShape` is **geometry-dirty** (rebuilds taps). Face β IDs are editor-visible. `ceilingType` stays drawing-only.
 
 **Late — Jot FDN**
 
@@ -287,7 +287,7 @@ cmake --build build-tests -j
 
 See the Chinese table above. Defaults: **6×4×3 m** (Size = Studio Live ★), **β = 0.98**, **order 3**, **RT60 = 2.5 s**, **wet = 30%**, **Randomize ISM on**. Room sliders: **W/D 2–24 m**, **H 2–14 m** (booth through 20 m+ halls).
 
-New host-automatable IDs (no extra editor knobs): `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallBetaFloor`, `wallBetaCeil`, `airAbsorption`. Size presets do **not** add a parameter ID — they write the existing room / position / `wallBeta` / `rt60` IDs.
+Host-automatable IDs: `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallBetaFloor`, `wallBetaCeil` (also in ROOM PLAN → Per-wall β), plus hidden `airAbsorption`. Size presets do **not** add a parameter ID — they write the existing room / position / `wallBeta` / `rt60` IDs and reset face trims to 0.98.
 
 Host automation lists and the in-plugin GUI are **English-only** (`Room Width`, `ISM Order`, `Dry/Wet`, …) so VST3/AU hosts and default Mac faces do not mojibake CJK. Docs may still use the Chinese product name.
 

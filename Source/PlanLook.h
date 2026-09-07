@@ -170,21 +170,22 @@ namespace PlanLook
 
             case fr::PlanShape::horseshoe:
             {
-                const float open = w * 0.52f;
-                const float lip = h * 0.11f;
+                // v7e: deep U + flat proscenium (parallel sides, bowl at the back).
+                const float open = w * 0.44f;
+                const float side = w * 0.12f;
+                const float lip = h * 0.08f;
+                const float bowl = t + h * 0.40f;
                 p.startNewSubPath (cx - open * 0.5f, b);
-                p.quadraticTo (cx - open * 0.38f, b - lip * 0.25f,
-                               l + w * 0.11f, b - lip);
-                p.lineTo (l + w * 0.10f, t + h * 0.44f);
-                p.cubicTo (l + w * 0.08f, t + h * 0.16f,
-                           cx - w * 0.40f, t + h * 0.01f,
+                p.lineTo (l + side, b - lip);
+                p.lineTo (l + side, bowl);
+                p.cubicTo (l + side * 0.85f, t + h * 0.10f,
+                           cx - w * 0.36f, t + h * 0.01f,
                            cx, t);
-                p.cubicTo (cx + w * 0.40f, t + h * 0.01f,
-                           r - w * 0.08f, t + h * 0.16f,
-                           r - w * 0.10f, t + h * 0.44f);
-                p.lineTo (r - w * 0.11f, b - lip);
-                p.quadraticTo (cx + open * 0.38f, b - lip * 0.25f,
-                               cx + open * 0.5f, b);
+                p.cubicTo (cx + w * 0.36f, t + h * 0.01f,
+                           r - side * 0.85f, t + h * 0.10f,
+                           r - side, bowl);
+                p.lineTo (r - side, b - lip);
+                p.lineTo (cx + open * 0.5f, b);
                 p.closeSubPath();
                 break;
             }
@@ -276,23 +277,44 @@ namespace PlanLook
                                0.0f, a0, a1, true);
             dashedStroke (g, arc, guide.withMultipliedAlpha (0.80f), dashStroke);
         }
+        for (int i = 0; i < 2; ++i)
+        {
+            juce::Path oval;
+            oval.addEllipse (box.reduced (box.getWidth() * (0.22f + 0.10f * (float) i),
+                                          box.getHeight() * (0.28f + 0.08f * (float) i)));
+            dashedStroke (g, oval, guide.withMultipliedAlpha (0.55f), dashStroke);
+        }
     }
 
     /** U-bowl arcs from the back of the horseshoe — not Fan seating layers. */
     inline void paintHorseshoeArcGuides (juce::Graphics& g, juce::Rectangle<float> box)
     {
         const float ox = box.getCentreX();
-        const float oy = box.getY() + box.getHeight() * 0.42f;
+        const float oy = box.getY() + box.getHeight() * 0.38f;
         for (int i = 0; i < 3; ++i)
         {
             juce::Path u;
             u.addCentredArc (ox, oy,
-                             box.getWidth() * (0.20f + (float) i * 0.09f),
-                             box.getHeight() * (0.18f + (float) i * 0.08f),
+                             box.getWidth() * (0.16f + (float) i * 0.10f),
+                             box.getHeight() * (0.16f + (float) i * 0.10f),
                              0.0f,
                              juce::MathConstants<float>::pi,
                              juce::MathConstants<float>::twoPi, true);
-            dashedStroke (g, u, guide.withMultipliedAlpha (0.80f), dashStroke);
+            dashedStroke (g, u, guide.withMultipliedAlpha (0.82f), dashStroke);
+        }
+    }
+
+    /** v7e ellipse: axes + two inner dashed ellipses. No Fan seating stack. */
+    inline void paintEllipseGuides (juce::Graphics& g, juce::Rectangle<float> box)
+    {
+        paintCentreAxes (g, box);
+        for (int i = 1; i <= 2; ++i)
+        {
+            const float insetX = box.getWidth()  * (0.13f * (float) i);
+            const float insetY = box.getHeight() * (0.13f * (float) i);
+            juce::Path e;
+            e.addEllipse (box.reduced (insetX, insetY));
+            dashedStroke (g, e, guide.withMultipliedAlpha (0.82f), dashStroke);
         }
     }
 
@@ -313,10 +335,7 @@ namespace PlanLook
             case fr::PlanShape::corridor:
             {
                 paintGrid (g, box, 3);
-                juce::Path aisle;
-                aisle.startNewSubPath (box.getX() + 6.0f, box.getCentreY());
-                aisle.lineTo (box.getRight() - 6.0f, box.getCentreY());
-                dashedStroke (g, aisle, guide.withMultipliedAlpha (0.85f), dashStroke);
+                paintCentreAxes (g, box);
                 return;
             }
             case fr::PlanShape::shoeBox:
@@ -336,8 +355,7 @@ namespace PlanLook
                 }
                 return;
             case fr::PlanShape::ellipse:
-                paintGrid (g, box, 3);
-                paintCentreAxes (g, box);
+                paintEllipseGuides (g, box);
                 return;
             case fr::PlanShape::lShape:
             case fr::PlanShape::polygon:
@@ -421,7 +439,7 @@ namespace PlanLook
     {
         const float s = handle;
         g.setColour (gold);
-        g.fillRect (c.x - s * 0.5f, c.y - s * 0.5f, s, s);
+        g.drawRect (c.x - s * 0.5f, c.y - s * 0.5f, s, s, 1.15f);
     }
 
     inline void paintBoundingBox (juce::Graphics& g, juce::Rectangle<float> box)
