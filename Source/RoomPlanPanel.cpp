@@ -14,7 +14,7 @@ RoomPlanPanel::RoomPlanPanel (FullReflectionReverbProcessor& p)
     for (int i = 0; i < fr::kNumPlanShapes; ++i)
         shapeBox_.addItem (fr::kPlanShapeLabels[i], i + 1);
     styleBox (shapeBox_);
-    shapeBox_.setTooltip ("Plan silhouette only — early reflections stay shoe-box until curved DSP.");
+    shapeBox_.setTooltip (fr::kPlanPreviewTooltip);
 
     sizeBox_.setTextWhenNothingSelected ("Size");
     for (int i = 0; i < fr::kNumRoomSizePresets; ++i)

@@ -61,17 +61,18 @@ namespace PlanLook
 
             case fr::PlanShape::fanHall:
             {
-                const float frontW = w * 0.42f;
+                // Catalog trapezoid + Phase 1 curved laterals, narrow stage at bottom.
+                const float frontW = w * 0.40f;
                 const float bl = cx - frontW * 0.5f;
                 const float br = cx + frontW * 0.5f;
                 p.startNewSubPath (bl, b);
                 p.lineTo (br, b);
-                p.cubicTo (br + (r - br) * 0.12f, b - h * 0.22f,
-                           r, t + h * 0.38f,
-                           r - w * 0.03f, t + h * 0.10f);
-                p.quadraticTo (cx, t - h * 0.045f, l + w * 0.03f, t + h * 0.10f);
-                p.cubicTo (l, t + h * 0.38f,
-                           bl - (bl - l) * 0.12f, b - h * 0.22f,
+                p.cubicTo (br + (r - br) * 0.18f, b - h * 0.20f,
+                           r, t + h * 0.40f,
+                           r, t);
+                p.lineTo (l, t);
+                p.cubicTo (l, t + h * 0.40f,
+                           bl - (bl - l) * 0.18f, b - h * 0.20f,
                            bl, b);
                 p.closeSubPath();
                 break;
@@ -79,18 +80,14 @@ namespace PlanLook
 
             case fr::PlanShape::vineyard:
             {
-                const float frontW = w * 0.50f;
-                const float bl = cx - frontW * 0.5f;
-                const float br = cx + frontW * 0.5f;
-                p.startNewSubPath (bl, b);
-                p.lineTo (br, b);
-                p.cubicTo (r - w * 0.02f, b - h * 0.26f,
-                           r, t + h * 0.42f,
-                           r - w * 0.05f, t + h * 0.12f);
-                p.quadraticTo (cx, t - h * 0.02f, l + w * 0.05f, t + h * 0.12f);
-                p.cubicTo (l, t + h * 0.42f,
-                           l + w * 0.02f, b - h * 0.26f,
-                           bl, b);
+                // Catalog: stage disc + wrap bowl (arcs are guides).
+                const float sr = juce::jmin (w, h) * 0.11f;
+                const float scy = b - sr * 1.20f;
+                p.startNewSubPath (cx - sr, scy);
+                p.cubicTo (l, scy - h * 0.12f, l, t + h * 0.32f, l + w * 0.10f, t + h * 0.10f);
+                p.quadraticTo (cx, t - h * 0.01f, r - w * 0.10f, t + h * 0.10f);
+                p.cubicTo (r, t + h * 0.32f, r, scy - h * 0.12f, cx + sr, scy);
+                p.addCentredArc (cx, scy, sr, sr, 0.0f, 0.0f, juce::MathConstants<float>::pi, false);
                 p.closeSubPath();
                 break;
             }
@@ -101,41 +98,44 @@ namespace PlanLook
 
             case fr::PlanShape::lShape:
             {
-                const float x1 = l + w * 0.54f;
-                const float y1 = t + h * 0.40f;
-                p.startNewSubPath (l, b);
+                // Catalog: inverted-L rotated 90° CW (┐ corner).
+                const float x1 = r - w * 0.46f;
+                const float y1 = t + h * 0.38f;
+                p.startNewSubPath (l, t);
+                p.lineTo (r, t);
+                p.lineTo (r, b);
                 p.lineTo (x1, b);
                 p.lineTo (x1, y1);
-                p.lineTo (r, y1);
-                p.lineTo (r, t);
-                p.lineTo (l, t);
+                p.lineTo (l, y1);
                 p.closeSubPath();
                 break;
             }
 
             case fr::PlanShape::polygon:
             {
-                p.startNewSubPath (l + w * 0.20f, b);
-                p.lineTo (r - w * 0.16f, b - h * 0.03f);
-                p.lineTo (r, t + h * 0.36f);
-                p.lineTo (r - w * 0.22f, t);
-                p.lineTo (l + w * 0.14f, t + h * 0.07f);
-                p.lineTo (l, t + h * 0.48f);
+                // Catalog: irregular pentagon, flat base, peak at centre back.
+                p.startNewSubPath (l + w * 0.16f, b);
+                p.lineTo (r - w * 0.16f, b);
+                p.lineTo (r, t + h * 0.40f);
+                p.lineTo (cx, t);
+                p.lineTo (l, t + h * 0.40f);
                 p.closeSubPath();
                 break;
             }
 
             case fr::PlanShape::horseshoe:
             {
-                const float frontW = w * 0.36f;
-                p.startNewSubPath (cx - frontW * 0.5f, b);
-                p.cubicTo (l + w * 0.02f, b - h * 0.16f,
-                           l, t + h * 0.40f,
-                           l + w * 0.14f, t + h * 0.08f);
-                p.quadraticTo (cx, t - h * 0.01f, r - w * 0.14f, t + h * 0.08f);
-                p.cubicTo (r, t + h * 0.40f,
-                           r - w * 0.02f, b - h * 0.16f,
-                           cx + frontW * 0.5f, b);
+                // Catalog: semicircle bowl + short sides + wide U / stage at bottom.
+                const float open = w * 0.56f;
+                p.startNewSubPath (cx - open * 0.5f, b);
+                p.lineTo (l + w * 0.10f, b - h * 0.10f);
+                p.lineTo (l + w * 0.10f, t + h * 0.40f);
+                p.addCentredArc (cx, t + h * 0.40f, w * 0.40f, h * 0.36f, 0.0f,
+                                 juce::MathConstants<float>::pi,
+                                 juce::MathConstants<float>::twoPi, false);
+                p.lineTo (r - w * 0.10f, t + h * 0.40f);
+                p.lineTo (r - w * 0.10f, b - h * 0.10f);
+                p.lineTo (cx + open * 0.5f, b);
                 p.closeSubPath();
                 break;
             }
@@ -166,13 +166,16 @@ namespace PlanLook
         if (arcs)
         {
             const float ox = box.getCentreX();
-            const float oy = box.getBottom() + box.getHeight() * 0.06f;
+            const float oy = shape == fr::PlanShape::vineyard
+                                 ? box.getBottom() - juce::jmin (box.getWidth(), box.getHeight()) * 0.13f
+                                 : box.getBottom() + box.getHeight() * 0.06f;
             const float a0 = juce::degreesToRadians (198.0f);
             const float a1 = juce::degreesToRadians (342.0f);
-            for (int i = 0; i < 5; ++i)
+            const int n = shape == fr::PlanShape::vineyard ? 4 : 5;
+            for (int i = 0; i < n; ++i)
             {
-                const float t = 0.36f + (float) i * 0.105f;
-                const float rx = box.getWidth() * (0.20f + (float) i * 0.085f);
+                const float t = 0.30f + (float) i * 0.11f;
+                const float rx = box.getWidth() * (0.18f + (float) i * 0.09f);
                 const float ry = box.getHeight() * t;
                 juce::Path arc;
                 arc.addCentredArc (ox, oy, rx, ry, 0.0f, a0, a1, true);

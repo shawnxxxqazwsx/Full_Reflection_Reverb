@@ -63,31 +63,15 @@ inline const char* ceilingTypeLabel (CeilingType c) noexcept
     return kCeilingTypeLabels[i];
 }
 
+inline constexpr const char* kPlanPreviewTooltip =
+    "Plan preview only — early reflections use shoe-box bounds until Phase 2.";
+
 /** Honest English tooltip — never claims curved-wall ISM. */
 inline const char* planHonestyTooltip (PlanShape s) noexcept
 {
-    switch (s)
-    {
-        case PlanShape::shoeBox:
-            return "Shoe-box — early reflections use these bounds.";
-        case PlanShape::corridor:
-            return "Corridor — rectangular plan; early reflections use these shoe-box bounds.";
-        case PlanShape::fanHall:
-            return "Fan Hall — curved side-wall drawing; early reflections still shoe-box until curved DSP.";
-        case PlanShape::vineyard:
-            return "Vineyard Wrap — seating-ring drawing; early reflections still shoe-box until curved DSP.";
-        case PlanShape::ellipse:
-            return "Ellipse — curved plan drawing; early reflections still shoe-box until curved DSP.";
-        case PlanShape::lShape:
-            return "L-Shape — plan preview only; early reflections use shoe-box bounds until Phase 2.";
-        case PlanShape::polygon:
-            return "Polygon — plan preview only; early reflections use shoe-box bounds until Phase 2.";
-        case PlanShape::horseshoe:
-            return "Horseshoe — plan preview only; early reflections use shoe-box bounds until Phase 2.";
-        case PlanShape::count:
-            break;
-    }
-    return "Plan preview — early reflections use shoe-box bounds until Phase 2.";
+    if (s == PlanShape::shoeBox)
+        return "Shoe-box — early reflections use these bounds.";
+    return kPlanPreviewTooltip;
 }
 
 inline constexpr const char* kCeilingHonestyTooltip =
