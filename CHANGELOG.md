@@ -32,9 +32,17 @@ DSP-only sprint toward true full-reflection stereo, plus 12 factory shoe-box Siz
 - Leaves `ismOrder`, `randomizeIsm`, mix, dry/wet, predelay, HF, output, bypass
 - ★ = near-specular set. Fan Hall / curved-wall ISM is **Phase 2** — not faked here
 
+### Room size ranges (booth → 20 m+ hall)
+
+- APVTS `roomWidth` / `roomDepth` **2–24 m** (was 2–20; 20 m left no headroom for “20 m+”)
+- `roomHeight` **2–14 m** (was 2–12)
+- Source / listener XYZ maxima follow the new box (23.8 / 13.8 m); still clamped 5 cm inside on rebuild
+- ISM engine already allows up to 30×30×20 m internally; delay buffer stays 1.8 s; tap cap 2048. Order-5 24×16×10 m stays under both
+- FDN `roomMean` clamp raised to 24 m (line-length scale still capped at 2.40×)
+
 ### Tests
 
-- `IsmSanityCheck`: multi-wall β products, `cfg.beta` fallback, air poles vs distance, hybrid join smoke, all 12 Size presets build taps
+- `IsmSanityCheck`: multi-wall β products, `cfg.beta` fallback, air poles vs distance, hybrid join smoke, all 12 Size presets build taps, large-hall tap/delay cap
 
 ## 1.0.4 — Late stereo Mid energy
 

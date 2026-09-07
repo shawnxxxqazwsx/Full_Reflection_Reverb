@@ -95,7 +95,7 @@ void FdnReverb::setConfig (const FdnConfig& cfg) noexcept
     cfg_.predelaySeconds = clampf (cfg.predelaySeconds, 0.0f, 0.20f);
     cfg_.handoffSeconds = clampf (cfg.handoffSeconds, 0.0f, 0.40f);
     cfg_.handoffGain = clampf (cfg.handoffGain, 0.0f, 1.5f);
-    cfg_.roomMean = clampf (cfg.roomMean, 1.5f, 20.0f);
+    cfg_.roomMean = clampf (cfg.roomMean, 1.5f, 24.0f);
     // Lengths stay put here so RT60/HF/predelay can update on the audio thread.
     updateGains();
 }

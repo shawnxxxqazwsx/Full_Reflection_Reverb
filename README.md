@@ -109,7 +109,7 @@ cmake --build build-tests -j
 
 | 参数 | 默认 | 说明 |
 |------|------|------|
-| Room W / D / H | 6 / 4 / 3 m | 鞋盒尺寸（非立方） |
+| Room W / D / H | 6 / 4 / 3 m | 鞋盒尺寸（非立方）。范围 **W/D 2–24 m**、**H 2–14 m**（覆盖约 2 m 小隔间到 20 m+ 大厅，20 m 上限原先顶死） |
 | Source / Listener XYZ | 2, 1.5, 1.6 / 4.5, 2.8, 1.6 m | 声源与听者；房间缩小后会钳回墙内 5 cm |
 | ISM order N | 3 | 2–5 |
 | **Size**（Room 面板） | Studio Live ★ | 12 个非立方鞋盒工厂预设，只写房间/坐标/β/RT60 |
@@ -235,7 +235,7 @@ cmake --build build-tests -j
 
 ### Parameters
 
-See the Chinese table above. Defaults: **6×4×3 m** (Size = Studio Live ★), **β = 0.98**, **order 3**, **RT60 = 2.5 s**, **wet = 30%**, **Randomize ISM on**.
+See the Chinese table above. Defaults: **6×4×3 m** (Size = Studio Live ★), **β = 0.98**, **order 3**, **RT60 = 2.5 s**, **wet = 30%**, **Randomize ISM on**. Room sliders: **W/D 2–24 m**, **H 2–14 m** (booth through 20 m+ halls).
 
 New host-automatable IDs (no extra editor knobs): `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallBetaFloor`, `wallBetaCeil`, `airAbsorption`. Size presets do **not** add a parameter ID — they write the existing room / position / `wallBeta` / `rt60` IDs.
 

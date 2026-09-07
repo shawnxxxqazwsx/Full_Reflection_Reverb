@@ -508,6 +508,29 @@ int main()
         expectTrue (writes == 11 && onlyAllowed, "Size apply writes the 11 existing APVTS IDs only");
     }
 
+    // 20 m+ hall: tap count and delay stay inside engine caps (1.8 s buffer, 2048 taps).
+    {
+        fr::IsmConfig hall;
+        hall.lx = 24.0f;
+        hall.ly = 16.0f;
+        hall.lz = 10.0f;
+        hall.src = { 6.0f, 4.0f, 2.0f };
+        hall.lis = { 16.0f, 11.0f, 2.0f };
+        hall.order = 5;
+        hall.beta = 0.96f;
+        hall.randomize = true;
+        hall.sampleRate = 48000.0f;
+        hall.includeDirect = false;
+        const auto big = fr::ImageSourceEngine::buildTaps (hall);
+        std::printf ("  large hall 24x16x10 N=5  taps=%d  tMax=%.1f ms  handoff=%.1f ms\n",
+                     big.count, big.maxDelaySeconds * 1000.0f, big.lateHandoffSeconds * 1000.0f);
+        expectTrue (big.count >= 20 && big.count <= fr::IsmBuildResult::kMaxTaps,
+                    "20 m+ hall ISM tap count stays within the 2048 cap");
+        expectTrue (big.maxDelaySeconds > 0.05f && big.maxDelaySeconds < 1.80f,
+                    "20 m+ hall max image delay fits the 1.8 s ISM buffer");
+        expectTrue (hall.lx != hall.ly && hall.ly != hall.lz, "large hall stays non-cubic");
+    }
+
     if (gFails != 0)
     {
         std::fprintf (stderr, "\n%d check(s) failed\n", gFails);

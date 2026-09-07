@@ -60,17 +60,19 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     };
 
     // Host-facing names are English-only — many VST3/AU hosts corrupt non-ASCII names.
-    p.push_back (floatParam (IDs::roomWidth,  "Room Width",  2.0f, 20.0f, 6.0f, "m"));
-    p.push_back (floatParam (IDs::roomDepth,  "Room Depth",  2.0f, 20.0f, 4.0f, "m"));
-    p.push_back (floatParam (IDs::roomHeight, "Room Height", 2.0f, 12.0f, 3.0f, "m"));
+    // W/D 2–24 m: booth (~2 m) through 20 m+ halls with a little headroom (20 was tight).
+    // H 2–14 m: 12 m halls are no longer pinned to the old ceiling cap.
+    p.push_back (floatParam (IDs::roomWidth,  "Room Width",  2.0f, 24.0f, 6.0f, "m"));
+    p.push_back (floatParam (IDs::roomDepth,  "Room Depth",  2.0f, 24.0f, 4.0f, "m"));
+    p.push_back (floatParam (IDs::roomHeight, "Room Height", 2.0f, 14.0f, 3.0f, "m"));
 
-    // Position ranges are wide; rebuildEarly() clamps each axis 5 cm inside the current room.
-    p.push_back (floatParam (IDs::srcX, "Source X", 0.2f, 19.8f, 2.0f, "m"));
-    p.push_back (floatParam (IDs::srcY, "Source Y", 0.2f, 19.8f, 1.5f, "m"));
-    p.push_back (floatParam (IDs::srcZ, "Source Z", 0.2f, 11.8f, 1.6f, "m"));
-    p.push_back (floatParam (IDs::lisX, "Listener X", 0.2f, 19.8f, 4.5f, "m"));
-    p.push_back (floatParam (IDs::lisY, "Listener Y", 0.2f, 19.8f, 2.8f, "m"));
-    p.push_back (floatParam (IDs::lisZ, "Listener Z", 0.2f, 11.8f, 1.6f, "m"));
+    // Position ranges follow the room maxima; rebuildEarly() clamps 5 cm inside the box.
+    p.push_back (floatParam (IDs::srcX, "Source X", 0.2f, 23.8f, 2.0f, "m"));
+    p.push_back (floatParam (IDs::srcY, "Source Y", 0.2f, 23.8f, 1.5f, "m"));
+    p.push_back (floatParam (IDs::srcZ, "Source Z", 0.2f, 13.8f, 1.6f, "m"));
+    p.push_back (floatParam (IDs::lisX, "Listener X", 0.2f, 23.8f, 4.5f, "m"));
+    p.push_back (floatParam (IDs::lisY, "Listener Y", 0.2f, 23.8f, 2.8f, "m"));
+    p.push_back (floatParam (IDs::lisZ, "Listener Z", 0.2f, 13.8f, 1.6f, "m"));
 
     p.push_back (std::make_unique<AudioParameterInt> (
         ParameterID { IDs::ismOrder, 1 }, "ISM Order", 2, 5, 3));
