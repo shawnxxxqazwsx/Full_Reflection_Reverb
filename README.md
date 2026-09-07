@@ -40,7 +40,7 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
 高 β、规则镜像格点、尤其 **立方体房间** 时，反射到达时间呈高度谐波关系，扫频或噪声会听到金属「嗖」声 / flutter。缓解（默认已开）：
 
 - 默认房间 **6×4×3 m（非立方）**
-- **Randomize ISM**：对镜像**位置**做 ±0.08 m 确定性抖动（De Sena RIM，可关）
+- **Randomize ISM**（默认开）：对镜像**位置**做 ±0.08 m 确定性抖动（De Sena RIM）。用扫频或军鼓在 Bathroom-ish / 近立方体房间里开关对比：关=金属扫频，开=扫频被拆散
 
 ### 在 Mac 上编译 VST3 / AU
 
@@ -145,6 +145,8 @@ cmake --build build-tests -j
 
 `wallBeta` 仍是编辑器上的总控：每面 \(\beta_i = \texttt{wallBeta}\times(\texttt{wallBetaFace}_i/0.98)\)。六面默认 0.98 时，拉 Wall Beta 等于六面一起变。
 
+**试听（Mac Standalone / 宿主）：** Dry/Wet 约 30–40%，Early/Late 0.42，Randomize ISM 开。军鼓/拍手 + 粉红噪声扫频。Vocal Booth / Control Room 听 50 ms 附近不要空、不要轰；Studio Live ★ 听后期 Mid 仍在；Bathroom-ish ★ 开关 Randomize 对比扫频回声；Cathedral-ish ★ 听 70–80 ms 接缝不要金属、高频不要炸。拉低 Wall β 应让后期早期变稀；声源拉远应变暗而不是发糊。
+
 实时线程：`processBlock` 不分配内存。ISM 抽头在消息线程重建，经双缓冲 + 代数握手再交给音频线程。
 
 ---
@@ -169,7 +171,7 @@ The hybrid split is intentional:
 - Image lattice with **per-wall** hit counts; amplitude \(A = \beta_{\mathrm{product}} / (4\pi r)\) using the six face coefficients (Left/Right/Front/Back/Floor/Ceiling). `wallBeta` remains the editor-facing global; each hidden face param is a trim about 0.98: \(\beta_i = \texttt{wallBeta}\times(\texttt{face}_i/0.98)\).
 - Order \(N = 2\ldots 5\) (default 3). Direct sound is left on the dry path.
 - Fractional delay: 3rd-order **Lagrange**, integer+weights packed on geometry commit.
-- Frequency-dependent air: per-path one-pole (farther → darker) plus a mild LF \(\exp(-0.2\alpha r)\). `airAbsorption` (default 0.0012 /m) is host-automatable and hidden from the editor. \(\alpha=0\) bypasses the poles so Habets gains stay exact.
+- Frequency-dependent air: per-path one-pole (farther → darker, cutoff kept in 2.2–14 kHz) plus a mild LF \(\exp(-0.2\alpha r)\). `airAbsorption` (default 0.0012 /m) is host-automatable and hidden from the editor. \(\alpha=0\) bypasses the poles so Habets gains stay exact.
 - Stereo: ±8.75 cm ear offset (ITD + 1/r ILD). Source/listener are clamped 5 cm inside the box when the room shrinks.
 - Anti sweeping-echo: **non-cubic default 6×4×3 m** and **Randomized ISM** (deterministic position/delay jitter), toggle **default ON**.
 - Factory **Size** combo (Room panel): 12 non-cubic presets. Writes only room / positions / `wallBeta` / `rt60`. Fan Hall / curved walls are **Phase 2** (still shoe-box ISM).
@@ -178,11 +180,26 @@ The hybrid split is intentional:
 
 - 16 delay lines, **Hadamard** unitary feedback.
 - \(g_i = 10^{-3 m_i / (T_{60} f_s)}\) plus one-pole HF damping.
-- Input pre-delay + **50–80 ms** early→late handoff. `tMix` is the first 4 ms EDR bin in that window whose remaining ISM energy drops to ≤45% of the total (else 80 ms). 16 ms equal-power cosine fade starting at `fade0 = tMix − 8 ms`; FDN gain blends \(10^{-3 t_{\mathrm{mix}}/T_{60}}\) with the **pre-fade** window energy. The FDN delay is `predelay + fade0 − minLine` so the shortest tank line overlaps the ISM fade (default 8 ms predelay lands near `tMix`).
+- Input pre-delay + **50–80 ms** early→late handoff. `tMix` is the first 4 ms EDR bin in that window whose remaining ISM energy drops to ≤45% of the total (else 80 ms). 18 ms equal-power cosine fade starting at `fade0 = tMix − 9 ms`. FDN gain compresses high-β makeup and boosts short RT60 so the join does not hole out. The six shortest FDN lines stay near 45–55 ms even in large rooms so onset can still meet the fade.
 
 ### Sweeping echo
 
-Cubic rooms + high β make image arrival times nearly harmonic. Sweeps and noise then “zing”. Mitigations shipped on: **6×4×3 m** geometry and **Randomize ISM**. Turn randomize off if you want a stricter geometric lattice (and more flutter risk).
+Cubic rooms + high β make image arrival times nearly harmonic. Sweeps and noise then “zing”. Mitigations shipped on: **6×4×3 m** geometry and **Randomize ISM** (default **On**). A/B the toggle on a noise sweep or snare in Bathroom-ish / a temporarily cubic box: Off = metallic sweep, On = the zing breaks up.
+
+### Mac / Standalone listening checklist
+
+Load **Full Reflection Reverb** (Standalone or VST3/AU). Dry/Wet ~30–40%, Early/Late ~0.42, Randomize ISM **On**, a short snare / clap and a pink-noise sweep.
+
+| Size | Listen for |
+|------|------------|
+| Vocal Booth / Iso Booth | Tight ER cluster, then a short tail — no hole at ~50 ms, no boom |
+| Control Room | Short RT60 still joins; no empty notch after the early hits |
+| Studio Live ★ | Default: even join, Mid-solid late (not Side-only), mild air darkening with distance |
+| Bathroom-ish ★ | High β, small box — Randomize On should kill the sweep; Off to hear the zing |
+| Cathedral-ish ★ | Long tail, no metallic seam at 70–80 ms, not brittle HF |
+| Corridor | Flutter risk if Randomize Off; On keeps it usable |
+
+Also: drop **Wall Beta** on Studio Live — later ISM should thin out. Move source farther from listener — HF should darken, not get muddy. Late field must stay Mid-hot if you solo Mid/Side.
 
 ### macOS VST3 / AU build
 

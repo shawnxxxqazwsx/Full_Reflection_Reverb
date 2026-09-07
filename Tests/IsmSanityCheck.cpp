@@ -377,14 +377,17 @@ int main()
                      early.handoffBandEnergy, early.count);
         expectTrue (early.lateHandoffSeconds >= 0.040f && early.lateHandoffSeconds <= 0.080f,
                     "EDR fade0 / FDN onset stays in the 40–80 ms window");
-        expectTrue (early.lateHandoffGain >= 0.10f && early.lateHandoffGain <= 0.62f,
+        expectTrue (early.lateHandoffGain >= 0.16f && early.lateHandoffGain <= 0.50f,
                     "EDR handoff gain is in the designed range");
 
         const float gShort = fr::handoffGainFromEdr (early.lateHandoffSeconds,
                                                      early.handoffBandEnergy, 0.8f);
         const float gLong = fr::handoffGainFromEdr (early.lateHandoffSeconds,
                                                     early.handoffBandEnergy, 4.0f);
-        expectTrue (gLong + 1.0e-5f >= gShort, "longer RT60 does not starve the join");
+        expectTrue (gShort >= 0.16f && gLong >= 0.16f,
+                    "short and long RT60 both keep a usable join gain");
+        expectTrue (gShort + 1.0e-5f >= gLong,
+                    "short RT60 gets presence boost so the join does not hole out");
 
         fr::FdnReverb fdnH;
         fr::FdnConfig fcH;
@@ -407,7 +410,7 @@ int main()
         hin[0] = 1.0f;
         ismH.process (hin.data(), eL.data(), eR.data(), kNh);
         for (int i = 0; i < kNh; ++i)
-            mono[(size_t) i] = hin[(size_t) i] + 0.12f * 0.5f * (eL[(size_t) i] + eR[(size_t) i]);
+            mono[(size_t) i] = hin[(size_t) i] + 0.16f * 0.5f * (eL[(size_t) i] + eR[(size_t) i]);
         fdnH.process (mono.data(), lL.data(), lR.data(), kNh);
 
         const float mix = 0.42f;
@@ -506,6 +509,144 @@ int main()
         };
         fr::applyRoomSizePreset (studio, set);
         expectTrue (writes == 11 && onlyAllowed, "Size apply writes the 11 existing APVTS IDs only");
+    }
+
+    expectTrue (std::abs (fr::scaledWallBeta (0.90f, 0.98f) - 0.90f) < 1.0e-5f,
+                "wallBeta global scale at default face trim equals the global");
+    expectTrue (std::abs (fr::scaledWallBeta (0.98f, 0.80f) - 0.80f) < 1.0e-5f,
+                "face trim 0.80 at default global stays 0.80");
+
+    // Lower β shortens the early field (less energy after ~30 ms).
+    {
+        fr::IsmConfig hi = cfg;
+        hi.applyMakeup = false;
+        hi.includeDirect = false;
+        hi.randomize = false;
+        hi.airAbsorption = 0.0f;
+        hi.beta = 0.98f;
+        hi.order = 3;
+        fr::IsmConfig lo = hi;
+        lo.beta = 0.80f;
+        const auto hiB = fr::ImageSourceEngine::buildTaps (hi);
+        const auto loB = fr::ImageSourceEngine::buildTaps (lo);
+        auto energyAfter = [] (const fr::IsmBuildResult& r, float t0)
+        {
+            double e = 0.0;
+            for (int i = 0; i < r.count; ++i)
+                if (r.taps[(size_t) i].delaySeconds >= t0)
+                    e += r.taps[(size_t) i].gainL * r.taps[(size_t) i].gainL
+                       + r.taps[(size_t) i].gainR * r.taps[(size_t) i].gainR;
+            return e;
+        };
+        const double eHi = energyAfter (hiB, 0.030f);
+        const double eLo = energyAfter (loB, 0.030f);
+        std::printf ("  β shorten  E(>30ms)  β0.98=%.3e  β0.80=%.3e\n", eHi, eLo);
+        expectTrue (eLo < 0.70 * eHi, "lower wall β reduces later ISM energy");
+    }
+
+    // Stereo listen sweep: every Size preset + short/long RT60 on Studio Live.
+    {
+        auto renderJoin = [] (const fr::RoomSizePreset& p, float rt60,
+                              double& ePre, double& eJoin, double& eLate,
+                              double& eMid, double& eSide) -> bool
+        {
+            fr::IsmConfig ic;
+            ic.lx = p.width;
+            ic.ly = p.depth;
+            ic.lz = p.height;
+            ic.src = { p.srcX, p.srcY, p.srcZ };
+            ic.lis = { p.lisX, p.lisY, p.lisZ };
+            ic.order = 3;
+            ic.beta = p.beta;
+            ic.rt60 = rt60;
+            ic.randomize = true;
+            ic.sampleRate = 48000.0f;
+            ic.airAbsorption = 0.0012f;
+            ic.includeDirect = false;
+            ic.applyMakeup = true;
+            const auto early = fr::ImageSourceEngine::buildTaps (ic);
+
+            fr::FdnReverb fdn;
+            fr::FdnConfig fc;
+            fc.sampleRate = 48000.0f;
+            fc.rt60 = rt60;
+            fc.hfDamping = 0.35f;
+            fc.predelaySeconds = 0.008f;
+            fc.handoffSeconds = early.lateHandoffSeconds;
+            fc.handoffGain = early.lateHandoffGain;
+            fc.roomMean = (p.width + p.depth + p.height) / 3.0f;
+            fdn.prepare (48000.0);
+            fdn.setConfig (fc);
+
+            fr::ImageSourceEngine ism;
+            ism.prepare (48000.0, 1.80f);
+            ism.publish (early);
+
+            constexpr int kN = 16000;
+            std::vector<float> in (kN, 0.0f), eL (kN), eR (kN), lL (kN), lR (kN), mono (kN);
+            in[0] = 1.0f;
+            ism.process (in.data(), eL.data(), eR.data(), kN);
+            for (int i = 0; i < kN; ++i)
+                mono[(size_t) i] = in[(size_t) i] + 0.16f * 0.5f * (eL[(size_t) i] + eR[(size_t) i]);
+            fdn.process (mono.data(), lL.data(), lR.data(), kN);
+
+            const float mix = 0.42f;
+            ePre = eJoin = eLate = eMid = eSide = 0.0;
+            bool ok = true;
+            for (int i = 0; i < kN; ++i)
+            {
+                const float wetL = (1.0f - mix) * eL[(size_t) i] + mix * lL[(size_t) i];
+                const float wetR = (1.0f - mix) * eR[(size_t) i] + mix * lR[(size_t) i];
+                if (! std::isfinite (wetL) || ! std::isfinite (wetR))
+                    ok = false;
+                const double e = (double) wetL * wetL + (double) wetR * wetR;
+                const double mid = 0.5 * ((double) wetL + wetR);
+                const double sid = 0.5 * ((double) wetL - wetR);
+                if (i >= 1680 && i < 2400)
+                    ePre += e;
+                else if (i >= 2400 && i < 3840)
+                {
+                    eJoin += e;
+                    eMid += mid * mid;
+                    eSide += sid * sid;
+                }
+                else if (i >= 4800 && i < 9600)
+                    eLate += e;
+            }
+            return ok;
+        };
+
+        bool allOk = true;
+        for (int i = 0; i < fr::kNumRoomSizePresets; ++i)
+        {
+            const auto& p = fr::kRoomSizePresets[i];
+            double ePre = 0, eJoin = 0, eLate = 0, eMid = 0, eSide = 0;
+            const bool finite = renderJoin (p, p.rt60, ePre, eJoin, eLate, eMid, eSide);
+            const double joinRatio = eJoin / std::max (ePre, 1.0e-15);
+            std::printf ("  listen %-18s  pre=%.2e join=%.2e late=%.2e  join/pre=%.2f  mid/side=%.2f\n",
+                         p.displayName, ePre, eJoin, eLate, joinRatio,
+                         eSide > 1.0e-15 ? eMid / eSide : 0.0);
+            // Booths pack ISM before ~30 ms, so 35–50 ms pre is near-empty; require a
+            // present, finite join rather than a ratio against that empty slice.
+            const bool boothLike = ePre < 2.0e-4;
+            const bool joinOk = boothLike
+                ? (eJoin > 1.0e-6 && eJoin < 3.0e-3)
+                : (joinRatio >= 0.06 && joinRatio <= 8.0);
+            if (! finite || eJoin < 1.0e-12 || ! joinOk || eMid < eSide)
+                allOk = false;
+        }
+        expectTrue (allOk, "all Size presets have a continuous join and Mid≥Side");
+
+        const auto& studio = fr::kRoomSizePresets[fr::indexOfRoomSizePreset ("studioLive")];
+        double sPre, sJoin, sLate, sMid, sSide, lPre, lJoin, lLate, lMid, lSide;
+        const bool shortOk = renderJoin (studio, 0.35f, sPre, sJoin, sLate, sMid, sSide);
+        const bool longOk = renderJoin (studio, 4.50f, lPre, lJoin, lLate, lMid, lSide);
+        std::printf ("  RT60 extremes  short join/pre=%.2f  long join/pre=%.2f  long/late=%.2e\n",
+                     sJoin / std::max (sPre, 1.0e-15), lJoin / std::max (lPre, 1.0e-15), lLate);
+        expectTrue (shortOk && sJoin > 0.08 * sPre && sJoin < 10.0 * sPre,
+                    "short RT60 0.35 s join is not hollow/boomy");
+        expectTrue (longOk && lJoin > 0.10 * lPre && lLate > 0.02 * lJoin,
+                    "long RT60 4.5 s keeps join and a continuing tail");
     }
 
     // 20 m+ hall: tap count and delay stay inside engine caps (1.8 s buffer, 2048 taps).

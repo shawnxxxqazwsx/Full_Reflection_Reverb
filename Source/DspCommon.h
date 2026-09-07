@@ -101,7 +101,8 @@ inline float dbToGain (float db) noexcept
 
 /** Distance-dependent one-pole coefficient for air absorption.
     Returns g in y = (1-g) x + g y_prev. g→0 is transparent (high fc).
-    airAbsorption == 0 ⇒ 0 (bypass, Habets amplitude unchanged). */
+    airAbsorption == 0 ⇒ 0 (bypass, Habets amplitude unchanged).
+    Cutoff stays in 2.2–14 kHz so far paths darken without mud or ice. */
 inline float airPoleFromDistance (float distanceM, float sampleRate, float airAbsorption) noexcept
 {
     if (airAbsorption <= 1.0e-8f)
@@ -109,9 +110,15 @@ inline float airPoleFromDistance (float distanceM, float sampleRate, float airAb
 
     const float r = std::max (0.0f, distanceM);
     const float fs = std::max (1.0f, sampleRate);
-    // Mild ISO-9613-ish tilt: farther / stronger α → lower cutoff.
-    const float fc = clampf (18000.0f / (1.0f + 90.0f * airAbsorption * r), 600.0f, 18000.0f);
+    const float fc = clampf (14000.0f / (1.0f + 55.0f * airAbsorption * r), 2200.0f, 14000.0f);
     return std::exp (-kTwoPi * fc / fs);
+}
+
+/** Editor/host mapping: face trim around 0.98, scaled by the global Wall Beta. */
+inline float scaledWallBeta (float globalBeta, float faceTrim, float defaultBeta = 0.98f) noexcept
+{
+    const float def = std::max (1.0e-4f, defaultBeta);
+    return clampf (globalBeta * (faceTrim / def), 0.50f, 0.999f);
 }
 
 /** EDR-style late gain at the early→late join. bandEnergy is pre-fade
@@ -122,9 +129,13 @@ inline float handoffGainFromEdr (float tMixSeconds, float bandEnergy, float rt60
     const float t60 = clampf (rt60, 0.15f, 12.0f);
     const float pTheory = std::pow (10.0f, -3.0f * t / t60);
     const float pRms = std::sqrt (std::max (bandEnergy, 0.0f) + 1.0e-12f);
-    // Blend theoretical decay (floor — avoids a hollow join when the
-    // window is sparse) with measured ISM envelope (ceiling — avoids boom).
-    return clampf (0.22f * pTheory + 0.55f * pRms, 0.10f, 0.62f);
+    // Compress measured envelope so makeup / high-β windows do not boom.
+    const float pNorm = clampf (pRms / 0.22f, 0.35f, 1.70f);
+    const float g = 0.28f * pTheory * std::sqrt (pNorm);
+    const float shortT = clampf (t60 / 0.90f, 0.70f, 1.0f);
+    // Short rooms (booth / control) need extra onset or the 50 ms join holes out.
+    const float presence = clampf (1.20f / std::max (t60, 0.40f), 1.0f, 2.20f);
+    return clampf (g * shortT * presence, 0.16f, 0.50f);
 }
 
 } // namespace fr

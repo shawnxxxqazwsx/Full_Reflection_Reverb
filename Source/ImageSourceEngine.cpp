@@ -231,7 +231,7 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     }
     tMix = clampf (tMix, 0.050f, 0.080f);
 
-    const float fade = 0.016f;
+    const float fade = 0.018f;
     const float fade0 = tMix - 0.5f * fade;
     const float fade1 = tMix + 0.5f * fade;
     float bandEnergy = 0.0f;

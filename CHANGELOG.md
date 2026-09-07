@@ -40,9 +40,19 @@ DSP-only sprint toward true full-reflection stereo, plus 12 factory shoe-box Siz
 - ISM engine already allows up to 30×30×20 m internally; delay buffer stays 1.8 s; tap cap 2048. Order-5 24×16×10 m stays under both
 - FDN `roomMean` clamp raised to 24 m (line-length scale still capped at 2.40×)
 
+### Stereo listening polish
+
+- Join: 18 ms equal-power fade; EDR gain compresses high-β makeup, boosts short RT60 so booths/control rooms do not hole out; FDN keeps six short lines ≤ ~55 ms in large halls so onset can still hit 50–80 ms
+- Density / brightness: slightly more incommensurate FDN lengths; Jot HF pole `0.80 × hfDamping` (was 0.72) so high-β rooms are less brittle
+- Width: late matrix Mid 0.25 / Side 0.095 (Pearson ~0.84); Mid stays well above Side
+- Air: one-pole cutoff 2.2–14 kHz (farther darker, no mud / ice); α = 0 still Habets-exact
+- β: `scaledWallBeta()` is the documented global×trim map; lower β measurably cuts ISM energy after 30 ms
+- RIM default On: compare Randomize ISM off vs on with a noise sweep in a cubic-ish box to hear sweeping-echo come and go
+- `IsmSanityCheck` now sweeps all 12 Size presets plus RT60 0.35 / 4.5 s
+
 ### Tests
 
-- `IsmSanityCheck`: multi-wall β products, `cfg.beta` fallback, air poles vs distance, hybrid join smoke, all 12 Size presets build taps, large-hall tap/delay cap
+- `IsmSanityCheck`: multi-wall β products, `cfg.beta` fallback, air poles vs distance, hybrid join smoke, all 12 Size presets build taps, large-hall tap/delay cap, stereo listen sweep
 
 ## 1.0.4 — Late stereo Mid energy
 

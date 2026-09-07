@@ -68,7 +68,7 @@ fr::IsmConfig FullReflectionReverbProcessor::currentIsmConfig() const
     const float global = readParam (IDs::wallBeta);
     auto faceBeta = [this, global] (const char* id) -> float
     {
-        return fr::clampf (global * (readParam (id) / kDefaultBeta), 0.50f, 0.999f);
+        return fr::scaledWallBeta (global, readParam (id), kDefaultBeta);
     };
     c.wallBeta[(int) fr::WallFace::Left]    = faceBeta (IDs::wallBetaL);
     c.wallBeta[(int) fr::WallFace::Right]   = faceBeta (IDs::wallBetaR);
@@ -154,10 +154,11 @@ void FullReflectionReverbProcessor::rebuildEarly() noexcept
 
 void FullReflectionReverbProcessor::applyLateConfig() noexcept
 {
-    const float tMix = ism_.publishedHandoffSeconds();
+    const float fade0 = ism_.publishedHandoffSeconds();
+    const float tMix = fade0 + 0.009f; // fade is 18 ms, centred on tMix
     const float gain = fr::handoffGainFromEdr (tMix, ism_.publishedHandoffBandEnergy(),
                                               readParam (IDs::rt60));
-    auto fdnCfg = currentFdnConfig (tMix, gain);
+    auto fdnCfg = currentFdnConfig (fade0, gain);
     fdn_.setConfig (fdnCfg); // no allocation — safe on the audio thread
 }
 
@@ -241,7 +242,7 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
 
         ism_.process (inScratch_.data(), earlyL_.data(), earlyR_.data(), m);
         for (int i = 0; i < m; ++i)
-            inScratch_[(size_t) i] += 0.12f * 0.5f * (earlyL_[(size_t) i] + earlyR_[(size_t) i]);
+            inScratch_[(size_t) i] += 0.16f * 0.5f * (earlyL_[(size_t) i] + earlyR_[(size_t) i]);
         fdn_.process (inScratch_.data(), lateL_.data(), lateR_.data(), m);
 
         for (int i = 0; i < m; ++i)

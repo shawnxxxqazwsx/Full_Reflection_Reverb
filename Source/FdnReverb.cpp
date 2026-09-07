@@ -9,8 +9,8 @@ namespace {
 // Coprime-ish base lengths in samples at 48 kHz (~28–52 ms). Scaled with fs and room size.
 // Incommensurate lengths; sum ≈ 1.00 s at 48 kHz (target 0.5–1.5 s for T60=2.5).
 constexpr int kBase48k[FdnReverb::kLines] = {
-    2203, 2293, 2417, 2503, 2609, 2693, 2777, 2879,
-    2999, 3119, 3229, 3343, 3461, 3571, 3697, 3907
+    2203, 2293, 2417, 2519, 2609, 2693, 2777, 2879,
+    2999, 3119, 3251, 3343, 3461, 3581, 3697, 3947
 };
 
 } // namespace
@@ -35,8 +35,8 @@ void FdnReverb::prepare (double sampleRate)
     // Late stereo: shared positive mid + mild orthogonal side.
     // The old (i&1) / ((i+3)&1) pair was outR ≈ -outL, so Mid cancelled.
     // Target Pearson ~0.80: ρ = (m² − s²) / (m² + s²) with unit-RMS side.
-    constexpr float kMidW = 0.24f;
-    constexpr float kSideW = 0.10f;
+    constexpr float kMidW = 0.25f;
+    constexpr float kSideW = 0.095f;
     float side[kLines];
     float sideE = 0.0f;
     for (int i = 0; i < kLines; ++i)
@@ -62,10 +62,13 @@ void FdnReverb::prepare (double sampleRate)
 void FdnReverb::applyDelayLengths() noexcept
 {
     const float fsScale = cfg_.sampleRate / 48000.0f;
-    const float roomScale = clampf (cfg_.roomMean / 4.333f, 0.65f, 2.40f);
+    const float longScale = clampf (cfg_.roomMean / 4.333f, 0.65f, 2.40f);
+    // Keep the shortest lines near ~45–55 ms so large halls can still join at 50–80 ms.
+    const float shortScale = clampf (cfg_.roomMean / 4.333f, 0.65f, 1.15f);
 
     for (int i = 0; i < kLines; ++i)
     {
+        const float roomScale = (i < 6) ? shortScale : longScale;
         int len = (int) std::lround ((float) kBase48k[i] * fsScale * roomScale);
         len = std::max (17, len);
         if (allocated_[i] > 0)
@@ -126,10 +129,10 @@ void FdnReverb::updateGains() noexcept
         gain_[(size_t) i] = std::pow (10.0f, -3.0f * m / (t60 * fs));
 
         // Jot loop filter G(z) = g (1-a)/(1-a z^-1); a=0 leaves DC T60 intact.
-        lp_[(size_t) i] = clampf (0.72f * cfg_.hfDamping, 0.0f, 0.92f);
+        lp_[(size_t) i] = clampf (0.80f * cfg_.hfDamping, 0.0f, 0.92f);
     }
 
-    inputScale_ = 0.40f * cfg_.handoffGain;
+    inputScale_ = 0.50f * cfg_.handoffGain;
 }
 
 float FdnReverb::totalDelaySeconds() const noexcept
