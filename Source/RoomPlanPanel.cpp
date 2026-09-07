@@ -3,7 +3,7 @@
 #include "RoomSizePresets.h"
 
 RoomPlanPanel::RoomPlanPanel (FullReflectionReverbProcessor& p)
-    : proc_ (p), plan_ (p), elev_ (p)
+    : proc_ (p), plan_ (p)
 {
     auto styleBox = [this] (juce::ComboBox& b)
     {
@@ -31,7 +31,6 @@ RoomPlanPanel::RoomPlanPanel (FullReflectionReverbProcessor& p)
     ceilBox_.setTooltip (fr::kCeilingHonestyTooltip);
 
     addAndMakeVisible (plan_);
-    addAndMakeVisible (elev_);
 
     shapeAt_ = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
         proc_.apvts, IDs::planShape, shapeBox_);
@@ -182,7 +181,5 @@ void RoomPlanPanel::resized()
     body.removeFromTop (28);
     body.removeFromBottom (22);
     body.removeFromLeft (196);
-    elev_.setBounds (body.removeFromRight (168));
-    body.removeFromRight (8);
     plan_.setBounds (body);
 }

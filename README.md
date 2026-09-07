@@ -303,8 +303,8 @@ Source/
   FanWrapPresets.h           8 Fan/Wrap bounding-box Size rows
   PlanTypes.h / PlanLook.h   Shape / ceiling enums + STRICT-ORIGINAL ink
   RoomPlanComponent.*        Top-down plan, S/L + W/D
-  ElevationComponent.*       Ceiling glyph + H brace
-  RoomPlanPanel.*            Shape / Size / Ceiling + plan + elevation
+  ElevationComponent.*       Ceiling glyph + H brace (HOLD — not docked)
+  RoomPlanPanel.*            Shape / Size / Ceiling + plan canvas
   SpeakerLayout.h            9.1.6 speaker table, VBAP, FDN decode
   PluginProcessor.h/.cpp     Stereo default + 9.1.6 surround
   PluginEditor.h/.cpp        v2.3-strict-r3 chrome
