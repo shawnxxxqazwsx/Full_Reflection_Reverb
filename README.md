@@ -115,7 +115,7 @@ cmake --build build-tests -j
 | **Size**（ROOM PLAN） | Studio Live ★ | 12 个鞋盒 + 8 个 Fan/Wrap 工厂预设，只写房间/坐标/β/RT60（Fan/Wrap 另设平面/天花绘制） |
 | Plan Shape / Ceiling Type | Shoe-box / Flat | Shape 会重建早期：鞋盒/走廊走精确格点；扇形/椭圆/马蹄是折线墙镜像（近似）。天花仍只绘制 |
 | Wall β | 0.98 | 近镜面反射；六面默认跟它走 |
-| Wall Beta Left/Right/Front/Back/Floor/Ceiling | 0.98 | 每墙相对 trim（无编辑器旋钮，宿主可自动化） |
+| Wall Beta Left/Right/Front/Back/Floor/Ceiling | 0.98 | 每墙相对 trim（ROOM PLAN → Per-wall β；宿主可自动化） |
 | Air Absorption | 0.0012 /m | ISM 路径空气吸收强度（隐藏参数） |
 | RT60 | 2.5 s | 后期 FDN 混响时间 |
 | Early/Late mix | 0.42 | 0 = 仅早期，1 = 仅后期 |
@@ -182,7 +182,7 @@ The hybrid split is intentional:
 **Early — Allen–Berkley ISM**
 
 - Source / listener positions, room `Lx, Ly, Lz` in metres.
-- Image lattice with **per-wall** hit counts; amplitude \(A = \beta_{\mathrm{product}} / (4\pi r)\) using the six face coefficients (Left/Right/Front/Back/Floor/Ceiling). `wallBeta` remains the editor-facing global; each hidden face param is a trim about 0.98: \(\beta_i = \texttt{wallBeta}\times(\texttt{face}_i/0.98)\).
+- Image lattice with **per-wall** hit counts; amplitude \(A = \beta_{\mathrm{product}} / (4\pi r)\) using the six face coefficients (Left/Right/Front/Back/Floor/Ceiling). `wallBeta` remains the editor-facing global; each face trim (ROOM PLAN → Per-wall β) is about 0.98: \(\beta_i = \texttt{wallBeta}\times(\texttt{face}_i/0.98)\).
 - Order \(N = 2\ldots 5\) (default 3). Direct sound is left on the dry path.
 - Fractional delay: 3rd-order **Lagrange**, integer+weights packed on geometry commit.
 - Frequency-dependent air: per-path one-pole (farther → darker, cutoff kept in 2.2–14 kHz) plus a mild LF \(\exp(-0.2\alpha r)\). `airAbsorption` (default 0.0012 /m) is host-automatable and hidden from the editor. \(\alpha=0\) bypasses the poles so Habets gains stay exact.

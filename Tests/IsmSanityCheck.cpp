@@ -1236,6 +1236,16 @@ int main()
         for (int i = 0; i < kN; ++i)
             sE += eL[(size_t) i] * eL[(size_t) i] + eR[(size_t) i] * eR[(size_t) i];
         expectTrue (sE > 0.0f, "stereo process() still has early energy after ellipse warp");
+
+        fr::IsmConfig face = base;
+        face.planShape = fr::PlanShape::fanHall;
+        face.perWallExplicit = true;
+        face.wallBeta = { 0.98f, 0.98f, 0.98f, 0.98f, 0.98f, 0.98f };
+        const auto even = fr::ImageSourceEngine::buildTaps (face);
+        face.wallBeta[(int) fr::WallFace::Left] = 0.80f;
+        const auto cutL = fr::ImageSourceEngine::buildTaps (face);
+        expectTrue (cutL.energy + 1.0e-12f < even.energy,
+                    "fanHall per-wall Left β is audible vs the default trim");
     }
 
     if (gFails != 0)

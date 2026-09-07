@@ -206,7 +206,7 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
 
     roomH_.slider.setTooltip ("Room Height — linked to Elevation H.");
     order_.slider.setTooltip ("ISM image order (2–5). Shoe-box early field.");
-    beta_.slider.setTooltip ("Global wall reflection coefficient.");
+    beta_.slider.setTooltip ("Global wall reflection — scales all six Per-wall β faces.");
 
     addAndMakeVisible (planPanel_);
 

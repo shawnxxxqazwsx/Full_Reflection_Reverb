@@ -17,7 +17,7 @@ namespace IDs
     inline constexpr const char* lisZ          = "lisZ";
     inline constexpr const char* ismOrder      = "ismOrder";
     inline constexpr const char* wallBeta      = "wallBeta";
-    // Per-face Habets coefficients (hidden from the editor; host-automatable).
+    // Per-face Habets coefficients (editor Per-wall β + host-automatable).
     // Mapping: β_i = wallBeta * (wallBetaFace_i / 0.98). Existing Wall Beta
     // slider still scales all six faces; each face is a relative trim from 0.98.
     inline constexpr const char* wallBetaL     = "wallBetaL";

@@ -22,6 +22,7 @@ private:
     void applySizeMenu (int comboId);
     void syncSizeBoxFromParams();
     void refreshHonestyTooltips();
+    void layoutWallBetaControls();
     float read (const char* id) const;
     int currentShapeIndex() const;
     int currentCeilingIndex() const;
@@ -30,8 +31,13 @@ private:
     juce::ComboBox shapeBox_, sizeBox_, ceilBox_;
     RoomPlanComponent plan_;
     ElevationComponent elev_;
+    juce::ToggleButton wallAdv_ { "Per-wall β" };
+    juce::Slider wallL_, wallR_, wallF_, wallB_, wallFl_, wallC_;
+    juce::Label wallLLab_, wallRLab_, wallFLab_, wallBLab_, wallFlLab_, wallCLab_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAt_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> ceilAt_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> wallLAt_, wallRAt_,
+        wallFAt_, wallBAt_, wallFlAt_, wallCAt_;
     juce::StringArray listened_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RoomPlanPanel)

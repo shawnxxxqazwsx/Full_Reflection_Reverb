@@ -11,6 +11,12 @@
 - Ceiling type stays drawing-only
 - Tests: distinguishable vs shoe-box **and** vs the old scale warp; Habets / shoe-box regressions unchanged
 
+### Per-wall β (C2)
+
+- `wallBetaL/R/F/B/Floor/Ceil` are editor-visible (ROOM PLAN → Per-wall β). Global `wallBeta` still scales all six
+- Size / Fan-Wrap presets reset face trims to 0.98 so the global slider means “all walls”
+- Habets product checks unchanged
+
 UI Phase 1 (drawing + presets), immersive buses, and Geometry Phase 2. Stereo listening from 1.1.0 is unchanged.
 
 ### Editor (v2.3-strict-r3)

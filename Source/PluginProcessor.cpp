@@ -136,6 +136,12 @@ void FullReflectionReverbProcessor::applyRoomSizePreset (int index)
 
     setChoiceIndex (IDs::planShape, (int) fr::shapeForRoomSizeKey (fr::kRoomSizePresets[index].key));
     setChoiceIndex (IDs::ceilingType, (int) fr::CeilingType::flat);
+    setFloatParam (IDs::wallBetaL,     0.98f);
+    setFloatParam (IDs::wallBetaR,     0.98f);
+    setFloatParam (IDs::wallBetaF,     0.98f);
+    setFloatParam (IDs::wallBetaB,     0.98f);
+    setFloatParam (IDs::wallBetaFloor, 0.98f);
+    setFloatParam (IDs::wallBetaCeil,  0.98f);
 }
 
 void FullReflectionReverbProcessor::applyFanWrapPreset (int index)
@@ -151,6 +157,12 @@ void FullReflectionReverbProcessor::applyFanWrapPreset (int index)
     const auto& p = fr::kFanWrapPresets[index];
     setChoiceIndex (IDs::planShape, (int) p.shape);
     setChoiceIndex (IDs::ceilingType, (int) p.ceiling);
+    setFloatParam (IDs::wallBetaL,     0.98f);
+    setFloatParam (IDs::wallBetaR,     0.98f);
+    setFloatParam (IDs::wallBetaF,     0.98f);
+    setFloatParam (IDs::wallBetaB,     0.98f);
+    setFloatParam (IDs::wallBetaFloor, 0.98f);
+    setFloatParam (IDs::wallBetaCeil,  0.98f);
 }
 
 void FullReflectionReverbProcessor::clampPositionsToRoom()

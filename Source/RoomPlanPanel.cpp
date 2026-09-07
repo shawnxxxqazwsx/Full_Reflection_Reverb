@@ -29,6 +29,35 @@ RoomPlanPanel::RoomPlanPanel (FullReflectionReverbProcessor& p)
     styleBox (ceilBox_);
     ceilBox_.setTooltip (fr::kCeilingHonestyTooltip);
 
+    wallAdv_.setToggleState (true, juce::dontSendNotification);
+    wallAdv_.setTooltip ("Face trims around 0.98. Global Wall Beta still scales all six.");
+    wallAdv_.onClick = [this] { layoutWallBetaControls(); };
+    addAndMakeVisible (wallAdv_);
+
+    auto setupFace = [this] (juce::Slider& s, juce::Label& lab, const char* id,
+                             const juce::String& name,
+                             std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& at)
+    {
+        lab.setText (name, juce::dontSendNotification);
+        lab.setJustificationType (juce::Justification::centredLeft);
+        lab.setMinimumHorizontalScale (0.7f);
+        s.setSliderStyle (juce::Slider::LinearHorizontal);
+        s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 40, 14);
+        s.setNumDecimalPlacesToDisplay (3);
+        s.setName (id);
+        s.setTooltip ("Face trim. Effective β = Wall Beta × (this / 0.98).");
+        addAndMakeVisible (lab);
+        addAndMakeVisible (s);
+        at = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+            proc_.apvts, id, s);
+    };
+    setupFace (wallL_,  wallLLab_,  IDs::wallBetaL,     "L",     wallLAt_);
+    setupFace (wallR_,  wallRLab_,  IDs::wallBetaR,     "R",     wallRAt_);
+    setupFace (wallF_,  wallFLab_,  IDs::wallBetaF,     "F",     wallFAt_);
+    setupFace (wallB_,  wallBLab_,  IDs::wallBetaB,     "B",     wallBAt_);
+    setupFace (wallFl_, wallFlLab_, IDs::wallBetaFloor, "Floor", wallFlAt_);
+    setupFace (wallC_,  wallCLab_,  IDs::wallBetaCeil,  "Ceil",  wallCAt_);
+
     addAndMakeVisible (plan_);
     addAndMakeVisible (elev_);
 
@@ -48,6 +77,7 @@ RoomPlanPanel::RoomPlanPanel (FullReflectionReverbProcessor& p)
     const int studio = fr::indexOfRoomSizePreset ("studioLive");
     sizeBox_.setSelectedId (studio >= 0 ? studio + 1 : 4, juce::dontSendNotification);
     refreshHonestyTooltips();
+    layoutWallBetaControls();
 }
 
 RoomPlanPanel::~RoomPlanPanel()
@@ -181,11 +211,43 @@ void RoomPlanPanel::paint (juce::Graphics& g)
                       juce::Justification::centred, 1);
 }
 
+void RoomPlanPanel::layoutWallBetaControls()
+{
+    const bool on = wallAdv_.getToggleState();
+    juce::Component* extra[] = {
+        &wallL_, &wallR_, &wallF_, &wallB_, &wallFl_, &wallC_,
+        &wallLLab_, &wallRLab_, &wallFLab_, &wallBLab_, &wallFlLab_, &wallCLab_
+    };
+    for (auto* c : extra)
+        c->setVisible (on);
+    resized();
+}
+
 void RoomPlanPanel::resized()
 {
     shapeBox_.setBounds (70, 34, 128, 22);
     sizeBox_.setBounds  (70, 64, 128, 22);
     ceilBox_.setBounds  (70, 94, 128, 22);
+    wallAdv_.setBounds (14, 122, 168, 20);
+
+    const bool on = wallAdv_.getToggleState();
+    if (on)
+    {
+        const int xLab = 14, xS = 52, rowH = 22;
+        int y = 146;
+        auto row = [&] (juce::Label& lab, juce::Slider& s)
+        {
+            lab.setBounds (xLab, y, 36, rowH);
+            s.setBounds (xS, y, 130, rowH);
+            y += rowH;
+        };
+        row (wallLLab_, wallL_);
+        row (wallRLab_, wallR_);
+        row (wallFLab_, wallF_);
+        row (wallBLab_, wallB_);
+        row (wallFlLab_, wallFl_);
+        row (wallCLab_, wallC_);
+    }
 
     auto body = getLocalBounds().reduced (8, 8);
     body.removeFromTop (28);
