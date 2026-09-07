@@ -155,55 +155,50 @@ namespace PlanLook
         return { box.getCentreX() - w * 0.5f, box.getBottom() - h - 1.5f, w, h };
     }
 
-    inline void paintSeating (juce::Graphics& g, fr::PlanShape shape, juce::Rectangle<float> box)
+    /** Guide glyphs only. Colour / weight stay Fan Hall tokens — never a per-shape skin.
+        Concentric seating arcs: fan / vineyard / horseshoe. Other rooms: grid / axes / rows. */
+    inline void paintGuides (juce::Graphics& g, fr::PlanShape shape, juce::Rectangle<float> box)
     {
-        const bool rings = shape == fr::PlanShape::fanHall
-                        || shape == fr::PlanShape::vineyard
-                        || shape == fr::PlanShape::horseshoe
-                        || shape == fr::PlanShape::ellipse;
-        if (! rings)
+        const bool arcs = shape == fr::PlanShape::fanHall
+                       || shape == fr::PlanShape::vineyard
+                       || shape == fr::PlanShape::horseshoe;
+
+        if (arcs)
         {
-            if (shape == fr::PlanShape::shoeBox || shape == fr::PlanShape::lShape
-                || shape == fr::PlanShape::polygon)
+            const float ox = box.getCentreX();
+            const float oy = box.getBottom() + box.getHeight() * 0.06f;
+            const float a0 = juce::degreesToRadians (198.0f);
+            const float a1 = juce::degreesToRadians (342.0f);
+            for (int i = 0; i < 5; ++i)
             {
-                const float y0 = box.getY() + box.getHeight() * 0.18f;
-                const float y1 = box.getY() + box.getHeight() * 0.55f;
-                for (int i = 0; i < 4; ++i)
-                {
-                    const float y = y0 + (y1 - y0) * (float) i / 3.0f;
-                    juce::Path row;
-                    const float inset = box.getWidth() * (0.08f + 0.02f * (float) i);
-                    row.startNewSubPath (box.getX() + inset, y);
-                    row.lineTo (box.getRight() - inset, y);
-                    dashedStroke (g, row, goldDim, 0.95f);
-                }
+                const float t = 0.36f + (float) i * 0.105f;
+                const float rx = box.getWidth() * (0.20f + (float) i * 0.085f);
+                const float ry = box.getHeight() * t;
+                juce::Path arc;
+                arc.addCentredArc (ox, oy, rx, ry, 0.0f, a0, a1, true);
+                dashedStroke (g, arc, goldDim, dashStroke);
             }
             return;
         }
 
-        const float ox = box.getCentreX();
-        const float oy = box.getBottom() + box.getHeight() * 0.06f;
-        const int n = shape == fr::PlanShape::ellipse ? 4 : 5;
-        const float a0 = juce::degreesToRadians (198.0f);
-        const float a1 = juce::degreesToRadians (342.0f);
-
-        for (int i = 0; i < n; ++i)
+        // Shoe-box / corridor / ellipse / L / polygon: sparse rows + a centre axis.
+        const float y0 = box.getY() + box.getHeight() * 0.18f;
+        const float y1 = box.getY() + box.getHeight() * 0.58f;
+        const int rows = 4;
+        for (int i = 0; i < rows; ++i)
         {
-            const float t = 0.36f + (float) i * 0.105f;
-            float rx = box.getWidth() * (0.20f + (float) i * 0.085f);
-            float ry = box.getHeight() * t;
-            if (shape == fr::PlanShape::ellipse)
-            {
-                rx = box.getWidth() * (0.28f + (float) i * 0.085f);
-                ry = box.getHeight() * (0.28f + (float) i * 0.085f);
-            }
-            juce::Path arc;
-            if (shape == fr::PlanShape::ellipse)
-                arc.addCentredArc (box.getCentreX(), box.getCentreY(), rx, ry, 0.0f, a0, a1, true);
-            else
-                arc.addCentredArc (ox, oy, rx, ry, 0.0f, a0, a1, true);
-            dashedStroke (g, arc, goldDim, 1.0f);
+            const float y = y0 + (y1 - y0) * (float) i / (float) (rows - 1);
+            juce::Path row;
+            const float inset = box.getWidth() * (0.10f + 0.02f * (float) i);
+            row.startNewSubPath (box.getX() + inset, y);
+            row.lineTo (box.getRight() - inset, y);
+            dashedStroke (g, row, goldDim, dashStroke);
         }
+
+        juce::Path axis;
+        axis.startNewSubPath (box.getCentreX(), box.getBottom() - 4.0f);
+        axis.lineTo (box.getCentreX(), box.getY() + 8.0f);
+        dashedStroke (g, axis, goldDim, dashStroke);
     }
 
     inline void paintStage (juce::Graphics& g, juce::Rectangle<float> box)
@@ -239,6 +234,28 @@ namespace PlanLook
         g.setFont (font (10.5f, true));
         g.drawText ("L", juce::Rectangle<float> (c.x - markerR, c.y - markerR, markerR * 2.0f, markerR * 2.0f),
                     juce::Justification::centred, false);
+    }
+
+    inline void paintLegend (juce::Graphics& g, juce::Rectangle<float> canvas)
+    {
+        const float x = canvas.getX() + 2.0f;
+        const float y = canvas.getBottom() - 8.0f;
+        g.setColour (gold);
+        g.fillEllipse (x, y - 4.0f, 8.0f, 8.0f);
+        g.setColour (ink);
+        g.setFont (font (8.0f, true));
+        g.drawText ("S", juce::Rectangle<float> (x, y - 4.0f, 8.0f, 8.0f),
+                    juce::Justification::centred, false);
+        g.setColour (teal);
+        g.drawEllipse (x + 28.0f, y - 4.0f, 8.0f, 8.0f, 1.1f);
+        g.setFont (font (8.0f, true));
+        g.drawText ("L", juce::Rectangle<float> (x + 28.0f, y - 4.0f, 8.0f, 8.0f),
+                    juce::Justification::centred, false);
+        g.setColour (muted);
+        g.setFont (font (9.0f));
+        g.drawFittedText ("source          listener",
+                          (int) x + 40, (int) y - 6, 110, 12,
+                          juce::Justification::centredLeft, 1);
     }
 
     inline void paintHandle (juce::Graphics& g, juce::Point<float> c)

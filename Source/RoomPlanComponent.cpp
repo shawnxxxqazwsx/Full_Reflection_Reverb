@@ -80,7 +80,7 @@ void RoomPlanComponent::paint (juce::Graphics& g)
         g.reduceClipRegion (bound);
         g.setColour (PlanLook::gold.withMultipliedAlpha (0.045f));
         g.fillPath (bound);
-        PlanLook::paintSeating (g, shape, map.box);
+        PlanLook::paintGuides (g, shape, map.box);
     }
 
     g.setColour (PlanLook::gold);
@@ -93,6 +93,7 @@ void RoomPlanComponent::paint (juce::Graphics& g)
     PlanLook::paintDimArrows (g, map.box);
     PlanLook::paintMarkerS (g, map.toScreen (read (IDs::srcX), read (IDs::srcY)));
     PlanLook::paintMarkerL (g, map.toScreen (read (IDs::lisX), read (IDs::lisY)));
+    PlanLook::paintLegend (g, getLocalBounds().toFloat().reduced (6.0f, 4.0f));
 }
 
 juce::String RoomPlanComponent::getTooltip()
