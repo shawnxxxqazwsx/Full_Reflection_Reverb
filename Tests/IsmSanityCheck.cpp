@@ -4,6 +4,7 @@
 #include "FanWrapPresets.h"
 #include "SpeakerLayout.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -820,6 +821,135 @@ int main()
                 ++live;
         }
         expectTrue (lateSum > 0.0f && live >= 8, "FDN surround decode lights most of the 16 speakers");
+    }
+
+    // Auro-3D 13.1 smoke. Stereo process() is still the default path.
+    {
+        const auto A = fr::makeAuro131();
+        expectTrue (A.count == 14 && A.lfeIndex == 3, "Auro 13.1 has 14 slots and LFE at index 3");
+        expectTrue (A.spk[12].role == fr::SpkRole::Hc && A.spk[13].role == fr::SpkRole::Vog,
+                    "Auro 13.1 ends with height centre and VOG");
+
+        uint8_t idx[4] {};
+        float ww[4] {};
+        fr::panToSpeakers (A, 0.0f, 0.0f, 1.0f, idx, ww); // straight up
+        float eUp = 0.0f;
+        bool hitLfe = false, hitVog = false;
+        for (int k = 0; k < 4; ++k)
+        {
+            eUp += ww[k] * ww[k];
+            if (ww[k] > 0.0f && (int) idx[k] == A.lfeIndex)
+                hitLfe = true;
+            if (ww[k] > 0.2f && (int) idx[k] == 13)
+                hitVog = true;
+        }
+        expectTrue (std::abs (eUp - 1.0f) < 0.08f, "upward Auro VBAP energy is ~1");
+        expectTrue (! hitLfe, "Auro VBAP never selects LFE");
+        expectTrue (hitVog, "upward image prefers VOG");
+
+        float dec[14 * 16];
+        fr::fillFdnDecodeAuro131 (dec);
+        float lfeE = 0.0f, bedE = 0.0f, vogE = 0.0f;
+        for (int line = 0; line < 16; ++line)
+        {
+            lfeE += dec[3 * 16 + line] * dec[3 * 16 + line];
+            bedE += dec[0 * 16 + line] * dec[0 * 16 + line];
+            vogE += dec[13 * 16 + line] * dec[13 * 16 + line];
+        }
+        expectTrue (lfeE > 0.0f && lfeE < bedE, "Auro FDN LFE is quieter than L");
+        expectTrue (vogE > 0.0f, "Auro FDN lights VOG");
+
+        fr::IsmConfig ac = cfg;
+        ac.immersive = fr::ImmersiveLayout::auro131;
+        ac.includeDirect = false;
+        ac.randomize = false;
+        ac.airAbsorption = 0.0f;
+        const auto builtA = fr::ImageSourceEngine::buildTaps (ac);
+        expectTrue (builtA.count > 4, "Auro ISM still builds shoe-box taps");
+        bool anySpk = false;
+        int maxIdx = 0;
+        for (int i = 0; i < builtA.count; ++i)
+        {
+            if (std::abs (builtA.taps[(size_t) i].spkGain[0]) > 1.0e-8f)
+                anySpk = true;
+            for (int k = 0; k < 4; ++k)
+                if (builtA.taps[(size_t) i].spkGain[k] > 0.0f)
+                    maxIdx = std::max (maxIdx, (int) builtA.taps[(size_t) i].spkIndex[k]);
+        }
+        expectTrue (anySpk, "Auro taps carry speaker gains");
+        expectTrue (maxIdx < 14, "Auro tap indices stay inside 14 speakers");
+
+        fr::ImageSourceEngine ismA;
+        ismA.prepare (48000.0, 1.0f);
+        ismA.publish (builtA);
+        constexpr int kN = 4096;
+        std::vector<float> impulse ((size_t) kN, 0.0f);
+        impulse[0] = 1.0f;
+        std::array<std::vector<float>, 14> ch {};
+        float* ptrs[14];
+        for (int c = 0; c < 14; ++c)
+        {
+            ch[(size_t) c].assign ((size_t) kN, 0.0f);
+            ptrs[c] = ch[(size_t) c].data();
+        }
+        ismA.processSpeakers (impulse.data(), ptrs, 14, kN);
+        float eBed = 0, eH = 0, eLfe = 0;
+        for (int i = 0; i < kN; ++i)
+        {
+            eBed += ch[0][(size_t) i] * ch[0][(size_t) i] + ch[1][(size_t) i] * ch[1][(size_t) i];
+            eH += ch[12][(size_t) i] * ch[12][(size_t) i] + ch[13][(size_t) i] * ch[13][(size_t) i];
+            eLfe += ch[3][(size_t) i] * ch[3][(size_t) i];
+        }
+        expectTrue (eBed > 0.0f, "Auro early field has bed energy");
+        expectTrue (eLfe < eBed * 0.05f + 1.0e-12f, "Auro LFE early stays near silent");
+        expectTrue (eH >= 0.0f, "Auro height/VOG energy is finite");
+
+        fr::FdnReverb fdnA;
+        fdnA.prepare (48000.0);
+        fr::FdnConfig fc;
+        fc.sampleRate = 48000.0f;
+        fc.rt60 = 1.2f;
+        fc.handoffSeconds = 0.020f;
+        fc.predelaySeconds = 0.0f;
+        fc.handoffGain = 0.3f;
+        fdnA.setConfig (fc);
+        fdnA.setSurroundDecode (dec, 14);
+        std::vector<float> ones ((size_t) kN, 0.0f);
+        ones[0] = 1.0f;
+        for (int c = 0; c < 14; ++c)
+        {
+            ch[(size_t) c].assign ((size_t) kN, 0.0f);
+            ptrs[c] = ch[(size_t) c].data();
+        }
+        fdnA.processSurround (ones.data(), ptrs, 14, kN);
+        float lateSum = 0.0f;
+        int live = 0;
+        for (int c = 0; c < 14; ++c)
+        {
+            float e = 0.0f;
+            for (int i = 0; i < kN; ++i)
+                e += ch[(size_t) c][(size_t) i] * ch[(size_t) c][(size_t) i];
+            lateSum += e;
+            if (e > 1.0e-12f)
+                ++live;
+        }
+        expectTrue (lateSum > 0.0f && live >= 8, "Auro FDN decode lights most of the 14 speakers");
+
+        // Stereo path must still ignore immersive taps.
+        fr::IsmConfig st = cfg;
+        st.immersive = fr::ImmersiveLayout::stereo;
+        st.randomize = false;
+        const auto builtSt = fr::ImageSourceEngine::buildTaps (st);
+        fr::ImageSourceEngine ismSt;
+        ismSt.prepare (48000.0, 1.0f);
+        ismSt.publish (builtSt);
+        std::vector<float> eL ((size_t) 256, 0.0f), eR ((size_t) 256, 0.0f), xin ((size_t) 256, 0.0f);
+        xin[0] = 1.0f;
+        ismSt.process (xin.data(), eL.data(), eR.data(), 256);
+        float sE = 0.0f;
+        for (int i = 0; i < 256; ++i)
+            sE += eL[(size_t) i] * eL[(size_t) i] + eR[(size_t) i] * eR[(size_t) i];
+        expectTrue (sE > 0.0f, "stereo process() still has early energy after Auro tables");
     }
 
     if (gFails != 0)

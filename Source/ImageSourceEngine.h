@@ -94,7 +94,7 @@ public:
     void reset() noexcept;
     void publish (const IsmBuildResult& built) noexcept;
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
-    /** 9.1.6 (or any SpeakerLayout baked into the taps). Does not replace process(). */
+    /** Immersive speaker bed baked into the taps. Does not replace process(). */
     void processSpeakers (const float* in, float* const* out, int nCh, int numSamples) noexcept;
 
     [[nodiscard]] int activeTapCount() const noexcept;

@@ -84,9 +84,7 @@ fr::IsmConfig FullReflectionReverbProcessor::currentIsmConfig() const
     c.speedOfSound = fr::kSpeedOfSound;
     c.airAbsorption = readParam (IDs::airAbsorption);
     c.rt60 = readParam (IDs::rt60);
-    c.immersive = (getTotalNumOutputChannels() >= 16)
-                      ? fr::ImmersiveLayout::atmos916
-                      : fr::ImmersiveLayout::stereo;
+    c.immersive = immersiveKind_;
     return c;
 }
 
@@ -240,49 +238,96 @@ namespace
         return -1;
     }
 
-    void fillHostMap (const juce::AudioChannelSet& set, std::array<int, fr::kMaxSpeakers>& host)
+    juce::AudioChannelSet::ChannelType juceType (fr::SpkRole role)
+    {
+        using CT = juce::AudioChannelSet::ChannelType;
+        switch (role)
+        {
+            case fr::SpkRole::L:   return CT::left;
+            case fr::SpkRole::R:   return CT::right;
+            case fr::SpkRole::C:   return CT::centre;
+            case fr::SpkRole::LFE: return CT::LFE;
+            case fr::SpkRole::Lss: return CT::leftSurroundSide;
+            case fr::SpkRole::Rss: return CT::rightSurroundSide;
+            case fr::SpkRole::Lsr: return CT::leftSurroundRear;
+            case fr::SpkRole::Rsr: return CT::rightSurroundRear;
+            case fr::SpkRole::Lw:  return CT::wideLeft;
+            case fr::SpkRole::Rw:  return CT::wideRight;
+            case fr::SpkRole::Tfl: return CT::topFrontLeft;
+            case fr::SpkRole::Tfr: return CT::topFrontRight;
+            case fr::SpkRole::Tsl: return CT::topSideLeft;
+            case fr::SpkRole::Tsr: return CT::topSideRight;
+            case fr::SpkRole::Trl: return CT::topRearLeft;
+            case fr::SpkRole::Trr: return CT::topRearRight;
+            case fr::SpkRole::Hc:  return CT::topFrontCentre;
+            case fr::SpkRole::Vog: return CT::topMiddle;
+            case fr::SpkRole::Count: break;
+        }
+        return CT::unknown;
+    }
+
+    juce::AudioChannelSet makeAuro131Set()
+    {
+        using CT = juce::AudioChannelSet::ChannelType;
+        return juce::AudioChannelSet ({
+            CT::left, CT::right, CT::centre, CT::LFE,
+            CT::leftSurround, CT::rightSurround,
+            CT::leftSurroundRear, CT::rightSurroundRear,
+            CT::topFrontLeft, CT::topFrontRight,
+            CT::topRearLeft, CT::topRearRight,
+            CT::topFrontCentre, CT::topMiddle
+        });
+    }
+
+    void fillHostMap (const fr::SpeakerLayout& layout, const juce::AudioChannelSet& set,
+                      std::array<int, fr::kMaxSpeakers>& host)
     {
         using CT = juce::AudioChannelSet::ChannelType;
         host.fill (-1);
-        auto assign = [&] (fr::SpkRole role, CT t)
+        for (int i = 0; i < layout.count && i < fr::kMaxSpeakers; ++i)
         {
-            const int r = (int) role;
-            if (host[(size_t) r] < 0)
-                host[(size_t) r] = channelIndexOf (set, t);
-        };
-
-        assign (fr::SpkRole::L,   CT::left);
-        assign (fr::SpkRole::R,   CT::right);
-        assign (fr::SpkRole::C,   CT::centre);
-        assign (fr::SpkRole::LFE, CT::LFE);
-        assign (fr::SpkRole::Lss, CT::leftSurroundSide);
-        assign (fr::SpkRole::Rss, CT::rightSurroundSide);
-        assign (fr::SpkRole::Lsr, CT::leftSurroundRear);
-        assign (fr::SpkRole::Rsr, CT::rightSurroundRear);
-        assign (fr::SpkRole::Lw,  CT::wideLeft);
-        assign (fr::SpkRole::Rw,  CT::wideRight);
-        assign (fr::SpkRole::Tfl, CT::topFrontLeft);
-        assign (fr::SpkRole::Tfr, CT::topFrontRight);
-        assign (fr::SpkRole::Tsl, CT::topSideLeft);
-        assign (fr::SpkRole::Tsr, CT::topSideRight);
-        assign (fr::SpkRole::Trl, CT::topRearLeft);
-        assign (fr::SpkRole::Trr, CT::topRearRight);
-
-        // ITU 9.1.6 aliases when Atmos-named types are absent.
-        if (host[(int) fr::SpkRole::Lss] < 0)
-            assign (fr::SpkRole::Lss, CT::leftSurround);
-        if (host[(int) fr::SpkRole::Rss] < 0)
-            assign (fr::SpkRole::Rss, CT::rightSurround);
-        if (host[(int) fr::SpkRole::Lw] < 0)
-            assign (fr::SpkRole::Lw, CT::leftCentre);
-        if (host[(int) fr::SpkRole::Rw] < 0)
-            assign (fr::SpkRole::Rw, CT::rightCentre);
+            const auto t = juceType (layout.spk[i].role);
+            int idx = channelIndexOf (set, t);
+            if (idx < 0)
+            {
+                if (layout.spk[i].role == fr::SpkRole::Lss)
+                    idx = channelIndexOf (set, CT::leftSurround);
+                else if (layout.spk[i].role == fr::SpkRole::Rss)
+                    idx = channelIndexOf (set, CT::rightSurround);
+                else if (layout.spk[i].role == fr::SpkRole::Lw)
+                    idx = channelIndexOf (set, CT::leftCentre);
+                else if (layout.spk[i].role == fr::SpkRole::Rw)
+                    idx = channelIndexOf (set, CT::rightCentre);
+            }
+            host[(size_t) i] = idx;
+        }
     }
 
     bool isNineOneSix (const juce::AudioChannelSet& s)
     {
         return s == juce::AudioChannelSet::create9point1point6()
             || s == juce::AudioChannelSet::create9point1point6ITU();
+    }
+
+    bool isAuro131 (const juce::AudioChannelSet& s)
+    {
+        if (s == makeAuro131Set())
+            return true;
+        return s.size() == 14
+            && channelIndexOf (s, juce::AudioChannelSet::LFE) >= 0
+            && channelIndexOf (s, juce::AudioChannelSet::topFrontCentre) >= 0
+            && channelIndexOf (s, juce::AudioChannelSet::topMiddle) >= 0
+            && channelIndexOf (s, juce::AudioChannelSet::left) >= 0
+            && channelIndexOf (s, juce::AudioChannelSet::topSideLeft) < 0;
+    }
+
+    fr::ImmersiveLayout immersiveOf (const juce::AudioChannelSet& out)
+    {
+        if (isNineOneSix (out))
+            return fr::ImmersiveLayout::atmos916;
+        if (isAuro131 (out))
+            return fr::ImmersiveLayout::auro131;
+        return fr::ImmersiveLayout::stereo;
     }
 }
 
@@ -294,7 +339,7 @@ bool FullReflectionReverbProcessor::isBusesLayoutSupported (const BusesLayout& l
     if (out == juce::AudioChannelSet::stereo())
         return in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo();
 
-    if (isNineOneSix (out))
+    if (isNineOneSix (out) || isAuro131 (out))
         return in == out
             || in == juce::AudioChannelSet::stereo()
             || in == juce::AudioChannelSet::mono();
@@ -310,16 +355,32 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
     const auto out = getBusesLayout().getMainOutputChannelSet();
     const auto in  = getBusesLayout().getMainInputChannelSet();
 
-    if (isNineOneSix (out) || out.size() >= 16)
+    immersiveKind_ = immersiveOf (out);
+    const auto layout = fr::layoutFor (immersiveKind_);
+    layoutCount_ = layout.count;
+    lfeIndex_ = layout.lfeIndex;
+
+    if (immersiveKind_ == fr::ImmersiveLayout::atmos916
+        || immersiveKind_ == fr::ImmersiveLayout::itu916)
     {
-        float w[fr::kMaxSpeakers * fr::FdnReverb::kLines];
+        float w[16 * fr::FdnReverb::kLines];
         fr::fillFdnDecode916 (w);
-        fdn_.setSurroundDecode (w, fr::kMaxSpeakers);
-        fillHostMap (out, hostMap_);
+        fdn_.setSurroundDecode (w, 16);
+        fillHostMap (layout, out, hostMap_);
+    }
+    else if (immersiveKind_ == fr::ImmersiveLayout::auro131)
+    {
+        float w[14 * fr::FdnReverb::kLines];
+        fr::fillFdnDecodeAuro131 (w);
+        fdn_.setSurroundDecode (w, 14);
+        fillHostMap (layout, out, hostMap_);
     }
     else
     {
         fdn_.setSurroundDecode (nullptr, 0);
+        hostMap_.fill (-1);
+        layoutCount_ = 0;
+        lfeIndex_ = -1;
     }
 
     for (int i = 0; i < in.size() && i < (int) inMixW_.size(); ++i)
@@ -336,7 +397,8 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
             inMixW_[(size_t) i] = 0.60f;
         else if (t == juce::AudioChannelSet::topFrontLeft || t == juce::AudioChannelSet::topFrontRight
                  || t == juce::AudioChannelSet::topSideLeft || t == juce::AudioChannelSet::topSideRight
-                 || t == juce::AudioChannelSet::topRearLeft || t == juce::AudioChannelSet::topRearRight)
+                 || t == juce::AudioChannelSet::topRearLeft || t == juce::AudioChannelSet::topRearRight
+                 || t == juce::AudioChannelSet::topFrontCentre || t == juce::AudioChannelSet::topMiddle)
             inMixW_[(size_t) i] = 0.40f;
         else
             inMixW_[(size_t) i] = 0.50f;
@@ -387,15 +449,16 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             inScratch_[(size_t) i] = s;
         }
 
-        ism_.processSpeakers (inScratch_.data(), earlyPtr, fr::kMaxSpeakers, m);
+        const int nSpk = juce::jmax (1, layoutCount_);
+        ism_.processSpeakers (inScratch_.data(), earlyPtr, nSpk, m);
 
         for (int i = 0; i < m; ++i)
         {
             float e = 0.0f;
             int k = 0;
-            for (int c = 0; c < fr::kMaxSpeakers; ++c)
+            for (int c = 0; c < nSpk; ++c)
             {
-                if (c == (int) fr::SpkRole::LFE)
+                if (c == lfeIndex_)
                     continue;
                 e += earlyN_[(size_t) c][(size_t) i];
                 ++k;
@@ -403,7 +466,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             inScratch_[(size_t) i] += 0.16f * (k > 0 ? e / (float) k : 0.0f);
         }
 
-        fdn_.processSurround (inScratch_.data(), latePtr, fr::kMaxSpeakers, m);
+        fdn_.processSurround (inScratch_.data(), latePtr, nSpk, m);
 
         for (int i = 0; i < m; ++i)
         {
@@ -417,13 +480,13 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
                 buffer.getWritePointer (host)[done + i] = dry * (1.0f - dw) * g;
             }
 
-            for (int role = 0; role < fr::kMaxSpeakers; ++role)
+            for (int spk = 0; spk < nSpk; ++spk)
             {
-                const int host = hostMap_[(size_t) role];
+                const int host = hostMap_[(size_t) spk];
                 if (host < 0 || host >= nOut)
                     continue;
-                const float wet = (1.0f - mix) * earlyN_[(size_t) role][(size_t) i]
-                                + mix * lateN_[(size_t) role][(size_t) i];
+                const float wet = (1.0f - mix) * earlyN_[(size_t) spk][(size_t) i]
+                                + mix * lateN_[(size_t) spk][(size_t) i];
                 buffer.getWritePointer (host)[done + i] += wet * dw * g;
             }
         }

@@ -79,6 +79,9 @@ private:
     std::array<std::array<float, 4096>, fr::kMaxSpeakers> lateN_ {};
     std::array<int, fr::kMaxSpeakers> hostMap_ {};
     std::array<float, 64> inMixW_ {};
+    int layoutCount_ = 0;
+    int lfeIndex_ = -1;
+    fr::ImmersiveLayout immersiveKind_ { fr::ImmersiveLayout::stereo };
 
     std::atomic<bool> geometryDirty_ { true };
     std::atomic<bool> lateDirty_ { true };

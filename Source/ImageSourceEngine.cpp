@@ -263,7 +263,7 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
             continue;
         if (cfg.immersive != ImmersiveLayout::stereo)
         {
-            const auto layout = makeAtmos916();
+            const auto layout = layoutFor (cfg.immersive);
             uint8_t idx[4] {};
             float ww[4] {};
             panToSpeakers (layout, tap.dirX, tap.dirY, tap.dirZ, idx, ww);

@@ -200,10 +200,10 @@ Default layout is still **stereo in / stereo out**. The shipped stereo `process(
 | Stereo | Yes (default) | Standalone builds stay here |
 | Atmos 9.1.6 (`create9point1point6`) | **Usable** | Early images VBAP to bed/height (no LFE); FDN lines decoded across 16 speakers, quiet LFE |
 | ITU 9.1.6 | Usable | Same engine; host channels remapped by type (`leftSurround`/`leftCentre` aliases) |
-| Auro-3D 13.1 | Not yet | Next immersive milestone |
-| Ambisonic FOA / HOA | Not yet | After Auro |
+| Auro-3D 13.1 | **Usable** | 7.1 + 5 height (30°) + VOG. Typed 14-channel set (`topFrontCentre`, `topMiddle`). Not 7.1.6 |
+| Ambisonic FOA / HOA | Not yet | Next immersive milestone |
 
-**Host limitations:** Logic / Pro Tools / Nuendo / Reaper can ask for 9.1.6 if the session bed matches; many hosts (Live, GarageBand, this repo’s Linux Standalone) stay stereo and never call the surround path. VST3 must be scanned after a rebuild. AU validation on Mac still uses the stereo bus unless the host instantiates 9.1.6. No object/binaural render — speaker bed only.
+**Host limitations:** Logic / Pro Tools / Nuendo / Reaper can ask for 9.1.6 if the session bed matches. Auro 13.1 needs a host that will instantiate the 14-channel typed set (Nuendo / some Pyramix / Reaper custom). Many hosts (Live, GarageBand, this repo’s Linux Standalone) stay stereo. VST3 must be scanned after a rebuild. No object/binaural render — speaker bed only. Ambisonic FOA is next.
 
 New host IDs (English, automatable, **not** geometry-dirty): `planShape`, `ceilingType`.
 
@@ -305,8 +305,8 @@ Source/
   RoomPlanComponent.*        Top-down plan, S/L + W/D
   ElevationComponent.*       Ceiling glyph + H brace (right dock)
   RoomPlanPanel.*            Shape / Size / Ceiling + plan + elevation
-  SpeakerLayout.h            9.1.6 speaker table, VBAP, FDN decode
-  PluginProcessor.h/.cpp     Stereo default + 9.1.6 surround
+  SpeakerLayout.h            9.1.6 / Auro 13.1 tables, VBAP, FDN decode
+  PluginProcessor.h/.cpp     Stereo default + 9.1.6 / Auro 13.1 surround
   PluginEditor.h/.cpp        v2.3-strict-r3 chrome
 Tests/IsmSanityCheck.cpp     Tap times vs closed-form Allen–Berkley + FDN / β / air / handoff / Size smoke
 ```

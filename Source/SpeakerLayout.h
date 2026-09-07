@@ -12,7 +12,8 @@ enum class ImmersiveLayout : int
 {
     stereo = 0,
     atmos916,   // Dolby Atmos 9.1.6 (JUCE create9point1point6)
-    itu916      // ITU 9.1.6 (JUCE create9point1point6ITU) — same count, different bed
+    itu916,     // ITU 9.1.6 (JUCE create9point1point6ITU) — same count, different bed
+    auro131     // Auro-3D 13.1 (7.1 + 5 height + VOG). JUCE has no named factory.
 };
 
 enum class SpkRole : int
@@ -21,10 +22,12 @@ enum class SpkRole : int
     Lss, Rss, Lsr, Rsr,
     Lw, Rw,
     Tfl, Tfr, Tsl, Tsr, Trl, Trr,
+    Hc,         // Auro height centre
+    Vog,        // Auro Voice of God / top
     Count
 };
 
-inline constexpr int kMaxSpeakers = (int) SpkRole::Count; // 16
+inline constexpr int kMaxSpeakers = (int) SpkRole::Count; // 18 (Atmos uses 16, Auro 14)
 
 struct SpeakerDef
 {
@@ -104,6 +107,46 @@ inline SpeakerLayout makeAtmos916() noexcept
         L.spk[i] = defs[i];
     finalizeLayout (L);
     return L;
+}
+
+/** Auro-3D 13.1: 7.1 bed + HL/HR/HLs/HRs/HC + VOG. Height layer at 30°, VOG at 90°. */
+inline SpeakerLayout makeAuro131() noexcept
+{
+    SpeakerLayout L;
+    L.kind = ImmersiveLayout::auro131;
+    const SpeakerDef defs[] = {
+        { SpkRole::L,    30.0f,  0.0f, false },
+        { SpkRole::R,   -30.0f,  0.0f, false },
+        { SpkRole::C,     0.0f,  0.0f, false },
+        { SpkRole::LFE,   0.0f,  0.0f, true  },
+        { SpkRole::Lss, 110.0f,  0.0f, false },
+        { SpkRole::Rss,-110.0f,  0.0f, false },
+        { SpkRole::Lsr, 135.0f,  0.0f, false },
+        { SpkRole::Rsr,-135.0f,  0.0f, false },
+        { SpkRole::Tfl,  30.0f, 30.0f, false },
+        { SpkRole::Tfr, -30.0f, 30.0f, false },
+        { SpkRole::Trl, 130.0f, 30.0f, false },
+        { SpkRole::Trr,-130.0f, 30.0f, false },
+        { SpkRole::Hc,    0.0f, 30.0f, false },
+        { SpkRole::Vog,   0.0f, 90.0f, false }
+    };
+    L.count = (int) (sizeof (defs) / sizeof (defs[0]));
+    for (int i = 0; i < L.count; ++i)
+        L.spk[i] = defs[i];
+    finalizeLayout (L);
+    return L;
+}
+
+inline SpeakerLayout layoutFor (ImmersiveLayout kind) noexcept
+{
+    switch (kind)
+    {
+        case ImmersiveLayout::atmos916:
+        case ImmersiveLayout::itu916:  return makeAtmos916();
+        case ImmersiveLayout::auro131: return makeAuro131();
+        case ImmersiveLayout::stereo:
+        default:                       return {};
+    }
 }
 
 /** 4-loudspeaker amplitude pan. LFE is never selected. Energy ∑w² ≈ 1. */
@@ -208,6 +251,45 @@ inline void fillFdnDecode916 (float* w /* count * 16 */) noexcept
     }
 }
 
+/** FDN line → Auro 13.1 (14 speakers, row-major: speaker * 16). Stereo unused. */
+inline void fillFdnDecodeAuro131 (float* w /* 14 * 16 */) noexcept
+{
+    constexpr int N = 16;
+    constexpr int S = 14;
+    constexpr int kLfe = 3;
+    for (int i = 0; i < S * N; ++i)
+        w[i] = 0.0f;
+
+    const int dest[N] = { 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 2, 8, 9 };
+    for (int line = 0; line < N; ++line)
+    {
+        const int d = dest[line];
+        w[d * N + line] += 0.22f;
+        const int neigh = dest[(line + 5) % N];
+        if (neigh != kLfe)
+            w[neigh * N + line] += 0.07f;
+        if (line >= 8)
+        {
+            w[8 * N + line] += 0.035f;  // HL
+            w[9 * N + line] += 0.035f;  // HR
+            w[12 * N + line] += 0.03f;  // HC
+            w[13 * N + line] += 0.025f; // VOG
+        }
+        w[kLfe * N + line] += 0.035f;
+    }
+
+    for (int ch = 0; ch < S; ++ch)
+    {
+        float e = 0.0f;
+        for (int line = 0; line < N; ++line)
+            e += w[ch * N + line] * w[ch * N + line];
+        const float target = (ch == kLfe) ? 0.08f : 0.22f;
+        const float s = (e > 1.0e-12f) ? target / std::sqrt (e) : 0.0f;
+        for (int line = 0; line < N; ++line)
+            w[ch * N + line] *= s;
+    }
+}
+
 inline float downmixWeight (SpkRole role) noexcept
 {
     switch (role)
@@ -223,7 +305,9 @@ inline float downmixWeight (SpkRole role) noexcept
         case SpkRole::Tsl:
         case SpkRole::Tsr:
         case SpkRole::Trl:
-        case SpkRole::Trr: return 0.40f;
+        case SpkRole::Trr:
+        case SpkRole::Hc:  return 0.40f;
+        case SpkRole::Vog: return 0.35f;
         default:           return 0.50f; // surrounds
     }
 }
