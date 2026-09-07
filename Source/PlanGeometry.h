@@ -3,13 +3,13 @@
 #include "PlanTypes.h"
 #include <cmath>
 
-// Plan-boundary helpers for Geometry Phase 2 early-reflection warps.
+// Plan-boundary helpers for Geometry Phase 2 / C1 early reflections.
 // Message-thread only (called from ImageSourceEngine::buildTaps). No heap.
 //
-// Model: keep the Allen–Berkley lattice, then scale the listener→image XY
-// vector by tShape / tBbox so image sources sit on a fan / ellipse / horseshoe
-// silhouette instead of the axis-aligned box. Z is unchanged. Not optical-grade
-// TIR and not a polygon mesh — a stable, clearly non-box first-order approx.
+// C1: piecewise-linear wall image sources (Borish-style 2D sequences +
+// shoe-box floor/ceiling). Fan / ellipse / horseshoe leave the bounding box.
+// The a2622b2 listener→image XY scale (`warpImageXY`) is kept for tests only.
+// Not optical-grade TIR and not a full 3D mesh.
 
 namespace fr
 {
@@ -19,11 +19,29 @@ namespace planGeo
 inline constexpr float kEps        = 1.0e-5f;
 inline constexpr float kScaleMin   = 0.38f;
 inline constexpr float kScaleMax   = 1.62f;
-inline constexpr float kHorseshoeOpenScale = 1.22f; // rays that escape the proscenium
+inline constexpr float kHorseshoeOpenScale = 1.22f;
+inline constexpr int   kMaxWalls     = 20;
+inline constexpr int   kMaxPlanImages = 768;
+inline constexpr int   kMaxIsmOrder  = 5;
+
+inline bool usesPolygonalIsm (PlanShape shape) noexcept;
 
 struct Vec2
 {
     float x = 0.f, y = 0.f;
+};
+
+struct Wall
+{
+    Vec2 a {}, b {};
+    int  face = 0; // 0 Left, 1 Right, 2 Front, 3 Back (matches WallFace)
+};
+
+struct PlanImage
+{
+    float x = 0.f, y = 0.f;
+    int   order = 0;
+    int   hits[4] {}; // L R F B
 };
 
 inline float clampf (float v, float lo, float hi) noexcept
@@ -71,7 +89,6 @@ inline bool rayAabbExit (float ox, float oy, float dx, float dy,
     if (tMax < tMin + kEps)
         return false;
 
-    // Origin is inside the box → take the forward EXIT (tMax).
     tHit = tMax;
     return tHit > kEps;
 }
@@ -141,9 +158,9 @@ inline void fanPolygon (float Lx, float Ly, Vec2* pts /*[6]*/) noexcept
 {
     const float cx = 0.5f * Lx;
     const float y1 = 0.42f * Ly;
-    const float half0 = 0.20f * Lx; // stage
-    const float half1 = 0.37f * Lx; // bowed flare
-    const float half2 = 0.50f * Lx; // rear
+    const float half0 = 0.20f * Lx;
+    const float half1 = 0.37f * Lx;
+    const float half2 = 0.50f * Lx;
     pts[0] = { cx - half0, 0.f };
     pts[1] = { cx - half1, y1 };
     pts[2] = { cx - half2, Ly };
@@ -193,11 +210,141 @@ inline bool rayEllipseExit (float ox, float oy, float dx, float dy,
     const float inv2A = 0.5f / A;
     const float t1 = (-B - s) * inv2A;
     const float t2 = (-B + s) * inv2A;
-    const float tFwd = t1 > t2 ? t1 : t2; // exit when origin is inside
+    const float tFwd = t1 > t2 ? t1 : t2;
     if (tFwd <= kEps)
         return false;
     tHit = tFwd;
     return true;
+}
+
+// --- C1 piecewise-linear walls ------------------------------------------------
+
+inline int faceFromOutward (float ox, float oy) noexcept
+{
+    if (std::abs (ox) >= std::abs (oy))
+        return ox < 0.f ? 0 : 1;
+    return oy < 0.f ? 2 : 3;
+}
+
+inline void addWall (Wall* walls, int& n, int maxN, Vec2 a, Vec2 b) noexcept
+{
+    if (n >= maxN)
+        return;
+    const float ex = b.x - a.x;
+    const float ey = b.y - a.y;
+    if (ex * ex + ey * ey < 1.0e-8f)
+        return;
+    walls[n++] = { a, b, faceFromOutward (ey, -ex) };
+}
+
+/** Closed or open plan loop. Y-up metres, stage at y=0. */
+inline int buildPlanLoop (PlanShape shape, float Lx, float Ly,
+                          Vec2* pts, int maxPts, bool& closed) noexcept
+{
+    closed = true;
+    const float cx = 0.5f * Lx;
+
+    switch (shape)
+    {
+        case PlanShape::fanHall:
+        {
+            if (maxPts < 10)
+                return 0;
+            const float h0 = 0.20f * Lx;
+            const float h1 = 0.35f * Lx;
+            const float h2 = 0.50f * Lx;
+            const float y1 = 0.30f * Ly;
+            const float y2 = 0.68f * Ly;
+            pts[0] = { cx - h0, 0.f };
+            pts[1] = { cx + h0, 0.f };
+            pts[2] = { cx + h1, y1 };
+            pts[3] = { cx + h2, y2 };
+            pts[4] = { cx + 0.48f * Lx, Ly };
+            pts[5] = { cx,              Ly };
+            pts[6] = { cx - 0.48f * Lx, Ly };
+            pts[7] = { cx - h2, y2 };
+            pts[8] = { cx - h1, y1 };
+            pts[9] = { cx - h0, 0.f };
+            closed = true;
+            return 10;
+        }
+        case PlanShape::ellipse:
+        {
+            constexpr int kN = 16;
+            if (maxPts < kN)
+                return 0;
+            const float rx = 0.5f * Lx;
+            const float ry = 0.5f * Ly;
+            const float cy = 0.5f * Ly;
+            constexpr float kPi = 3.14159265358979323846f;
+            for (int i = 0; i < kN; ++i)
+            {
+                const float th = -0.5f * kPi + (2.f * kPi) * (float) i / (float) kN;
+                pts[i] = { cx + rx * std::cos (th), cy + ry * std::sin (th) };
+            }
+            closed = true;
+            return kN;
+        }
+        case PlanShape::horseshoe:
+        {
+            if (maxPts < 12)
+                return 0;
+            const float openH = 0.26f * Lx;
+            pts[0]  = { cx - openH,     0.f };
+            pts[1]  = { 0.12f * Lx,     0.12f * Ly };
+            pts[2]  = { 0.10f * Lx,     0.40f * Ly };
+            pts[3]  = { 0.10f * Lx,     0.62f * Ly };
+            pts[4]  = { 0.18f * Lx,     0.88f * Ly };
+            pts[5]  = { 0.36f * Lx,     Ly };
+            pts[6]  = { 0.64f * Lx,     Ly };
+            pts[7]  = { 0.82f * Lx,     0.88f * Ly };
+            pts[8]  = { 0.90f * Lx,     0.62f * Ly };
+            pts[9]  = { 0.90f * Lx,     0.40f * Ly };
+            pts[10] = { 0.88f * Lx,     0.12f * Ly };
+            pts[11] = { cx + openH,     0.f };
+            closed = false; // open proscenium — no front-wall segment
+            return 12;
+        }
+        default:
+            return 0;
+    }
+}
+
+inline int buildPlanWalls (PlanShape shape, float Lx, float Ly,
+                           Wall* walls, int maxWalls) noexcept
+{
+    Vec2 pts[kMaxWalls];
+    bool closed = true;
+    const int n = buildPlanLoop (shape, Lx, Ly, pts, kMaxWalls, closed);
+    if (n < 3)
+        return 0;
+    int w = 0;
+    const int segs = closed ? n : (n - 1);
+    for (int i = 0; i < segs; ++i)
+    {
+        const Vec2 a = pts[i];
+        const Vec2 b = pts[closed ? ((i + 1) % n) : (i + 1)];
+        addWall (walls, w, maxWalls, a, b);
+    }
+    return w;
+}
+
+inline bool pointInsidePlan (PlanShape shape, float Lx, float Ly,
+                             float x, float y) noexcept
+{
+    Vec2 pts[kMaxWalls];
+    bool closed = true;
+    const int n = buildPlanLoop (shape, Lx, Ly, pts, kMaxWalls, closed);
+    if (n < 3)
+        return true;
+    if (! closed)
+    {
+        if (n + 1 > kMaxWalls)
+            return false;
+        pts[n] = pts[0];
+        return pointInPolygon (x, y, pts, n + 1);
+    }
+    return pointInPolygon (x, y, pts, n);
 }
 
 inline bool listenerInsideShape (PlanShape shape, float Lx, float Ly,
@@ -214,22 +361,152 @@ inline bool listenerInsideShape (PlanShape shape, float Lx, float Ly,
             return (nx * nx + ny * ny) < 0.98f;
         }
         case PlanShape::fanHall:
-        {
-            Vec2 pts[6];
-            fanPolygon (Lx, Ly, pts);
-            return pointInPolygon (lx, ly, pts, 6);
-        }
         case PlanShape::horseshoe:
-        {
-            // Closed U for inside-test: add the proscenium chord.
-            Vec2 pts[8];
-            horseshoePolyline (Lx, Ly, pts);
-            pts[7] = pts[0];
-            return pointInPolygon (lx, ly, pts, 7);
-        }
+            return pointInsidePlan (shape, Lx, Ly, lx, ly);
         default:
             return true;
     }
+}
+
+inline Vec2 reflectPoint (Vec2 p, Vec2 a, Vec2 b) noexcept
+{
+    const float ex = b.x - a.x;
+    const float ey = b.y - a.y;
+    const float el2 = ex * ex + ey * ey;
+    if (el2 < 1.0e-10f)
+        return p;
+    const float t = ((p.x - a.x) * ex + (p.y - a.y) * ey) / el2;
+    const float qx = a.x + t * ex;
+    const float qy = a.y + t * ey;
+    return { 2.f * qx - p.x, 2.f * qy - p.y };
+}
+
+struct CollectCtx
+{
+    const Wall* walls = nullptr;
+    int nWalls = 0;
+    int maxOrder = 1;
+    Vec2 lis {};
+    PlanImage* out = nullptr;
+    int maxOut = 0;
+    int count = 0;
+    Vec2 images[kMaxIsmOrder + 1] {};
+    int  seq[kMaxIsmOrder] {};
+    int  hits[4] {};
+};
+
+inline bool visiblePath (const CollectCtx& ctx, int depth) noexcept
+{
+    Vec2 p = ctx.lis;
+    for (int j = depth; j >= 1; --j)
+    {
+        const Wall& w = ctx.walls[ctx.seq[j - 1]];
+        const float dx = ctx.images[j].x - p.x;
+        const float dy = ctx.images[j].y - p.y;
+        float t = 0.f;
+        if (! raySeg (p.x, p.y, dx, dy, w.a.x, w.a.y, w.b.x, w.b.y, t))
+            return false;
+        if (t > 1.f + 1.0e-3f)
+            return false;
+        p.x += dx * t;
+        p.y += dy * t;
+    }
+    return true;
+}
+
+inline void collectDfs (CollectCtx& ctx, int depth, int lastWall) noexcept
+{
+    if (ctx.count >= ctx.maxOut)
+        return;
+
+    if (depth == 0 || visiblePath (ctx, depth))
+    {
+        PlanImage im;
+        im.x = ctx.images[depth].x;
+        im.y = ctx.images[depth].y;
+        im.order = depth;
+        im.hits[0] = ctx.hits[0];
+        im.hits[1] = ctx.hits[1];
+        im.hits[2] = ctx.hits[2];
+        im.hits[3] = ctx.hits[3];
+        ctx.out[ctx.count++] = im;
+    }
+
+    if (depth >= ctx.maxOrder || ctx.count >= ctx.maxOut)
+        return;
+
+    for (int w = 0; w < ctx.nWalls; ++w)
+    {
+        if (w == lastWall)
+            continue;
+        ctx.images[depth + 1] = reflectPoint (ctx.images[depth],
+                                              ctx.walls[w].a, ctx.walls[w].b);
+        ctx.seq[depth] = w;
+        ctx.hits[ctx.walls[w].face] += 1;
+        collectDfs (ctx, depth + 1, w);
+        ctx.hits[ctx.walls[w].face] -= 1;
+    }
+}
+
+inline int compactPlanImages (PlanImage* imgs, int n) noexcept
+{
+    int w = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        bool dup = false;
+        for (int j = 0; j < w; ++j)
+        {
+            const float dx = imgs[i].x - imgs[j].x;
+            const float dy = imgs[i].y - imgs[j].y;
+            if (dx * dx + dy * dy < 9.0e-4f) // 3 cm
+            {
+                if (imgs[i].order < imgs[j].order)
+                    imgs[j] = imgs[i];
+                dup = true;
+                break;
+            }
+        }
+        if (! dup)
+            imgs[w++] = imgs[i];
+    }
+    return w;
+}
+
+/** 2D piecewise-linear images, including the order-0 source. Returns 0 if unusable. */
+inline int collectPlanImages (PlanShape shape, float Lx, float Ly,
+                              float srcX, float srcY, float lisX, float lisY,
+                              int maxOrder, PlanImage* out, int maxOut) noexcept
+{
+    if (out == nullptr || maxOut <= 0)
+        return 0;
+    if (! usesPolygonalIsm (shape))
+        return 0;
+    if (! listenerInsideShape (shape, Lx, Ly, lisX, lisY)
+        || ! listenerInsideShape (shape, Lx, Ly, srcX, srcY))
+        return 0;
+
+    Wall walls[kMaxWalls];
+    const int nWalls = buildPlanWalls (shape, Lx, Ly, walls, kMaxWalls);
+    if (nWalls < 3)
+        return 0;
+
+    CollectCtx ctx;
+    ctx.walls = walls;
+    ctx.nWalls = nWalls;
+    ctx.maxOrder = maxOrder < 1 ? 1 : (maxOrder > kMaxIsmOrder ? kMaxIsmOrder : maxOrder);
+    ctx.lis = { lisX, lisY };
+    ctx.out = out;
+    ctx.maxOut = maxOut < kMaxPlanImages ? maxOut : kMaxPlanImages;
+    ctx.images[0] = { srcX, srcY };
+    collectDfs (ctx, 0, -1);
+    return compactPlanImages (out, ctx.count);
+}
+
+inline bool usesPolygonalIsm (PlanShape shape) noexcept
+{
+    return shape == PlanShape::fanHall
+        || shape == PlanShape::ellipse
+        || shape == PlanShape::horseshoe;
 }
 
 inline bool shapeExitT (PlanShape shape, float Lx, float Ly,
@@ -257,8 +534,6 @@ inline bool shapeExitT (PlanShape shape, float Lx, float Ly,
             horseshoePolyline (Lx, Ly, pts);
             if (rayPolyline (ox, oy, dx, dy, pts, 7, false, tShape))
                 return true;
-            // Escaped through the open proscenium — recede the image slightly
-            // so front-stage reflections are weaker / later than a closed box.
             tShape = tBox * kHorseshoeOpenScale;
             return tBox > kEps;
         }
@@ -267,7 +542,7 @@ inline bool shapeExitT (PlanShape shape, float Lx, float Ly,
     }
 }
 
-// Warp one image (ix,iy) in-place. Returns true if the tap was moved.
+// Legacy a2622b2 silhouette scale. Tests compare C1 against this.
 inline bool warpImageXY (PlanShape shape, float Lx, float Ly,
                          float lisX, float lisY,
                          float& ix, float& iy) noexcept
@@ -307,9 +582,7 @@ inline bool warpImageXY (PlanShape shape, float Lx, float Ly,
 
 inline bool usesShapeWarp (PlanShape shape) noexcept
 {
-    return shape == PlanShape::fanHall
-        || shape == PlanShape::ellipse
-        || shape == PlanShape::horseshoe;
+    return usesPolygonalIsm (shape);
 }
 
 } // namespace planGeo

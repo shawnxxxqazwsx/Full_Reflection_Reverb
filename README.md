@@ -113,7 +113,7 @@ cmake --build build-tests -j
 | Source / Listener XYZ | 2, 1.5, 1.6 / 4.5, 2.8, 1.6 m | 声源与听者；房间缩小后会钳回墙内 5 cm |
 | ISM order N | 3 | 2–5 |
 | **Size**（ROOM PLAN） | Studio Live ★ | 12 个鞋盒 + 8 个 Fan/Wrap 工厂预设，只写房间/坐标/β/RT60（Fan/Wrap 另设平面/天花绘制） |
-| Plan Shape / Ceiling Type | Shoe-box / Flat | Shape 会重建早期：鞋盒/走廊走精确格点；扇形/椭圆/马蹄是边界近似。天花仍只绘制 |
+| Plan Shape / Ceiling Type | Shoe-box / Flat | Shape 会重建早期：鞋盒/走廊走精确格点；扇形/椭圆/马蹄是折线墙镜像（近似）。天花仍只绘制 |
 | Wall β | 0.98 | 近镜面反射；六面默认跟它走 |
 | Wall Beta Left/Right/Front/Back/Floor/Ceiling | 0.98 | 每墙相对 trim（无编辑器旋钮，宿主可自动化） |
 | Air Absorption | 0.0012 /m | ISM 路径空气吸收强度（隐藏参数） |
@@ -127,7 +127,7 @@ cmake --build build-tests -j
 
 宿主自动化列表与插件 GUI 内的控件文字均为 **英文**（Room Width、ISM Order、Dry/Wet…），避免 VST3/AU 及部分 Mac 字体把中文显示成乱码。文档里仍可用中文产品名「全反射混响」。
 
-**Size 预设**（只改 `roomWidth/Depth/Height`、`src/lis XYZ`、`wallBeta`、`rt60`；鞋盒行另把 Shape 设为 Shoe-box/Corridor、天花 Flat。Fan/Wrap 行再写 `planShape` / `ceilingType`）。**不改** `ismOrder`、`randomizeIsm`（建议保持 On）、`earlyLateMix`、`dryWet`、`preDelay`、`hfDamping`、`outputGain`、`bypass`。近镜面组标 ★。`planShape` 会脏几何：Fan / Ellipse / Horseshoe 用边界近似改早期方向与时延；Vineyard / L / Polygon 仍是包围盒 + 诚实 tooltip。天花曲线仍不进 DSP。
+**Size 预设**（只改 `roomWidth/Depth/Height`、`src/lis XYZ`、`wallBeta`、`rt60`；鞋盒行另把 Shape 设为 Shoe-box/Corridor、天花 Flat。Fan/Wrap 行再写 `planShape` / `ceilingType`）。**不改** `ismOrder`、`randomizeIsm`（建议保持 On）、`earlyLateMix`、`dryWet`、`preDelay`、`hfDamping`、`outputGain`、`bypass`。近镜面组标 ★。`planShape` 会脏几何：Fan / Ellipse / Horseshoe 用折线墙镜像（C1，不是轮廓缩放）；Vineyard / L / Polygon 仍是包围盒 + 诚实 tooltip。天花曲线仍不进 DSP。
 
 **Fan/Wrap Size**（包围盒仍是房间尺寸；Fan / Ellipse 已有早期近似，Vineyard 仍是鞋盒格点）：
 
@@ -188,7 +188,7 @@ The hybrid split is intentional:
 - Frequency-dependent air: per-path one-pole (farther → darker, cutoff kept in 2.2–14 kHz) plus a mild LF \(\exp(-0.2\alpha r)\). `airAbsorption` (default 0.0012 /m) is host-automatable and hidden from the editor. \(\alpha=0\) bypasses the poles so Habets gains stay exact.
 - Stereo: ±8.75 cm ear offset (ITD + 1/r ILD). Source/listener are clamped 5 cm inside the box when the room shrinks.
 - Anti sweeping-echo: **non-cubic default 6×4×3 m** and **Randomized ISM** (deterministic position/delay jitter), toggle **default ON**.
-- Factory **Size** combo (ROOM PLAN): 12 shoe-box + 8 Fan/Wrap rows. Writes room / positions / `wallBeta` / `rt60`. Fan/Wrap also set `planShape` / `ceilingType`. **Geometry Phase 2:** Fan Hall / Ellipse / Horseshoe warp early-image XY onto a plan silhouette (stable approx, not optical-grade). Shoe-box / corridor stay on the exact Allen–Berkley lattice. Vineyard / L-Shape / Polygon stay bbox + honest tooltip. Ceiling stays visual-only.
+- Factory **Size** combo (ROOM PLAN): 12 shoe-box + 8 Fan/Wrap rows. Writes room / positions / `wallBeta` / `rt60`. Fan/Wrap also set `planShape` / `ceilingType`. **Geometry Phase 2 / C1:** Fan Hall / Ellipse / Horseshoe use piecewise-linear wall images in XY (plus shoe-box floor/ceiling). Shoe-box / corridor stay on the exact Allen–Berkley lattice. Vineyard / L-Shape / Polygon stay bbox + honest tooltip. Ceiling stays visual-only. Not optical-grade.
 
 ### Immersive buses (9.1.6 + Auro 13.1 + FOA)
 

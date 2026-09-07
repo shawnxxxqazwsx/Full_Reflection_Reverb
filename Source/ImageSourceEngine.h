@@ -50,7 +50,8 @@ struct IsmConfig
     bool  includeDirect = false;
     bool  applyMakeup = true; // plugin level; tests can disable for Habets gain check
     ImmersiveLayout immersive = ImmersiveLayout::stereo; // stereo process ignores this
-    PlanShape planShape = PlanShape::shoeBox; // shoeBox/corridor exact; fan/ellipse/horseshoe XY warp
+    PlanShape planShape = PlanShape::shoeBox; // shoeBox/corridor exact; fan/ellipse/horseshoe polygonal ISM
+    bool legacyPlanWarp = false; // tests only: a2622b2 XY scale instead of C1 walls
 };
 
 struct IsmTap
@@ -88,7 +89,7 @@ struct IsmBuildResult
 
 /** Allen–Berkley image source engine (early reflections only).
     Shoe-box / corridor stay on the exact lattice. Fan / ellipse / horseshoe
-    warp image XY onto a plan silhouette (approx, message-thread only). */
+    use piecewise-linear wall images in XY + shoe-box floor/ceiling (approx). */
 class ImageSourceEngine
 {
 public:

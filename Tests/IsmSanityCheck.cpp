@@ -1162,11 +1162,54 @@ int main()
         differsFromBox (fr::PlanShape::ellipse,   "ellipse ER ≠ shoe-box");
         differsFromBox (fr::PlanShape::horseshoe, "horseshoe ER ≠ shoe-box");
 
+        auto differsFromLegacy = [&] (fr::PlanShape shape, const char* name)
+        {
+            fr::IsmConfig poly = base;
+            poly.planShape = shape;
+            poly.legacyPlanWarp = false;
+            fr::IsmConfig scale = base;
+            scale.planShape = shape;
+            scale.legacyPlanWarp = true;
+            const auto a = fr::ImageSourceEngine::buildTaps (poly);
+            const auto b = fr::ImageSourceEngine::buildTaps (scale);
+            const ErStats sa = statsOf (a);
+            const ErStats sb = statsOf (b);
+            const float dMeanMs = std::abs (sa.meanDelay - sb.meanDelay) * 1000.f;
+            const float dDir = std::sqrt ((sa.meanDirX - sb.meanDirX) * (sa.meanDirX - sb.meanDirX)
+                                        + (sa.meanDirY - sb.meanDirY) * (sa.meanDirY - sb.meanDirY));
+            float maxDt = 0.f;
+            const int n = std::min (a.count, b.count);
+            for (int i = 0; i < n; ++i)
+                maxDt = std::max (maxDt, std::abs (a.taps[(size_t) i].delaySeconds
+                                                   - b.taps[(size_t) i].delaySeconds));
+            std::printf ("  %-22s  vs-scale Δmean %.3f ms  Δdir %.4f  taps %d vs %d\n",
+                         name, dMeanMs, dDir, a.count, b.count);
+            expectTrue (a.count > 4, name);
+            expectTrue (dMeanMs > 0.25f || dDir > 0.012f || maxDt > 0.00025f
+                        || a.count != b.count, name);
+        };
+
+        differsFromLegacy (fr::PlanShape::fanHall,   "fanHall C1 ≠ scale warp");
+        differsFromLegacy (fr::PlanShape::ellipse,   "ellipse C1 ≠ scale warp");
+        differsFromLegacy (fr::PlanShape::horseshoe, "horseshoe C1 ≠ scale warp");
+
+        {
+            fr::planGeo::PlanImage imgs[fr::planGeo::kMaxPlanImages];
+            const int n = fr::planGeo::collectPlanImages (fr::PlanShape::fanHall, 4.0f, 5.0f,
+                                                          1.0f, 1.0f, 2.0f, 3.0f,
+                                                          2, imgs, fr::planGeo::kMaxPlanImages);
+            int first = 0;
+            for (int i = 0; i < n; ++i)
+                if (imgs[i].order == 1)
+                    ++first;
+            expectTrue (n > 4 && first >= 2, "fan piecewise ISM yields first-order wall images");
+        }
+
         float wix = -1.0f, wiy = 1.0f;
         const bool moved = fr::planGeo::warpImageXY (fr::PlanShape::fanHall, 4.0f, 5.0f,
                                                      2.0f, 3.0f, wix, wiy);
         expectTrue (moved && (std::abs (wix + 1.0f) > 0.02f || std::abs (wiy - 1.0f) > 0.02f),
-                    "fan warp moves a first-order side image");
+                    "legacy fan scale warp still moves a side image");
 
         fr::IsmConfig foaFan = base;
         foaFan.planShape = fr::PlanShape::fanHall;

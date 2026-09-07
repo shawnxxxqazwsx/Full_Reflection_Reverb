@@ -35,7 +35,7 @@ namespace IDs
     inline constexpr const char* randomizeIsm  = "randomizeIsm";
     inline constexpr const char* bypass        = "bypass";
     inline constexpr const char* outputGain    = "outputGain";
-    // planShape is geometry-dirty (Fan / Ellipse / Horseshoe warp ER).
+    // planShape is geometry-dirty (Fan / Ellipse / Horseshoe piecewise wall ISM).
     // ceilingType stays drawing-only — do not add it to the dirty list.
     inline constexpr const char* planShape     = "planShape";
     inline constexpr const char* ceilingType   = "ceilingType";

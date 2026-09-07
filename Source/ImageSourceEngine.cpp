@@ -23,6 +23,69 @@ float dist3 (float x, float y, float z, float ox, float oy, float oz) noexcept
     return std::sqrt (dx * dx + dy * dy + dz * dz);
 }
 
+void pushTap (std::array<IsmTap, IsmBuildResult::kMaxTaps>& scratch, int& nTaps,
+              IsmTap tap) noexcept
+{
+    if (std::abs (tap.gainL) + std::abs (tap.gainR) < 1.0e-6f)
+        return;
+
+    if (nTaps < IsmBuildResult::kMaxTaps)
+    {
+        scratch[(size_t) nTaps] = tap;
+        ++nTaps;
+        return;
+    }
+
+    int weakest = 0;
+    float weakestE = scratch[0].gainL * scratch[0].gainL
+                     + scratch[0].gainR * scratch[0].gainR;
+    for (int i = 1; i < IsmBuildResult::kMaxTaps; ++i)
+    {
+        const float e = scratch[(size_t) i].gainL * scratch[(size_t) i].gainL
+                        + scratch[(size_t) i].gainR * scratch[(size_t) i].gainR;
+        if (e < weakestE)
+        {
+            weakestE = e;
+            weakest = i;
+        }
+    }
+    const float eNew = tap.gainL * tap.gainL + tap.gainR * tap.gainR;
+    if (eNew > weakestE)
+        scratch[(size_t) weakest] = tap;
+}
+
+void fillTapFromImage (IsmTap& tap, const IsmConfig& cfg,
+                       float ix, float iy, float iz,
+                       float earLx, float earRx,
+                       int order, float betaProd,
+                       float c, float fs, float inv4pi) noexcept
+{
+    const float rL = std::max (0.05f, dist3 (ix, iy, iz, earLx, cfg.lis.y, cfg.lis.z));
+    const float rR = std::max (0.05f, dist3 (ix, iy, iz, earRx, cfg.lis.y, cfg.lis.z));
+    const float alphaLf = 0.20f * cfg.airAbsorption;
+    const float airL = std::exp (-alphaLf * rL);
+    const float airR = std::exp (-alphaLf * rR);
+    tap.order = order;
+    tap.betaProd = betaProd;
+    tap.delaySeconds = 0.5f * (rL + rR) / c;
+    packLagrange3 (std::max (1.0f, (rL / c) * fs), tap.delayIntL, tap.hL);
+    packLagrange3 (std::max (1.0f, (rR / c) * fs), tap.delayIntR, tap.hR);
+    tap.airPoleL = airPoleFromDistance (rL, fs, cfg.airAbsorption);
+    tap.airPoleR = airPoleFromDistance (rR, fs, cfg.airAbsorption);
+    tap.gainL = betaProd * airL * inv4pi / rL;
+    tap.gainR = betaProd * airR * inv4pi / rR;
+    const float dx = ix - cfg.lis.x;
+    const float dy = iy - cfg.lis.y;
+    const float dz = iz - cfg.lis.z;
+    const float dn = std::sqrt (dx * dx + dy * dy + dz * dz);
+    if (dn > 1.0e-8f)
+    {
+        tap.dirX = dx / dn;
+        tap.dirY = dy / dn;
+        tap.dirZ = dz / dn;
+    }
+}
+
 } // namespace
 
 IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
@@ -66,6 +129,70 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     std::array<IsmTap, IsmBuildResult::kMaxTaps> scratch {};
     int nTaps = 0;
 
+    const bool tryPoly = planGeo::usesPolygonalIsm (cfg.planShape) && ! cfg.legacyPlanWarp;
+    bool usedPoly = false;
+
+    if (tryPoly)
+    {
+        planGeo::PlanImage imgs[planGeo::kMaxPlanImages];
+        const int n2d = planGeo::collectPlanImages (cfg.planShape, cfg.lx, cfg.ly,
+                                                    cfg.src.x, cfg.src.y,
+                                                    cfg.lis.x, cfg.lis.y,
+                                                    N, imgs, planGeo::kMaxPlanImages);
+        int reflected = 0;
+        for (int i = 0; i < n2d; ++i)
+            if (imgs[i].order > 0)
+                ++reflected;
+
+        if (reflected >= 3)
+        {
+            usedPoly = true;
+            for (int i = 0; i < n2d; ++i)
+            {
+                const auto& im = imgs[i];
+                for (int n = -N; n <= N; ++n)
+                {
+                    for (int r = 0; r <= 1; ++r)
+                    {
+                        const int hitsZ0 = std::abs (n - r);
+                        const int hitsZH = std::abs (n);
+                        const int order = im.order + hitsZ0 + hitsZH;
+                        if (order > N)
+                            continue;
+                        if (order == 0 && ! cfg.includeDirect)
+                            continue;
+
+                        float ix = im.x;
+                        float iy = im.y;
+                        float iz = (1 - 2 * r) * cfg.src.z + 2.0f * (float) n * cfg.lz;
+                        if (cfg.randomize)
+                        {
+                            const uint32_t h = hash6 (im.order, im.hits[0], im.hits[1],
+                                                      n, r, i, cfg.seed);
+                            ix += hashToSigned (h) * jitterM;
+                            iy += hashToSigned (hashU32 (h ^ 0x9e3779b9u)) * jitterM;
+                            iz += hashToSigned (hashU32 (h ^ 0x85ebca6bu)) * jitterM;
+                        }
+
+                        const float betaProd =
+                            std::pow (cfg.wallBeta[(int) WallFace::Left],   (float) im.hits[0])
+                          * std::pow (cfg.wallBeta[(int) WallFace::Right],  (float) im.hits[1])
+                          * std::pow (cfg.wallBeta[(int) WallFace::Front],  (float) im.hits[2])
+                          * std::pow (cfg.wallBeta[(int) WallFace::Back],   (float) im.hits[3])
+                          * std::pow (cfg.wallBeta[(int) WallFace::Floor],  (float) hitsZ0)
+                          * std::pow (cfg.wallBeta[(int) WallFace::Ceiling],(float) hitsZH);
+
+                        IsmTap tap;
+                        fillTapFromImage (tap, cfg, ix, iy, iz, earLx, earRx,
+                                          order, betaProd, c, fs, inv4pi);
+                        pushTap (scratch, nTaps, tap);
+                    }
+                }
+            }
+        }
+    }
+
+    if (! usedPoly)
     for (int l = -N; l <= N; ++l)
     {
         for (int m = -N; m <= N; ++m)
@@ -104,78 +231,22 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                                 iz += hashToSigned (hashU32 (h ^ 0x85ebca6bu)) * jitterM;
                             }
 
-                            // Geometry Phase 2: warp XY onto fan / ellipse / horseshoe.
-                            // shoeBox / corridor / vineyard / lShape / polygon are identity.
-                            if (planGeo::usesShapeWarp (cfg.planShape))
+                            // Tests only: a2622b2 silhouette scale. Plugin uses C1 walls.
+                            if (cfg.legacyPlanWarp && planGeo::usesShapeWarp (cfg.planShape))
                                 planGeo::warpImageXY (cfg.planShape, cfg.lx, cfg.ly,
                                                       cfg.lis.x, cfg.lis.y, ix, iy);
 
-                            const float rL = std::max (0.05f, dist3 (ix, iy, iz, earLx, cfg.lis.y, cfg.lis.z));
-                            const float rR = std::max (0.05f, dist3 (ix, iy, iz, earRx, cfg.lis.y, cfg.lis.z));
-
-                            // Habets / Allen–Berkley per-wall product (face β^hits).
                             const float betaProd = std::pow (cfg.wallBeta[(int) WallFace::Left],     (float) hitsX0)
                                                  * std::pow (cfg.wallBeta[(int) WallFace::Right],    (float) hitsXL)
                                                  * std::pow (cfg.wallBeta[(int) WallFace::Front],    (float) hitsY0)
                                                  * std::pow (cfg.wallBeta[(int) WallFace::Back],     (float) hitsYW)
                                                  * std::pow (cfg.wallBeta[(int) WallFace::Floor],    (float) hitsZ0)
                                                  * std::pow (cfg.wallBeta[(int) WallFace::Ceiling],  (float) hitsZH);
-                            // Mild LF residual (replacement for broadband e^{-α r}); HF via per-path one-pole.
-                            const float alphaLf = 0.20f * cfg.airAbsorption;
-                            const float airL = std::exp (-alphaLf * rL);
-                            const float airR = std::exp (-alphaLf * rR);
 
                             IsmTap tap;
-                            tap.order = order;
-                            tap.betaProd = betaProd;
-                            tap.delaySeconds = 0.5f * (rL + rR) / c;
-                            packLagrange3 (std::max (1.0f, (rL / c) * fs), tap.delayIntL, tap.hL);
-                            packLagrange3 (std::max (1.0f, (rR / c) * fs), tap.delayIntR, tap.hR);
-                            tap.airPoleL = airPoleFromDistance (rL, fs, cfg.airAbsorption);
-                            tap.airPoleR = airPoleFromDistance (rR, fs, cfg.airAbsorption);
-                            tap.gainL = betaProd * airL * inv4pi / rL;
-                            tap.gainR = betaProd * airR * inv4pi / rR;
-                            {
-                                const float dx = ix - cfg.lis.x;
-                                const float dy = iy - cfg.lis.y;
-                                const float dz = iz - cfg.lis.z;
-                                const float dn = std::sqrt (dx * dx + dy * dy + dz * dz);
-                                if (dn > 1.0e-8f)
-                                {
-                                    tap.dirX = dx / dn;
-                                    tap.dirY = dy / dn;
-                                    tap.dirZ = dz / dn;
-                                }
-                            }
-
-                            if (std::abs (tap.gainL) + std::abs (tap.gainR) < 1.0e-6f)
-                                continue;
-
-                            if (nTaps < IsmBuildResult::kMaxTaps)
-                            {
-                                scratch[(size_t) nTaps] = tap;
-                                ++nTaps;
-                            }
-                            else
-                            {
-                                int weakest = 0;
-                                float weakestE = scratch[0].gainL * scratch[0].gainL
-                                                 + scratch[0].gainR * scratch[0].gainR;
-                                for (int i = 1; i < IsmBuildResult::kMaxTaps; ++i)
-                                {
-                                    const float e = scratch[(size_t) i].gainL * scratch[(size_t) i].gainL
-                                                    + scratch[(size_t) i].gainR * scratch[(size_t) i].gainR;
-                                    if (e < weakestE)
-                                    {
-                                        weakestE = e;
-                                        weakest = i;
-                                    }
-                                }
-
-                                const float eNew = tap.gainL * tap.gainL + tap.gainR * tap.gainR;
-                                if (eNew > weakestE)
-                                    scratch[(size_t) weakest] = tap;
-                            }
+                            fillTapFromImage (tap, cfg, ix, iy, iz, earLx, earRx,
+                                              order, betaProd, c, fs, inv4pi);
+                            pushTap (scratch, nTaps, tap);
                         }
                     }
                 }

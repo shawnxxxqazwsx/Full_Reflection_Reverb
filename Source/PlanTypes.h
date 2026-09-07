@@ -3,7 +3,8 @@
 namespace fr {
 
 /** Plan silhouette. Shoe-box / corridor keep the exact Allen–Berkley lattice.
-    Fan / ellipse / horseshoe warp image XY (approx). Vineyard / L / polygon stay bbox. */
+    Fan / ellipse / horseshoe use piecewise-linear wall images (approx).
+    Vineyard / L / polygon stay bbox. */
 enum class PlanShape : int
 {
     shoeBox = 0,
@@ -77,11 +78,11 @@ inline const char* planHonestyTooltip (PlanShape s) noexcept
         case PlanShape::corridor:
             return "Corridor — rectangular bounds; early reflections use the exact shoe-box lattice.";
         case PlanShape::fanHall:
-            return "Fan Hall — early reflections approximate the flared side walls (not optical-grade).";
+            return "Fan Hall — early reflections use piecewise-linear wall images (approx, not optical-grade).";
         case PlanShape::ellipse:
-            return "Ellipse — early reflections approximate the elliptical boundary (not optical-grade).";
+            return "Ellipse — early reflections use a 16-segment wall image (approx, not optical-grade).";
         case PlanShape::horseshoe:
-            return "Horseshoe — early reflections approximate the closed U and open proscenium (not optical-grade).";
+            return "Horseshoe — early reflections use a U-wall image + open proscenium (approx, not optical-grade).";
         case PlanShape::vineyard:
         case PlanShape::lShape:
         case PlanShape::polygon:

@@ -2,14 +2,14 @@
 
 ## 1.2.0 — v2.3-strict-r3 editor + Immersive 9.1.6 + Geometry Phase 2
 
-### Geometry Phase 2 — non-shoe-box early reflections
+### Geometry Phase 2 / C1 — piecewise-linear wall images
 
 - `planShape` is now geometry-dirty. Rebuild stays on the message thread; `processBlock` still allocates nothing
-- **Fan Hall / Ellipse / Horseshoe:** keep the Allen–Berkley lattice, then scale listener→image XY by `tShape / tBbox` so delays and directions leave the box. Approximation — not optical TIR / true curved-wall physics
+- **Fan Hall / Ellipse / Horseshoe:** 2D piecewise-linear wall image sources (visibility-traced sequences) + shoe-box floor/ceiling. Replaces the a2622b2 listener→image XY scale. Approximation — not optical TIR
 - **Shoe-box / Corridor:** exact existing lattice (bit-identical times)
 - **Vineyard / L-Shape / Polygon:** bbox ER + honest tooltip (mesh later)
 - Ceiling type stays drawing-only
-- Tests: shape switch changes energy-weighted ER delay/direction; shoe-box / Habets regressions unchanged
+- Tests: distinguishable vs shoe-box **and** vs the old scale warp; Habets / shoe-box regressions unchanged
 
 UI Phase 1 (drawing + presets), immersive buses, and Geometry Phase 2. Stereo listening from 1.1.0 is unchanged.
 
