@@ -7,6 +7,7 @@
 
 /** Side-view roof glyph. Height brace writes `roomHeight`; ceiling type is drawing only. */
 class ElevationComponent final : public juce::Component,
+                                 public juce::SettableTooltipClient,
                                  private juce::AudioProcessorValueTreeState::Listener
 {
 public:

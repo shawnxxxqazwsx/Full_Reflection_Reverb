@@ -125,7 +125,7 @@ RoomPlanComponent::Hit RoomPlanComponent::hitTest (juce::Point<float> p) const
     return Hit::none;
 }
 
-void RoomPlanComponent::applyCursor (Hit h) const
+void RoomPlanComponent::applyCursor (Hit h)
 {
     switch (h)
     {

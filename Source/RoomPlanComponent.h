@@ -7,6 +7,7 @@
 
 /** Top-down room plan. S/L and W/D handles write existing APVTS IDs in bounding-box metres. */
 class RoomPlanComponent final : public juce::Component,
+                                public juce::SettableTooltipClient,
                                 private juce::AudioProcessorValueTreeState::Listener
 {
 public:
@@ -67,7 +68,7 @@ private:
     void writeMetres (const char* id, float metres);
     void endWrites();
     Hit hitTest (juce::Point<float> p) const;
-    void applyCursor (Hit) const;
+    void applyCursor (Hit);
 
     FullReflectionReverbProcessor& proc_;
     Hit hit_ { Hit::none };
