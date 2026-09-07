@@ -33,14 +33,20 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     auto floatParam = [] (const char* id, const juce::String& name,
                           float minV, float maxV, float def,
                           const juce::String& suffix,
-                          float skew = 1.0f)
+                          float skew = 1.0f,
+                          int decimals = 2)
     {
         NormalisableRange<float> range (minV, maxV);
         if (std::abs (skew - 1.0f) > 1.0e-4f)
             range.skew = skew;
+        const auto attrs = AudioParameterFloatAttributes()
+            .withLabel (suffix)
+            .withStringFromValueFunction ([decimals] (float v, int)
+                                          { return juce::String (v, decimals); })
+            .withValueFromStringFunction ([] (const String& s)
+                                          { return s.getFloatValue(); });
         return std::make_unique<AudioParameterFloat> (
-            ParameterID { id, 1 }, name, range, def,
-            AudioParameterFloatAttributes().withLabel (suffix));
+            ParameterID { id, 1 }, name, range, def, attrs);
     };
 
     p.push_back (floatParam (IDs::roomWidth,  "Room Width / 房间宽",  2.0f, 20.0f, 6.0f, "m"));
@@ -57,13 +63,13 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     p.push_back (std::make_unique<AudioParameterInt> (
         ParameterID { IDs::ismOrder, 1 }, "ISM Order / 反射阶数", 2, 5, 3));
 
-    p.push_back (floatParam (IDs::wallBeta, "Wall Beta / 墙面反射率", 0.80f, 0.995f, 0.98f, "", 0.45f));
-    p.push_back (floatParam (IDs::rt60, "RT60", 0.30f, 8.0f, 2.50f, "s", 0.55f));
-    p.push_back (floatParam (IDs::earlyLateMix, "Early/Late Mix / 早后期比", 0.0f, 1.0f, 0.42f, ""));
-    p.push_back (floatParam (IDs::dryWet, "Dry/Wet / 干湿比", 0.0f, 1.0f, 0.30f, ""));
-    p.push_back (floatParam (IDs::preDelay, "Pre-Delay / 预延迟", 0.0f, 100.0f, 8.0f, "ms"));
-    p.push_back (floatParam (IDs::hfDamping, "HF Damping / 高频阻尼", 0.0f, 1.0f, 0.35f, ""));
-    p.push_back (floatParam (IDs::outputGain, "Output Gain / 输出增益", -24.0f, 12.0f, 0.0f, "dB"));
+    p.push_back (floatParam (IDs::wallBeta, "Wall Beta / 墙面反射率", 0.80f, 0.995f, 0.98f, "", 0.45f, 3));
+    p.push_back (floatParam (IDs::rt60, "RT60", 0.30f, 8.0f, 2.50f, "s", 0.55f, 2));
+    p.push_back (floatParam (IDs::earlyLateMix, "Early/Late Mix / 早后期比", 0.0f, 1.0f, 0.42f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::dryWet, "Dry/Wet / 干湿比", 0.0f, 1.0f, 0.30f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::preDelay, "Pre-Delay / 预延迟", 0.0f, 100.0f, 8.0f, "ms", 1.0f, 1));
+    p.push_back (floatParam (IDs::hfDamping, "HF Damping / 高频阻尼", 0.0f, 1.0f, 0.35f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::outputGain, "Output Gain / 输出增益", -24.0f, 12.0f, 0.0f, "dB", 1.0f, 1));
 
     p.push_back (std::make_unique<AudioParameterBool> (
         ParameterID { IDs::randomizeIsm, 1 }, "Randomize ISM / 随机化镜像", true));

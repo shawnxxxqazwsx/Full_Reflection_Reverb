@@ -31,7 +31,7 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attach;
 
         void setup (FullReflectionReverbProcessor& proc, const juce::String& id,
-                    const juce::String& name, Look& lf);
+                    const juce::String& name, Look& lf, int decimals = 2);
     };
 
     FullReflectionReverbProcessor& proc_;

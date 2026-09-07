@@ -10,10 +10,47 @@ namespace
     const juce::Colour kText    { 0xffece6da };
     const juce::Colour kMuted   { 0xff8b93a4 };
     const juce::Colour kLine    { 0xff323a48 };
+
+    juce::Font uiFont (float height, bool bold = false)
+    {
+        static juce::String face;
+        static bool resolved = false;
+        if (! resolved)
+        {
+            const juce::StringArray preferred {
+                "PingFang SC", "Hiragino Sans GB", "Heiti SC",
+                "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK",
+                "Noto Sans SC", "Source Han Sans SC", "WenQuanYi Micro Hei"
+            };
+            const juce::String probe (juce::CharPointer_UTF8 ("混响"));
+            for (const auto& name : preferred)
+            {
+                const juce::Font trial { juce::FontOptions (name, 16.0f, 0) };
+                if (trial.getStringWidthFloat (probe) > 18.0f)
+                {
+                    face = name;
+                    break;
+                }
+            }
+            resolved = true;
+        }
+
+        juce::FontOptions opt (height);
+        if (face.isNotEmpty())
+            opt = juce::FontOptions (face, height, 0);
+        auto f = juce::Font (opt);
+        if (bold)
+            f = f.boldened();
+        return f;
+    }
 }
 
 FullReflectionReverbEditor::Look::Look()
 {
+    const auto probe = uiFont (16.0f);
+    if (probe.getTypefaceName().isNotEmpty())
+        setDefaultSansSerifTypefaceName (probe.getTypefaceName());
+
     setColour (juce::ResizableWindow::backgroundColourId, kBg);
     setColour (juce::Slider::textBoxTextColourId, kText);
     setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff12161d));
@@ -71,26 +108,27 @@ void FullReflectionReverbEditor::Look::drawToggleButton (juce::Graphics& g, juce
     g.setColour (on ? kGold : kLine);
     g.drawRoundedRectangle (r, 6.0f, 1.2f);
     g.setColour (on ? kText : kMuted);
-    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+    g.setFont (uiFont (13.0f, true));
     g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (6, 0),
                       juce::Justification::centred, 1);
 }
 
 juce::Font FullReflectionReverbEditor::Look::getTextButtonFont (juce::TextButton&, int)
 {
-    return juce::Font { juce::FontOptions (13.0f) };
+    return uiFont (13.0f);
 }
 
 juce::Font FullReflectionReverbEditor::Look::getLabelFont (juce::Label&)
 {
-    return juce::Font { juce::FontOptions (11.5f) };
+    return uiFont (11.5f);
 }
 
 void FullReflectionReverbEditor::Knob::setup (FullReflectionReverbProcessor& proc, const juce::String& id,
-                                              const juce::String& name, Look& lf)
+                                              const juce::String& name, Look& lf, int decimals)
 {
     slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 16);
+    slider.setNumDecimalPlacesToDisplay (decimals);
     slider.setName (id);
     slider.setLookAndFeel (&lf);
     title.setText (name, juce::dontSendNotification);
@@ -106,30 +144,30 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
     setSize (900, 560);
     setResizable (false, false);
 
-    auto add = [this] (Knob& k, const char* id, const juce::String& name)
+    auto add = [this] (Knob& k, const char* id, const juce::String& name, int decimals = 2)
     {
-        k.setup (proc_, id, name, look_);
+        k.setup (proc_, id, name, look_, decimals);
         addAndMakeVisible (k.slider);
         addAndMakeVisible (k.title);
     };
 
-    add (roomW_, IDs::roomWidth,  "宽 W");
-    add (roomD_, IDs::roomDepth,  "深 D");
-    add (roomH_, IDs::roomHeight, "高 H");
-    add (srcX_,  IDs::srcX, "声源 X");
-    add (srcY_,  IDs::srcY, "声源 Y");
-    add (srcZ_,  IDs::srcZ, "声源 Z");
-    add (lisX_,  IDs::lisX, "听者 X");
-    add (lisY_,  IDs::lisY, "听者 Y");
-    add (lisZ_,  IDs::lisZ, "听者 Z");
-    add (order_, IDs::ismOrder, "阶数 N");
-    add (beta_,  IDs::wallBeta, "β 反射");
-    add (rt60_,  IDs::rt60, "RT60");
-    add (mix_,   IDs::earlyLateMix, "早/后");
-    add (dryWet_, IDs::dryWet, "干/湿");
-    add (preDelay_, IDs::preDelay, "预延迟");
-    add (hfDamp_, IDs::hfDamping, "高频阻尼");
-    add (outGain_, IDs::outputGain, "输出");
+    add (roomW_, IDs::roomWidth,  "宽 W", 2);
+    add (roomD_, IDs::roomDepth,  "深 D", 2);
+    add (roomH_, IDs::roomHeight, "高 H", 2);
+    add (srcX_,  IDs::srcX, "声源 X", 2);
+    add (srcY_,  IDs::srcY, "声源 Y", 2);
+    add (srcZ_,  IDs::srcZ, "声源 Z", 2);
+    add (lisX_,  IDs::lisX, "听者 X", 2);
+    add (lisY_,  IDs::lisY, "听者 Y", 2);
+    add (lisZ_,  IDs::lisZ, "听者 Z", 2);
+    add (order_, IDs::ismOrder, "阶数 N", 0);
+    add (beta_,  IDs::wallBeta, "β 反射", 3);
+    add (rt60_,  IDs::rt60, "RT60", 2);
+    add (mix_,   IDs::earlyLateMix, "早/后", 2);
+    add (dryWet_, IDs::dryWet, "干/湿", 2);
+    add (preDelay_, IDs::preDelay, "预延迟", 1);
+    add (hfDamp_, IDs::hfDamping, "高频阻尼", 2);
+    add (outGain_, IDs::outputGain, "输出", 1);
 
     randomize_.setLookAndFeel (&look_);
     bypass_.setLookAndFeel (&look_);
@@ -153,15 +191,15 @@ void FullReflectionReverbEditor::paint (juce::Graphics& g)
     g.fillRect (0, 72, getWidth(), 2);
 
     g.setColour (kText);
-    g.setFont (juce::FontOptions (26.0f, juce::Font::bold));
+    g.setFont (uiFont (26.0f, true));
     g.drawText ("全反射混响", 22, 10, 360, 30, juce::Justification::centredLeft);
 
     g.setColour (kGold);
-    g.setFont (juce::FontOptions (14.0f));
+    g.setFont (uiFont (14.0f));
     g.drawText ("Full Reflection Reverb", 22, 38, 360, 22, juce::Justification::centredLeft);
 
     g.setColour (kMuted);
-    g.setFont (juce::FontOptions (12.0f));
+    g.setFont (uiFont (12.0f));
     g.drawFittedText ("Early Allen–Berkley ISM  +  Late Jot FDN\n"
                       "Near-specular shoe-box  ·  β → 1  ·  not optical TIR",
                       getWidth() - 430, 12, 410, 50, juce::Justification::centredRight, 2);
@@ -173,7 +211,7 @@ void FullReflectionReverbEditor::paint (juce::Graphics& g)
         gg.setColour (kLine);
         gg.drawRoundedRectangle (r.toFloat(), 10.0f, 1.0f);
         gg.setColour (kGold);
-        gg.setFont (juce::FontOptions (13.5f, juce::Font::bold));
+        gg.setFont (uiFont (13.5f, true));
         gg.drawText (title, r.removeFromTop (28).reduced (14, 0), juce::Justification::centredLeft);
     };
 
