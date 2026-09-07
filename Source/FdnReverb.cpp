@@ -36,7 +36,7 @@ void FdnReverb::prepare (double sampleRate)
     // The old (i&1) / ((i+3)&1) pair was outR ≈ -outL, so Mid cancelled.
     // Target Pearson ~0.80: ρ = (m² − s²) / (m² + s²) with unit-RMS side.
     constexpr float kMidW = 0.24f;
-    constexpr float kSideW = 0.08f;
+    constexpr float kSideW = 0.10f;
     float side[kLines];
     float sideE = 0.0f;
     for (int i = 0; i < kLines; ++i)
