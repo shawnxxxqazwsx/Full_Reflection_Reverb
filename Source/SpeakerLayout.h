@@ -14,10 +14,42 @@ enum class ImmersiveLayout : int
     atmos916,   // Dolby Atmos 9.1.6 (JUCE create9point1point6)
     itu916,     // ITU 9.1.6 (JUCE create9point1point6ITU) — same count, different bed
     auro131,    // Auro-3D 13.1 (7.1 + 5 height + VOG). JUCE has no named factory.
-    foa         // First-order Ambisonics, ACN / SN3D (JUCE ambisonic(1))
+    foa,        // First-order Ambisonics, ACN / SN3D (JUCE ambisonic(1))
+    hoa2,       // Second-order, 9 channels (JUCE ambisonic(2))
+    hoa3        // Third-order, 16 channels (JUCE ambisonic(3))
 };
 
-inline constexpr int kFoaChannels = 4; // W Y Z X
+inline constexpr int kFoaChannels = 4;  // W Y Z X
+inline constexpr int kHoa2Channels = 9;
+inline constexpr int kHoa3Channels = 16;
+inline constexpr int kMaxHoaChannels = 16;
+
+inline int hoaChannelCount (ImmersiveLayout kind) noexcept
+{
+    switch (kind)
+    {
+        case ImmersiveLayout::foa:  return kFoaChannels;
+        case ImmersiveLayout::hoa2: return kHoa2Channels;
+        case ImmersiveLayout::hoa3: return kHoa3Channels;
+        default:                    return 0;
+    }
+}
+
+inline int hoaOrderOf (ImmersiveLayout kind) noexcept
+{
+    switch (kind)
+    {
+        case ImmersiveLayout::foa:  return 1;
+        case ImmersiveLayout::hoa2: return 2;
+        case ImmersiveLayout::hoa3: return 3;
+        default:                    return 0;
+    }
+}
+
+inline bool isAmbisonicKind (ImmersiveLayout kind) noexcept
+{
+    return hoaOrderOf (kind) >= 1;
+}
 
 enum class SpkRole : int
 {
@@ -181,6 +213,8 @@ inline SpeakerLayout layoutFor (ImmersiveLayout kind) noexcept
         case ImmersiveLayout::itu916:   return makeItu916();
         case ImmersiveLayout::auro131:  return makeAuro131();
         case ImmersiveLayout::foa:
+        case ImmersiveLayout::hoa2:
+        case ImmersiveLayout::hoa3:
         case ImmersiveLayout::stereo:
         default:                       return {};
     }
@@ -205,6 +239,94 @@ inline void encodeFoaAcnSn3d (float dx, float dy, float dz, float wyxz[4]) noexc
     wyxz[1] = ay;
     wyxz[2] = az;
     wyxz[3] = ax;
+}
+
+/** ACN / SN3D up to 3rd order. Channel count = (order+1)². Room axes as encodeFoa. */
+inline void encodeHoaAcnSn3d (int order, float dx, float dy, float dz, float* out) noexcept
+{
+    const int nCh = order <= 0 ? 1 : (order > 3 ? 16 : (order + 1) * (order + 1));
+    for (int i = 0; i < nCh; ++i)
+        out[i] = 0.0f;
+    out[0] = 1.0f;
+    if (order < 1)
+        return;
+
+    const float n = std::sqrt (dx * dx + dy * dy + dz * dz);
+    if (n < 1.0e-8f)
+        return;
+    dx /= n;
+    dy /= n;
+    dz /= n;
+    const float x = -dy; // front
+    const float y = -dx; // left
+    const float z =  dz;
+    out[1] = y;
+    out[2] = z;
+    out[3] = x;
+    if (order < 2)
+        return;
+
+    const float x2 = x * x, y2 = y * y, z2 = z * z;
+    const float s3 = std::sqrt (3.0f);
+    out[4] = s3 * x * y;
+    out[5] = s3 * y * z;
+    out[6] = 0.5f * (3.0f * z2 - 1.0f);
+    out[7] = s3 * x * z;
+    out[8] = 0.5f * s3 * (x2 - y2);
+    if (order < 3)
+        return;
+
+    const float s38 = std::sqrt (3.0f / 8.0f);
+    const float s58 = std::sqrt (5.0f / 8.0f);
+    const float s15 = std::sqrt (15.0f);
+    const float s154 = 0.5f * s15;
+    out[9]  = s58 * y * (3.0f * x2 - y2);
+    out[10] = s15 * x * y * z;
+    out[11] = s38 * y * (5.0f * z2 - 1.0f);
+    out[12] = 0.5f * z * (5.0f * z2 - 3.0f);
+    out[13] = s38 * x * (5.0f * z2 - 1.0f);
+    out[14] = s154 * z * (x2 - y2);
+    out[15] = s58 * x * (x2 - 3.0f * y2);
+}
+
+/** 16 FDN lines → HOA (row-major: ACN * 16). FOA decode stays fillFdnDecodeFoa. */
+inline void fillFdnDecodeHoa (int order, float* w) noexcept
+{
+    constexpr int N = 16;
+    const int C = order <= 1 ? 4 : (order == 2 ? 9 : 16);
+    for (int i = 0; i < C * N; ++i)
+        w[i] = 0.0f;
+
+    const float azEl[N][2] = {
+        {   0.0f,  0.0f }, {  45.0f,  0.0f }, {  90.0f,  0.0f }, { 135.0f,  0.0f },
+        { 180.0f,  0.0f }, { -135.0f, 0.0f }, { -90.0f,  0.0f }, { -45.0f,  0.0f },
+        {  30.0f, 35.0f }, { -30.0f, 35.0f }, { 150.0f, 35.0f }, { -150.0f, 35.0f },
+        {   0.0f,-25.0f }, { 180.0f,-25.0f }, {  90.0f, 55.0f }, { -90.0f, 55.0f }
+    };
+
+    for (int line = 0; line < N; ++line)
+    {
+        float rx, ry, rz;
+        azElToRoomDir (azEl[line][0], azEl[line][1], rx, ry, rz);
+        float hoa[16];
+        encodeHoaAcnSn3d (order, rx, ry, rz, hoa);
+        for (int ch = 0; ch < C; ++ch)
+            w[ch * N + line] += hoa[ch];
+    }
+
+    for (int ch = 0; ch < C; ++ch)
+    {
+        float e = 0.0f;
+        for (int line = 0; line < N; ++line)
+            e += w[ch * N + line] * w[ch * N + line];
+        const float target = (ch == 0) ? 0.28f
+                           : (ch < 4)  ? 0.16f
+                           : (ch < 9)  ? 0.10f
+                           :             0.070f;
+        const float s = (e > 1.0e-12f) ? target / std::sqrt (e) : 0.0f;
+        for (int line = 0; line < N; ++line)
+            w[ch * N + line] *= s;
+    }
 }
 
 /** 16 FDN lines → FOA (row-major: ACN * 16). Each line is a virtual source on a sphere. */

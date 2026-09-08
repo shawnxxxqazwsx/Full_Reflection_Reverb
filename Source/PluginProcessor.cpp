@@ -358,14 +358,53 @@ namespace
             || s.getAmbisonicOrder() == 1;
     }
 
-    void fillFoaHostMap (const juce::AudioChannelSet& set, std::array<int, fr::kMaxSpeakers>& host)
+    bool isHoa2 (const juce::AudioChannelSet& s)
+    {
+        return s == juce::AudioChannelSet::ambisonic (2)
+            || s.getAmbisonicOrder() == 2;
+    }
+
+    bool isHoa3 (const juce::AudioChannelSet& s)
+    {
+        return s == juce::AudioChannelSet::ambisonic (3)
+            || s.getAmbisonicOrder() == 3;
+    }
+
+    bool isAmbisonicBus (const juce::AudioChannelSet& s)
+    {
+        return isFoa (s) || isHoa2 (s) || isHoa3 (s);
+    }
+
+    bool isAmbisonicAcnAboveW (juce::AudioChannelSet::ChannelType t)
+    {
+        using CT = juce::AudioChannelSet::ChannelType;
+        switch (t)
+        {
+            case CT::ambisonicACN1:  case CT::ambisonicACN2:  case CT::ambisonicACN3:
+            case CT::ambisonicACN4:  case CT::ambisonicACN5:  case CT::ambisonicACN6:
+            case CT::ambisonicACN7:  case CT::ambisonicACN8:  case CT::ambisonicACN9:
+            case CT::ambisonicACN10: case CT::ambisonicACN11: case CT::ambisonicACN12:
+            case CT::ambisonicACN13: case CT::ambisonicACN14: case CT::ambisonicACN15:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    void fillHoaHostMap (const juce::AudioChannelSet& set, int nCh,
+                         std::array<int, fr::kMaxSpeakers>& host)
     {
         using CT = juce::AudioChannelSet::ChannelType;
         host.fill (-1);
-        const CT acn[fr::kFoaChannels] = {
-            CT::ambisonicACN0, CT::ambisonicACN1, CT::ambisonicACN2, CT::ambisonicACN3
+        // ACN types are not a contiguous enum (gap at topSide L/R). List them explicitly.
+        const CT acn[fr::kMaxHoaChannels] = {
+            CT::ambisonicACN0,  CT::ambisonicACN1,  CT::ambisonicACN2,  CT::ambisonicACN3,
+            CT::ambisonicACN4,  CT::ambisonicACN5,  CT::ambisonicACN6,  CT::ambisonicACN7,
+            CT::ambisonicACN8,  CT::ambisonicACN9,  CT::ambisonicACN10, CT::ambisonicACN11,
+            CT::ambisonicACN12, CT::ambisonicACN13, CT::ambisonicACN14, CT::ambisonicACN15
         };
-        for (int i = 0; i < fr::kFoaChannels; ++i)
+        const int n = juce::jlimit (0, fr::kMaxHoaChannels, nCh);
+        for (int i = 0; i < n; ++i)
         {
             int idx = channelIndexOf (set, acn[i]);
             host[(size_t) i] = idx >= 0 ? idx : i;
@@ -380,6 +419,11 @@ namespace
             return fr::ImmersiveLayout::atmos916;
         if (isAuro131 (out))
             return fr::ImmersiveLayout::auro131;
+        // HOA3 is also 16 channels — only match public ambisonic(3), never 9.1.6.
+        if (isHoa3 (out))
+            return fr::ImmersiveLayout::hoa3;
+        if (isHoa2 (out))
+            return fr::ImmersiveLayout::hoa2;
         if (isFoa (out))
             return fr::ImmersiveLayout::foa;
         return fr::ImmersiveLayout::stereo;
@@ -394,7 +438,7 @@ bool FullReflectionReverbProcessor::isBusesLayoutSupported (const BusesLayout& l
     if (out == juce::AudioChannelSet::stereo())
         return in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo();
 
-    if (isNineOneSix (out) || isAuro131 (out) || isFoa (out))
+    if (isNineOneSix (out) || isAuro131 (out) || isAmbisonicBus (out))
         return in == out
             || in == juce::AudioChannelSet::stereo()
             || in == juce::AudioChannelSet::mono();
@@ -437,7 +481,19 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
         fdn_.setSurroundDecode (w, fr::kFoaChannels);
         layoutCount_ = fr::kFoaChannels;
         lfeIndex_ = -1;
-        fillFoaHostMap (out, hostMap_);
+        fillHoaHostMap (out, fr::kFoaChannels, hostMap_);
+    }
+    else if (immersiveKind_ == fr::ImmersiveLayout::hoa2
+             || immersiveKind_ == fr::ImmersiveLayout::hoa3)
+    {
+        const int order = fr::hoaOrderOf (immersiveKind_);
+        const int nCh = fr::hoaChannelCount (immersiveKind_);
+        float w[fr::kMaxHoaChannels * fr::FdnReverb::kLines];
+        fr::fillFdnDecodeHoa (order, w);
+        fdn_.setSurroundDecode (w, nCh);
+        layoutCount_ = nCh;
+        lfeIndex_ = -1;
+        fillHoaHostMap (out, nCh, hostMap_);
     }
     else
     {
@@ -466,9 +522,7 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
             inMixW_[(size_t) i] = 0.40f;
         else if (t == juce::AudioChannelSet::ambisonicACN0)
             inMixW_[(size_t) i] = 1.0f;
-        else if (t == juce::AudioChannelSet::ambisonicACN1
-                 || t == juce::AudioChannelSet::ambisonicACN2
-                 || t == juce::AudioChannelSet::ambisonicACN3)
+        else if (isAmbisonicAcnAboveW (t))
             inMixW_[(size_t) i] = 0.0f;
         else
             inMixW_[(size_t) i] = 0.50f;
@@ -480,7 +534,7 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
         if (in.size() > 1)
             inMixW_[1] = 0.5f;
     }
-    else if (isFoa (in))
+    else if (isAmbisonicBus (in))
     {
         inMixW_.fill (0.0f);
         const int wCh = channelIndexOf (in, juce::AudioChannelSet::ambisonicACN0);
@@ -531,7 +585,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
 
         for (int i = 0; i < m; ++i)
         {
-            if (immersiveKind_ == fr::ImmersiveLayout::foa)
+            if (fr::isAmbisonicKind (immersiveKind_))
             {
                 inScratch_[(size_t) i] += 0.16f * earlyN_[0][(size_t) i]; // W only
             }

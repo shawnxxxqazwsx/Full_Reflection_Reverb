@@ -1123,6 +1123,203 @@ int main()
         expectTrue (sE > 0.0f, "stereo process() still has early energy after FOA tables");
     }
 
+    // E1: HOA2 / HOA3 ACN/SN3D. Stereo, FOA, 9.1.6, and Auro stay on their own paths.
+    {
+        float foaF[4] {}, hoa1F[16] {};
+        fr::encodeFoaAcnSn3d (0.0f, -1.0f, 0.0f, foaF);
+        fr::encodeHoaAcnSn3d (1, 0.0f, -1.0f, 0.0f, hoa1F);
+        expectTrue (std::abs (hoa1F[0] - foaF[0]) < 1.0e-6f
+                    && std::abs (hoa1F[1] - foaF[1]) < 1.0e-6f
+                    && std::abs (hoa1F[2] - foaF[2]) < 1.0e-6f
+                    && std::abs (hoa1F[3] - foaF[3]) < 1.0e-6f,
+                    "HOA order-1 matches FOA W Y Z X");
+
+        float front[16] {}, left[16] {}, up[16] {};
+        fr::encodeHoaAcnSn3d (3, 0.0f, -1.0f, 0.0f, front); // room front = −Y
+        fr::encodeHoaAcnSn3d (3, -1.0f, 0.0f, 0.0f, left);
+        fr::encodeHoaAcnSn3d (3, 0.0f, 0.0f, 1.0f, up);
+        auto eN = [] (const float* a, int n)
+        {
+            float e = 0.0f;
+            for (int i = 0; i < n; ++i)
+                e += a[i] * a[i];
+            return e;
+        };
+        expectTrue (std::abs (eN (front, 4) - 2.0f) < 0.05f, "HOA3 first-order energy is ~2");
+        expectTrue (std::abs (eN (front, 9) - 3.0f) < 0.08f, "HOA3 SN3D energy through 2nd order is ~3");
+        expectTrue (std::abs (eN (front, 16) - 4.0f) < 0.10f, "HOA3 SN3D plane-wave energy is ~4");
+        expectTrue (front[3] > 0.9f && std::abs (front[1]) < 0.05f, "HOA3 front encodes to +X");
+        expectTrue (left[1] > 0.9f && std::abs (left[3]) < 0.05f, "HOA3 left encodes to +Y");
+        expectTrue (up[2] > 0.9f && up[6] > 0.9f, "HOA3 up encodes to +Z and ACN6");
+        float hiE = 0.0f;
+        for (int i = 4; i < 16; ++i)
+            hiE += front[i] * front[i] + left[i] * left[i] + up[i] * up[i];
+        expectTrue (hiE > 1.0f, "HOA3 encode has energy in ACN 4–15");
+
+        float dec3[16 * 16];
+        fr::fillFdnDecodeHoa (3, dec3);
+        int live3 = 0;
+        float eW = 0.0f, e1 = 0.0f, e2 = 0.0f, e3 = 0.0f;
+        for (int ch = 0; ch < 16; ++ch)
+        {
+            float e = 0.0f;
+            for (int line = 0; line < 16; ++line)
+                e += dec3[ch * 16 + line] * dec3[ch * 16 + line];
+            if (e > 1.0e-12f)
+                ++live3;
+            if (ch == 0) eW = e;
+            else if (ch < 4) e1 += e;
+            else if (ch < 9) e2 += e;
+            else e3 += e;
+        }
+        expectTrue (live3 == 16, "HOA3 FDN decode lights all 16 ACN channels");
+        expectTrue (eW > 0.05f && e1 > 0.05f && e2 > 0.05f && e3 > 0.05f,
+                    "HOA3 FDN has energy on W / 1st / 2nd / 3rd");
+
+        float dec2[9 * 16];
+        fr::fillFdnDecodeHoa (2, dec2);
+        int live2 = 0;
+        for (int ch = 0; ch < 9; ++ch)
+        {
+            float e = 0.0f;
+            for (int line = 0; line < 16; ++line)
+                e += dec2[ch * 16 + line] * dec2[ch * 16 + line];
+            if (e > 1.0e-12f)
+                ++live2;
+        }
+        expectTrue (live2 == 9, "HOA2 FDN decode lights all 9 ACN channels");
+
+        fr::IsmConfig hc = cfg;
+        hc.immersive = fr::ImmersiveLayout::hoa3;
+        hc.includeDirect = false;
+        hc.randomize = false;
+        hc.airAbsorption = 0.0f;
+        const auto builtH = fr::ImageSourceEngine::buildTaps (hc);
+        expectTrue (builtH.count > 4, "HOA3 ISM still builds shoe-box taps");
+        bool anyW = false, anyHi = false, signedXyz = false;
+        int maxIdx = 0;
+        for (int i = 0; i < builtH.count; ++i)
+        {
+            const auto& tap = builtH.taps[(size_t) i];
+            if (std::abs (tap.spkGain[0]) > 1.0e-8f)
+                anyW = true;
+            for (int k = 0; k < fr::kMaxHoaChannels; ++k)
+            {
+                if (tap.spkGain[k] != 0.0f && tap.spkIndex[k] > maxIdx)
+                    maxIdx = (int) tap.spkIndex[k];
+                if (k >= 4 && std::abs (tap.spkGain[k]) > 1.0e-8f)
+                    anyHi = true;
+                if (k >= 1 && k < 4 && tap.spkGain[k] < 0.0f)
+                    signedXyz = true;
+            }
+        }
+        expectTrue (anyW, "HOA3 taps carry W");
+        expectTrue (anyHi, "HOA3 taps carry 2nd/3rd-order ACN");
+        expectTrue (signedXyz, "HOA3 first-order gains may be negative");
+        expectTrue (maxIdx < 16, "HOA3 tap indices stay inside 16 ACN channels");
+
+        fr::IsmConfig h2 = hc;
+        h2.immersive = fr::ImmersiveLayout::hoa2;
+        const auto built2 = fr::ImageSourceEngine::buildTaps (h2);
+        int max2 = 0;
+        bool any2 = false;
+        for (int i = 0; i < built2.count; ++i)
+        {
+            const auto& tap = built2.taps[(size_t) i];
+            for (int k = 0; k < fr::kMaxHoaChannels; ++k)
+            {
+                if (tap.spkGain[k] != 0.0f && tap.spkIndex[k] > max2)
+                    max2 = (int) tap.spkIndex[k];
+                if (k >= 4 && k < 9 && std::abs (tap.spkGain[k]) > 1.0e-8f)
+                    any2 = true;
+            }
+        }
+        expectTrue (built2.count > 4 && any2, "HOA2 taps carry 2nd-order ACN");
+        expectTrue (max2 < 9, "HOA2 tap indices stay inside 9 ACN channels");
+
+        fr::ImageSourceEngine ismH;
+        ismH.prepare (48000.0, 1.0f);
+        ismH.publish (builtH);
+        constexpr int kN = 4096;
+        std::vector<float> impulse ((size_t) kN, 0.0f);
+        impulse[0] = 1.0f;
+        std::array<std::vector<float>, 16> ch {};
+        float* ptrs[16];
+        for (int c = 0; c < 16; ++c)
+        {
+            ch[(size_t) c].assign ((size_t) kN, 0.0f);
+            ptrs[c] = ch[(size_t) c].data();
+        }
+        ismH.processSpeakers (impulse.data(), ptrs, 16, kN);
+        float eCh[16] {};
+        for (int c = 0; c < 16; ++c)
+            for (int i = 0; i < kN; ++i)
+                eCh[c] += ch[(size_t) c][(size_t) i] * ch[(size_t) c][(size_t) i];
+        float eHiEarly = 0.0f;
+        for (int c = 4; c < 16; ++c)
+            eHiEarly += eCh[c];
+        expectTrue (eCh[0] > 0.0f, "HOA3 early W has energy");
+        expectTrue (eCh[1] + eCh[2] + eCh[3] > 0.0f, "HOA3 early YZX have energy");
+        expectTrue (eHiEarly > 0.0f, "HOA3 early ACN 4–15 have energy");
+
+        fr::FdnReverb fdnH;
+        fdnH.prepare (48000.0);
+        fr::FdnConfig fcfg;
+        fcfg.sampleRate = 48000.0f;
+        fcfg.rt60 = 1.2f;
+        fcfg.handoffSeconds = 0.020f;
+        fcfg.predelaySeconds = 0.0f;
+        fcfg.handoffGain = 0.3f;
+        fdnH.setConfig (fcfg);
+        fdnH.setSurroundDecode (dec3, 16);
+        std::vector<float> ones ((size_t) kN, 0.0f);
+        ones[0] = 1.0f;
+        for (int c = 0; c < 16; ++c)
+        {
+            ch[(size_t) c].assign ((size_t) kN, 0.0f);
+            ptrs[c] = ch[(size_t) c].data();
+        }
+        fdnH.processSurround (ones.data(), ptrs, 16, kN);
+        int liveLate = 0;
+        float lateSum = 0.0f;
+        for (int c = 0; c < 16; ++c)
+        {
+            float e = 0.0f;
+            for (int i = 0; i < kN; ++i)
+                e += ch[(size_t) c][(size_t) i] * ch[(size_t) c][(size_t) i];
+            lateSum += e;
+            if (e > 1.0e-12f)
+                ++liveLate;
+        }
+        expectTrue (lateSum > 0.0f && liveLate == 16, "HOA3 FDN decode lights 16 channels");
+
+        fr::IsmConfig st = cfg;
+        st.immersive = fr::ImmersiveLayout::stereo;
+        st.randomize = false;
+        const auto builtSt = fr::ImageSourceEngine::buildTaps (st);
+        fr::ImageSourceEngine ismSt;
+        ismSt.prepare (48000.0, 1.0f);
+        ismSt.publish (builtSt);
+        std::vector<float> eL ((size_t) kN, 0.0f), eR ((size_t) kN, 0.0f), xin ((size_t) kN, 0.0f);
+        xin[0] = 1.0f;
+        ismSt.process (xin.data(), eL.data(), eR.data(), kN);
+        float sE = 0.0f;
+        for (int i = 0; i < kN; ++i)
+            sE += eL[(size_t) i] * eL[(size_t) i] + eR[(size_t) i] * eR[(size_t) i];
+        expectTrue (sE > 0.0f, "stereo process() still has early energy after HOA tables");
+
+        fr::IsmConfig foaKeep = cfg;
+        foaKeep.immersive = fr::ImmersiveLayout::foa;
+        foaKeep.randomize = false;
+        const auto builtFoa = fr::ImageSourceEngine::buildTaps (foaKeep);
+        bool foaHiSilent = true;
+        for (int i = 0; i < builtFoa.count; ++i)
+            for (int k = 4; k < fr::kMaxHoaChannels; ++k)
+                if (std::abs (builtFoa.taps[(size_t) i].spkGain[k]) > 1.0e-8f)
+                    foaHiSilent = false;
+        expectTrue (builtFoa.count > 4 && foaHiSilent, "FOA taps stay 4-channel after HOA encode");
+    }
+
     // E2: vaulted ceiling DSP. Flat keeps Allen–Berkley Z; dome/barrel stretch + scatter.
     {
         expectTrue (std::abs (fr::ceilingEffectiveLz (fr::CeilingType::flat, 3.0f) - 3.0f) < 1.0e-6f,
@@ -1356,6 +1553,21 @@ int main()
             if (std::abs (foaSh.taps[(size_t) i].spkGain[0]) > 1.0e-8f)
                 anyW = true;
         expectTrue (foaSh.count > 4 && anyW, "FOA still encodes after fanHall warp");
+
+        fr::IsmConfig hoaFan = base;
+        hoaFan.planShape = fr::PlanShape::fanHall;
+        hoaFan.immersive = fr::ImmersiveLayout::hoa3;
+        const auto hoaSh = fr::ImageSourceEngine::buildTaps (hoaFan);
+        bool anyHoaW = false, anyHoaHi = false;
+        for (int i = 0; i < hoaSh.count; ++i)
+        {
+            if (std::abs (hoaSh.taps[(size_t) i].spkGain[0]) > 1.0e-8f)
+                anyHoaW = true;
+            for (int k = 4; k < fr::kMaxHoaChannels; ++k)
+                if (std::abs (hoaSh.taps[(size_t) i].spkGain[k]) > 1.0e-8f)
+                    anyHoaHi = true;
+        }
+        expectTrue (hoaSh.count > 4 && anyHoaW && anyHoaHi, "HOA3 still encodes after fanHall warp");
 
         fr::IsmConfig stFan = base;
         stFan.planShape = fr::PlanShape::ellipse;

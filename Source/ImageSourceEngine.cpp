@@ -345,15 +345,16 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
         tap.gainR *= w;
         if (w < 0.02f)
             continue;
-        if (cfg.immersive == ImmersiveLayout::foa)
+        if (const int hoaOrder = hoaOrderOf (cfg.immersive); hoaOrder >= 1)
         {
-            float wyxz[4] {};
-            encodeFoaAcnSn3d (tap.dirX, tap.dirY, tap.dirZ, wyxz);
+            float hoa[kMaxHoaChannels] {};
+            encodeHoaAcnSn3d (hoaOrder, tap.dirX, tap.dirY, tap.dirZ, hoa);
+            const int nHoa = hoaChannelCount (cfg.immersive);
             const float gM = 0.5f * (std::abs (tap.gainL) + std::abs (tap.gainR));
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < nHoa; ++k)
             {
-                tap.spkIndex[k] = (uint8_t) k; // ACN: W Y Z X
-                tap.spkGain[k] = wyxz[k] * gM;
+                tap.spkIndex[k] = (uint8_t) k; // ACN / SN3D
+                tap.spkGain[k] = hoa[k] * gM;
             }
         }
         else if (cfg.immersive != ImmersiveLayout::stereo)
@@ -534,7 +535,7 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
                 s += (1.0f - g) * (x - s);
                 x = s;
             }
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < kMaxHoaChannels; ++k)
             {
                 const int c = (int) tap.spkIndex[k];
                 if (c >= 0 && c < chUse && tap.spkGain[k] != 0.0f)

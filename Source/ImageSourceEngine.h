@@ -71,8 +71,8 @@ struct IsmTap
     float dirX = 0.0f;     // listener → image, room axes (stereo unused)
     float dirY = 1.0f;
     float dirZ = 0.0f;
-    uint8_t spkIndex[4] {};
-    float   spkGain[4] {};
+    uint8_t spkIndex[kMaxHoaChannels] {};
+    float   spkGain[kMaxHoaChannels] {};
 };
 
 struct IsmBuildResult
@@ -100,7 +100,8 @@ public:
     void reset() noexcept;
     void publish (const IsmBuildResult& built) noexcept;
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
-    /** Immersive speaker bed or FOA (W Y Z X) baked into the taps. Does not replace process(). */
+    /** Immersive speaker bed or HOA (ACN/SN3D, up to 3rd order) baked into the taps.
+        Does not replace stereo process(). */
     void processSpeakers (const float* in, float* const* out, int nCh, int numSamples) noexcept;
 
     [[nodiscard]] int activeTapCount() const noexcept;
