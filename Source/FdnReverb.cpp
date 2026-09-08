@@ -32,18 +32,29 @@ void FdnReverb::prepare (double sampleRate)
     predelay_.assign ((size_t) predNeed, 0.0f);
     predMask_ = predNeed - 1;
 
-    // Late stereo: shared positive mid + mild orthogonal side.
-    // The old (i&1) / ((i+3)&1) pair was outR ≈ -outL, so Mid cancelled.
-    // Target Pearson ~0.80: ρ = (m² − s²) / (m² + s²) with unit-RMS side.
+    // Late stereo: shared Mid + mean-zero Side.
+    // History: (i&1) decode made outR ≈ −outL (Side-only). The 0.25/0.095 pair
+    // fixed that but left Pearson ~0.84 — too mono for a hall tail.
+    // Subtract the all-ones component so Side cannot leak into Mid, then raise
+    // Side so the tail has audible width without going L ≈ −R.
+    // Target measured Pearson ~0.62–0.75; Mid energy still > 2× Side.
     constexpr float kMidW = 0.25f;
-    constexpr float kSideW = 0.095f;
+    constexpr float kSideW = 0.130f;
     float side[kLines];
-    float sideE = 0.0f;
+    float sideSum = 0.0f;
     for (int i = 0; i < kLines; ++i)
     {
         const float s1 = ((i >> 1) & 1) ? -1.0f : 1.0f;
         const float s2 = ((i >> 2) & 1) ? -1.0f : 1.0f;
-        side[i] = 0.72f * s1 + 0.28f * s2;
+        const float s3 = ((i >> 3) & 1) ? -1.0f : 1.0f;
+        side[i] = 0.62f * s1 + 0.27f * s2 + 0.11f * s3;
+        sideSum += side[i];
+    }
+    const float sideMean = sideSum / (float) kLines;
+    float sideE = 0.0f;
+    for (int i = 0; i < kLines; ++i)
+    {
+        side[i] -= sideMean;
         sideE += side[i] * side[i];
     }
     const float invRms = 1.0f / std::sqrt (std::max (1.0e-12f, sideE / (float) kLines));
