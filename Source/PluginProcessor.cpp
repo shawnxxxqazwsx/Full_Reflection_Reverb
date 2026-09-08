@@ -16,7 +16,8 @@ namespace
     };
 
     constexpr const char* kLateIds[] = {
-        IDs::rt60, IDs::hfDamping, IDs::preDelay
+        IDs::rt60, IDs::hfDamping, IDs::preDelay,
+        IDs::modulation, IDs::lateWidth
     };
 
     bool isInList (const juce::String& id, const char* const* list, int n)
@@ -97,6 +98,8 @@ fr::FdnConfig FullReflectionReverbProcessor::currentFdnConfig (float handoffSec,
     c.sampleRate = (float) sampleRate_;
     c.rt60 = readParam (IDs::rt60);
     c.hfDamping = readParam (IDs::hfDamping);
+    c.modulation = readParam (IDs::modulation);
+    c.lateWidth = readParam (IDs::lateWidth);
     c.predelaySeconds = readParam (IDs::preDelay) * 0.001f;
     c.handoffSeconds = handoffSec;
     c.handoffGain = handoffGain;

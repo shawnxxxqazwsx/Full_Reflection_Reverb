@@ -70,7 +70,9 @@ void FullReflectionReverbEditor::Look::drawRotarySlider (juce::Graphics& g, int 
                       || s.getName().containsIgnoreCase ("earlyLate")
                       || s.getName().containsIgnoreCase ("dryWet")
                       || s.getName().containsIgnoreCase ("preDelay")
-                      || s.getName().containsIgnoreCase ("outputGain");
+                      || s.getName().containsIgnoreCase ("outputGain")
+                      || s.getName().containsIgnoreCase ("modulation")
+                      || s.getName().containsIgnoreCase ("lateWidth");
     const auto accent = late ? kTeal : kGold;
 
     g.setColour (juce::Colour (0xff0d1016));
@@ -204,9 +206,11 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
     add (preDelay_, IDs::preDelay,     "Pre-Delay", 1);
     add (hfDamp_,   IDs::hfDamping,    "HF Damping", 2);
     add (outGain_,  IDs::outputGain,   "Output Gain", 1);
-    add (dryWet_,   IDs::dryWet,       "Dry/Wet", 2);
-    add (rt60_,     IDs::rt60,         "RT60", 2);
-    add (mix_,      IDs::earlyLateMix, "Early/Late", 2);
+    add (dryWet_,      IDs::dryWet,       "Dry/Wet", 2);
+    add (rt60_,        IDs::rt60,         "RT60", 2);
+    add (mix_,         IDs::earlyLateMix, "Early/Late", 2);
+    add (lateWidth_,   IDs::lateWidth,    "Late Width", 2);
+    add (modulation_,  IDs::modulation,   "Modulation", 2);
 
     srcZ_.setup (proc_, IDs::srcZ, "Src Z", look_, false);
     lisZ_.setup (proc_, IDs::lisZ, "Lis Z", look_, true);
@@ -378,9 +382,11 @@ void FullReflectionReverbEditor::resized()
     place (hfDamp_,   { 934, 186, 140, 100 });
     place (outGain_,  { 934, 286, 140, 100 });
 
-    place (dryWet_, { 360, 496, 140, 128 });
-    place (rt60_,   { 520, 496, 140, 128 });
-    place (mix_,    { 680, 496, 140, 128 });
+    place (dryWet_,     { 300, 496, 128, 128 });
+    place (rt60_,       { 438, 496, 128, 128 });
+    place (mix_,        { 576, 496, 128, 128 });
+    place (lateWidth_,  { 714, 496, 128, 128 });
+    place (modulation_, { 852, 496, 128, 128 });
 }
 
 FullReflectionReverbEditor::~FullReflectionReverbEditor()

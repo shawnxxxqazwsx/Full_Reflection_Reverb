@@ -56,7 +56,7 @@ private:
     Knob srcX_, srcY_, srcZKnob_;
     Knob lisX_, lisY_, lisZKnob_;
     Knob preDelay_, hfDamp_, outGain_;
-    Knob dryWet_, rt60_, mix_;
+    Knob dryWet_, rt60_, mix_, lateWidth_, modulation_;
     Meter srcZ_, lisZ_;
 
     // Always constructed so v7e Plan / Elevation stay compiled. Hidden when

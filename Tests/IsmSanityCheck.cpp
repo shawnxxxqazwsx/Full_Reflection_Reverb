@@ -250,6 +250,49 @@ int main()
         expectTrue (bal < 0.20, "FDN late RMS(L) ≈ RMS(R)");
     }
 
+    // Modulation / diffusion must stay finite and keep Mid>Side (not Side-only).
+    {
+        fr::FdnReverb fdnMod;
+        fr::FdnConfig mc = fc;
+        mc.rt60 = 2.5f;
+        mc.hfDamping = 0.35f;
+        mc.predelaySeconds = 0.0f;
+        mc.handoffSeconds = 0.0f;
+        mc.handoffGain = 0.5f;
+        mc.roomMean = 4.333f;
+        mc.modulation = 0.22f;
+        mc.lateWidth = 1.0f;
+        fdnMod.prepare (48000.0);
+        fdnMod.setConfig (mc);
+
+        constexpr int kNs = 24000;
+        std::vector<float> xin (kNs, 0.0f), lch (kNs), rch (kNs);
+        xin[0] = 1.0f;
+        fdnMod.process (xin.data(), lch.data(), rch.data(), kNs);
+
+        double eMid = 0.0, eSide = 0.0, eLch = 0.0, eRch = 0.0, eLR = 0.0;
+        bool finite = true;
+        for (int i = 3000; i < kNs; ++i)
+        {
+            const double L = (double) lch[(size_t) i];
+            const double R = (double) rch[(size_t) i];
+            if (! std::isfinite (L) || ! std::isfinite (R))
+                finite = false;
+            const double mid = 0.5 * (L + R);
+            const double sid = 0.5 * (L - R);
+            eMid += mid * mid;
+            eSide += sid * sid;
+            eLch += L * L;
+            eRch += R * R;
+            eLR += L * R;
+        }
+        const double corr = eLR / std::sqrt (std::max (1.0e-30, eLch * eRch));
+        std::printf ("  FDN mod M/S   mid=%.3e  side=%.3e  corr=%.3f\n", eMid, eSide, corr);
+        expectTrue (finite && eMid > 1.0e-8, "modulated FDN stays finite with energy");
+        expectTrue (eMid > 2.0 * eSide, "modulated FDN still has more Mid than Side");
+        expectTrue (corr > 0.50 && corr < 0.95, "modulated FDN stays musical, not Side-only");
+    }
+
     // Real-time-ish process path: prepare engine, publish, render a block.
     fr::ImageSourceEngine eng;
     eng.prepare (48000.0, 1.5f);

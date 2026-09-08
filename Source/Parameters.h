@@ -32,6 +32,8 @@ namespace IDs
     inline constexpr const char* dryWet        = "dryWet";
     inline constexpr const char* preDelay      = "preDelay";
     inline constexpr const char* hfDamping     = "hfDamping";
+    inline constexpr const char* modulation    = "modulation";
+    inline constexpr const char* lateWidth     = "lateWidth";
     inline constexpr const char* randomizeIsm  = "randomizeIsm";
     inline constexpr const char* bypass        = "bypass";
     inline constexpr const char* outputGain    = "outputGain";
@@ -96,6 +98,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     p.push_back (floatParam (IDs::dryWet, "Dry/Wet", 0.0f, 1.0f, 0.30f, "", 1.0f, 2));
     p.push_back (floatParam (IDs::preDelay, "Pre-Delay", 0.0f, 100.0f, 8.0f, "ms", 1.0f, 1));
     p.push_back (floatParam (IDs::hfDamping, "HF Damping", 0.0f, 1.0f, 0.35f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::modulation, "Modulation", 0.0f, 1.0f, 0.22f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::lateWidth, "Late Width", 0.50f, 1.60f, 1.00f, "", 1.0f, 2));
     p.push_back (floatParam (IDs::outputGain, "Output Gain", -24.0f, 12.0f, 0.0f, "dB", 1.0f, 1));
 
     p.push_back (std::make_unique<AudioParameterBool> (

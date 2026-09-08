@@ -13,6 +13,12 @@ constexpr int kBase48k[FdnReverb::kLines] = {
     2999, 3119, 3251, 3343, 3461, 3581, 3697, 3947
 };
 
+// Incommensurate LFO rates (Hz). Off at modulation=0 keeps the integer tap path.
+constexpr float kModHz[FdnReverb::kLines] = {
+    0.11f, 0.13f, 0.17f, 0.19f, 0.23f, 0.29f, 0.31f, 0.37f,
+    0.41f, 0.43f, 0.47f, 0.53f, 0.59f, 0.61f, 0.67f, 0.71f
+};
+
 } // namespace
 
 void FdnReverb::prepare (double sampleRate)
@@ -97,6 +103,7 @@ void FdnReverb::reset() noexcept
         std::fill (lines_[(size_t) i].begin(), lines_[(size_t) i].end(), 0.0f);
         write_[(size_t) i] = 0;
         lpState_[(size_t) i] = 0.0f;
+        modPhase_[(size_t) i] = (float) i * 0.41f;
     }
     std::fill (predelay_.begin(), predelay_.end(), 0.0f);
     predWrite_ = 0;
@@ -110,6 +117,8 @@ void FdnReverb::setConfig (const FdnConfig& cfg) noexcept
     cfg_.handoffSeconds = clampf (cfg.handoffSeconds, 0.0f, 0.40f);
     cfg_.handoffGain = clampf (cfg.handoffGain, 0.0f, 1.5f);
     cfg_.roomMean = clampf (cfg.roomMean, 1.5f, 24.0f);
+    cfg_.modulation = clampf (cfg.modulation, 0.0f, 1.0f);
+    cfg_.lateWidth = clampf (cfg.lateWidth, 0.50f, 1.60f);
     // Lengths stay put here so RT60/HF/predelay can update on the audio thread.
     updateGains();
 }
@@ -133,14 +142,18 @@ void FdnReverb::updateGains() noexcept
 {
     const float fs = std::max (1.0f, cfg_.sampleRate);
     const float t60 = std::max (0.15f, cfg_.rt60);
+    // Large rooms pick up a little extra HF loss; user HF already dark
+    // fades that extra out so airAbsorption + HF do not double-muffle.
+    const float extra = clampf (0.20f * std::log10 (std::max (cfg_.roomMean, 4.333f) / 4.333f),
+                                0.0f, 0.26f);
+    const float hf = clampf (cfg_.hfDamping + extra * (1.0f - 0.65f * cfg_.hfDamping), 0.0f, 1.0f);
+    const float lp = clampf (0.80f * hf, 0.0f, 0.92f);
 
     for (int i = 0; i < kLines; ++i)
     {
         const float m = (float) length_[i];
         gain_[(size_t) i] = std::pow (10.0f, -3.0f * m / (t60 * fs));
-
-        // Jot loop filter G(z) = g (1-a)/(1-a z^-1); a=0 leaves DC T60 intact.
-        lp_[(size_t) i] = clampf (0.80f * cfg_.hfDamping, 0.0f, 0.92f);
+        lp_[(size_t) i] = lp;
     }
 
     inputScale_ = 0.50f * cfg_.handoffGain;
@@ -174,6 +187,11 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
     const float predDelay = clampf (predSec * fs, 1.0f, maxPred);
     const float inS = inputScale_;
     const float hadamardScale = 0.25f; // 1/sqrt(16) — unitary Hadamard
+    const float modAmt = cfg_.modulation;
+    const bool modulate = modAmt > 1.0e-5f;
+    const float invFs = 1.0f / std::max (1.0f, fs);
+    const float width = cfg_.lateWidth;
+    const float diff = modulate ? modAmt * 0.09f : 0.0f;
 
     float* pred = predelay_.data();
     int pw = predWrite_;
@@ -188,10 +206,24 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
         {
             auto& line = lines_[(size_t) i];
             const int len = length_[i];
-            int rp = write_[i] - len;
-            while (rp < 0)
-                rp += len;
-            const float s = line[(size_t) rp];
+            float s;
+            if (! modulate)
+            {
+                int rp = write_[i] - len;
+                while (rp < 0)
+                    rp += len;
+                s = line[(size_t) rp];
+            }
+            else
+            {
+                float ph = modPhase_[i] + kTwoPi * kModHz[i] * invFs;
+                if (ph > kTwoPi)
+                    ph -= kTwoPi;
+                modPhase_[i] = ph;
+                const float depth = modAmt * (1.55f + 0.50f * (float) (i % 7));
+                s = interpolateLagrange3Wrapped (line.data(), len,
+                                                 (float) write_[i] - (float) len + depth * std::sin (ph));
+            }
             const float a = lp_[i];
             z[i] = gain_[i] * (1.0f - a) * s + a * lpState_[i];
             lpState_[i] = z[i];
@@ -224,14 +256,25 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
         {
             auto& line = lines_[(size_t) i];
             const int len = length_[i];
-            line[(size_t) write_[i]] = z[i] * hadamardScale + x;
+            line[(size_t) write_[i]] = z[i] * hadamardScale + x
+                                       + diff * (z[(i + 5) & (kLines - 1)] - z[i]);
             write_[i] = write_[i] + 1;
             if (write_[i] >= len)
                 write_[i] = 0;
         }
 
-        outL[n] = accL;
-        outR[n] = accR;
+        if (std::abs (width - 1.0f) < 1.0e-5f)
+        {
+            outL[n] = accL;
+            outR[n] = accR;
+        }
+        else
+        {
+            const float mid = 0.5f * (accL + accR);
+            const float sid = 0.5f * (accL - accR) * width;
+            outL[n] = mid + sid;
+            outR[n] = mid - sid;
+        }
         pw = (pw + 1) & predMask_;
     }
 
@@ -268,6 +311,10 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
     const float inS = inputScale_;
     const float hadamardScale = 0.25f;
     const int chUse = clampi (nOut, 1, 16);
+    const float modAmt = cfg_.modulation;
+    const bool modulate = modAmt > 1.0e-5f;
+    const float invFs = 1.0f / std::max (1.0f, fs);
+    const float diff = modulate ? modAmt * 0.09f : 0.0f;
 
     float* pred = predelay_.data();
     int pw = predWrite_;
@@ -282,10 +329,24 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
         {
             auto& line = lines_[(size_t) i];
             const int len = length_[i];
-            int rp = write_[i] - len;
-            while (rp < 0)
-                rp += len;
-            const float s = line[(size_t) rp];
+            float s;
+            if (! modulate)
+            {
+                int rp = write_[i] - len;
+                while (rp < 0)
+                    rp += len;
+                s = line[(size_t) rp];
+            }
+            else
+            {
+                float ph = modPhase_[i] + kTwoPi * kModHz[i] * invFs;
+                if (ph > kTwoPi)
+                    ph -= kTwoPi;
+                modPhase_[i] = ph;
+                const float depth = modAmt * (1.55f + 0.50f * (float) (i % 7));
+                s = interpolateLagrange3Wrapped (line.data(), len,
+                                                 (float) write_[i] - (float) len + depth * std::sin (ph));
+            }
             const float a = lp_[i];
             z[i] = gain_[i] * (1.0f - a) * s + a * lpState_[i];
             lpState_[i] = z[i];
@@ -328,7 +389,8 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
         {
             auto& line = lines_[(size_t) i];
             const int len = length_[i];
-            line[(size_t) write_[i]] = z[i] * hadamardScale + x;
+            line[(size_t) write_[i]] = z[i] * hadamardScale + x
+                                       + diff * (z[(i + 5) & (kLines - 1)] - z[i]);
             write_[i] = write_[i] + 1;
             if (write_[i] >= len)
                 write_[i] = 0;

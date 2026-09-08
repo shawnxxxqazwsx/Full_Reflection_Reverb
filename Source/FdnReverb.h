@@ -17,6 +17,8 @@ struct FdnConfig
     float handoffSeconds = 0.065f; // desired FDN onset before user predelay (ISM tMix)
     float handoffGain = 0.2f;
     float roomMean = (6.0f + 4.0f + 3.0f) / 3.0f;
+    float modulation = 0.0f;     // 0 off (integer taps) … 1 ~5-sample LFO + light diffusion
+    float lateWidth = 1.0f;      // 1 = decode as prepared; >1 more Side
 };
 
 /** Jot FDN late reverb: 16 delay lines + unitary Hadamard feedback. */
@@ -52,6 +54,7 @@ private:
     std::array<float, kLines> lpState_ {};
     std::array<float, kLines> outL_ {};
     std::array<float, kLines> outR_ {};
+    std::array<float, kLines> modPhase_ {};
     std::array<float, kLines * 16> surroundW_ {};
     int surroundCh_ = 0;
 

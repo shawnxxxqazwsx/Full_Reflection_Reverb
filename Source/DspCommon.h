@@ -94,6 +94,30 @@ inline float interpolateLagrange3 (const float* buf, int mask, float readPos) no
          + h[3] * buf[(i1 + 2) & mask];
 }
 
+/** Lagrange on a length-N circular line (FDN taps are not power-of-two). */
+inline float interpolateLagrange3Wrapped (const float* buf, int len, float readPos) noexcept
+{
+    if (len <= 4 || buf == nullptr)
+        return 0.0f;
+    const float L = (float) len;
+    float p = readPos - L * std::floor (readPos / L);
+    if (p < 0.0f)
+        p += L;
+    const float floorPos = std::floor (p);
+    int i1 = (int) floorPos;
+    int unused = 0;
+    float h[4];
+    packLagrange3 (p - floorPos, unused, h);
+    auto at = [buf, len] (int i) noexcept
+    {
+        i %= len;
+        if (i < 0)
+            i += len;
+        return buf[i];
+    };
+    return h[0] * at (i1 - 1) + h[1] * at (i1) + h[2] * at (i1 + 1) + h[3] * at (i1 + 2);
+}
+
 inline float dbToGain (float db) noexcept
 {
     return std::pow (10.0f, db * 0.05f);
@@ -135,7 +159,11 @@ inline float handoffGainFromEdr (float tMixSeconds, float bandEnergy, float rt60
     const float shortT = clampf (t60 / 0.90f, 0.70f, 1.0f);
     // Short rooms (booth / control) need extra onset or the 50 ms join holes out.
     const float presence = clampf (1.20f / std::max (t60, 0.40f), 1.0f, 2.20f);
-    return clampf (g * shortT * presence, 0.16f, 0.50f);
+    // Later tMix (large halls) gets a little more tank so the 50–80 ms join
+    // does not dip when ISM density thins. Studio-sized tMix stays 1.0 so the
+    // short-RT60 presence boost still wins against long T60.
+    const float sizeEase = (t > 0.055f) ? clampf (t / 0.062f, 1.00f, 1.22f) : 1.0f;
+    return clampf (g * shortT * presence * sizeEase, 0.16f, 0.55f);
 }
 
 } // namespace fr
