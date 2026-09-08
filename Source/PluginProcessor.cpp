@@ -727,6 +727,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             fdn_.processSurround (inScratch_.data(), latePtr, nSpk, m);
         }
 
+        const float kEarly = fr::earlyWetGain (readParam (IDs::scatter));
         for (int i = 0; i < m; ++i)
         {
             const float dw = dryWetSm_.getNextValue();
@@ -744,7 +745,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
                 const int host = hostMap_[(size_t) spk];
                 if (host < 0 || host >= nOut)
                     continue;
-                const float wet = (1.0f - mix) * earlyN_[(size_t) spk][(size_t) i]
+                const float wet = (1.0f - mix) * earlyN_[(size_t) spk][(size_t) i] * kEarly
                                 + mix * lateN_[(size_t) spk][(size_t) i];
                 buffer.getWritePointer (host)[done + i] += wet * dw * g;
             }
@@ -812,13 +813,14 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
                    + lastL_[(size_t) i] + lastR_[(size_t) i]);
         fdn_.process (inScratch_.data(), lateL_.data(), lateR_.data(), m);
 
+        const float kEarly = fr::earlyWetGain (readParam (IDs::scatter));
         for (int i = 0; i < m; ++i)
         {
             const float dw = dryWetSm_.getNextValue();
             const float mix = mixSm_.getNextValue();
             const float g = gainSm_.getNextValue();
-            const float wetL = (1.0f - mix) * earlyL_[(size_t) i] + mix * lateL_[(size_t) i];
-            const float wetR = (1.0f - mix) * earlyR_[(size_t) i] + mix * lateR_[(size_t) i];
+            const float wetL = (1.0f - mix) * earlyL_[(size_t) i] * kEarly + mix * lateL_[(size_t) i];
+            const float wetR = (1.0f - mix) * earlyR_[(size_t) i] * kEarly + mix * lateR_[(size_t) i];
             outL[done + i] = (inL[done + i] * (1.0f - dw) + wetL * dw) * g;
             outR[done + i] = (inR[done + i] * (1.0f - dw) + wetR * dw) * g;
         }

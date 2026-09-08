@@ -190,8 +190,8 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     const float c = cfg.speedOfSound;
     const float fs = cfg.sampleRate;
     const float inv4pi = 1.0f / (4.0f * kPi);
-    // De Sena Randomized Image Method: ~8 cm positional jitter (once per geometry).
-    const float jitterM = cfg.randomize ? 0.08f : 0.0f;
+    // De Sena Randomized Image Method: ~12 cm positional jitter (once per geometry).
+    const float jitterM = cfg.randomize ? 0.12f : 0.0f;
 
     std::array<IsmTap, IsmBuildResult::kMaxTaps> scratch {};
     int nTaps = 0;

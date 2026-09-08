@@ -45,7 +45,7 @@ namespace IDs
     // ER-only concave focus / Barron aim. Hidden from the official editor; host-automatable.
     inline constexpr const char* ceilingFocus  = "ceilingFocus";
     inline constexpr const char* ceilingAim    = "ceilingAim";
-    // D′: s(f) scatter + last-order/scattered → FDN inject. Defaults keep 0.16 path.
+    // D′: s(f) scatter + last-order/scattered → FDN inject. Inject scale stays 0.16.
     inline constexpr const char* scatter       = "scatter";
     inline constexpr const char* fdnInject     = "fdnInject";
     // F: optional binaural monitor. Default OFF — must not change main-bus hash.
@@ -111,13 +111,13 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     p.push_back (floatParam (IDs::wallBetaFloor, "Wall Beta Floor",   0.80f, 0.995f, 0.98f, "", 0.45f, 3));
     p.push_back (floatParam (IDs::wallBetaCeil,  "Wall Beta Ceiling", 0.80f, 0.995f, 0.98f, "", 0.45f, 3));
     p.push_back (floatParam (IDs::airAbsorption, "Air Absorption", 0.0f, 0.02f, 0.0012f, "1/m", 0.40f, 4));
-    p.push_back (floatParam (IDs::rt60, "RT60", 0.30f, 8.0f, 2.50f, "s", 0.55f, 2));
-    p.push_back (floatParam (IDs::earlyLateMix, "Early/Late Mix", 0.0f, 1.0f, 0.42f, "", 1.0f, 2));
-    p.push_back (floatParam (IDs::dryWet, "Dry/Wet", 0.0f, 1.0f, 0.30f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::rt60, "RT60", 0.30f, 8.0f, fr::kDefaultRt60, "s", 0.55f, 2));
+    p.push_back (floatParam (IDs::earlyLateMix, "Early/Late Mix", 0.0f, 1.0f, fr::kDefaultEarlyLateMix, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::dryWet, "Dry/Wet", 0.0f, 1.0f, fr::kDefaultDryWet, "", 1.0f, 2));
     p.push_back (floatParam (IDs::preDelay, "Pre-Delay", 0.0f, 100.0f, 8.0f, "ms", 1.0f, 1));
-    p.push_back (floatParam (IDs::hfDamping, "HF Damping", 0.0f, 1.0f, 0.35f, "", 1.0f, 2));
-    p.push_back (floatParam (IDs::modulation, "Modulation", 0.0f, 1.0f, 0.22f, "", 1.0f, 2));
-    p.push_back (floatParam (IDs::lateWidth, "Late Width", 0.50f, 1.60f, 1.00f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::hfDamping, "HF Damping", 0.0f, 1.0f, fr::kDefaultHfDamping, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::modulation, "Modulation", 0.0f, 1.0f, fr::kDefaultModulation, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::lateWidth, "Late Width", 0.50f, 1.60f, fr::kDefaultLateWidth, "", 1.0f, 2));
     p.push_back (floatParam (IDs::outputGain, "Output Gain", -24.0f, 12.0f, 0.0f, "dB", 1.0f, 1));
 
     p.push_back (std::make_unique<AudioParameterBool> (
@@ -138,7 +138,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         ParameterID { IDs::ceilingType, 1 }, "Ceiling Type", ceilings, 0));
     p.push_back (floatParam (IDs::ceilingFocus, "Ceiling Focus", 0.0f, 1.0f, 0.50f, "", 1.0f, 2));
     p.push_back (floatParam (IDs::ceilingAim,   "Ceiling Aim",   0.0f, 1.0f, 0.40f, "", 1.0f, 2));
-    p.push_back (floatParam (IDs::scatter,   "Scatter",    0.0f, 1.0f, 0.00f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::scatter,   "Scatter",    0.0f, 1.0f, fr::kDefaultScatter, "", 1.0f, 2));
     p.push_back (floatParam (IDs::fdnInject, "FDN Inject", 0.0f, 1.0f, 1.00f, "", 1.0f, 2));
     p.push_back (std::make_unique<AudioParameterBool> (
         ParameterID { IDs::binauralMonitor, 1 }, "Binaural Monitor", false));

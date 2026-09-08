@@ -2357,6 +2357,78 @@ int main()
                             ^ fr::bufferChecksum (fullUi.fullR.data(), kNe);
         expectTrue (h1 == h2, "same preset checksum identical (UI show/hide is editor-only)");
 
+        expectTrue (fr::earlyWetGain (0.0f) < 1.0f && fr::earlyWetGain (0.0f) >= 0.55f,
+                    "kEarly < 1 at s=0 (ER still audible in wet)");
+        expectTrue (fr::earlyWetGain (1.0f) < fr::earlyWetGain (fr::kDefaultScatter)
+                    && fr::earlyWetGain (fr::kDefaultScatter) < fr::earlyWetGain (0.0f)
+                    && fr::earlyWetGain (1.0f) >= 0.40f,
+                    "kEarly falls with scatter; floor keeps small rooms");
+        expectTrue (std::abs (fr::kDefaultEarlyLateMix - 0.70f) < 1.0e-6f
+                    && std::abs (fr::kDefaultScatter - 0.30f) < 1.0e-6f
+                    && std::abs (fr::kDefaultLateWidth - 1.20f) < 1.0e-6f
+                    && std::abs (fr::kDefaultDryWet - 0.38f) < 1.0e-6f
+                    && std::abs (fr::kDefaultRt60 - 3.20f) < 1.0e-6f
+                    && std::abs (fr::kDefaultHfDamping - 0.28f) < 1.0e-6f
+                    && std::abs (fr::kDefaultModulation - 0.30f) < 1.0e-6f,
+                    "product mix / scatter / width / wet / RT60 / HF / mod defaults");
+
+        // Fully wet + high RT60: longer far tail; ER ILD inside wet is reduced.
+        {
+            fr::IsmConfig listen = d;
+            listen.scatter = 0.0f;
+            listen.randomize = false;
+            const auto erOld = fr::ImageSourceEngine::buildTaps (listen);
+            listen.scatter = fr::kDefaultScatter;
+            const auto erNew = fr::ImageSourceEngine::buildTaps (listen);
+
+            constexpr int kNt = 48000;
+            fr::FdnConfig fcOld = fc;
+            fcOld.rt60 = 2.5f;
+            fcOld.hfDamping = 0.35f;
+            fcOld.lateWidth = 1.0f;
+            fcOld.modulation = 0.22f;
+            fr::FdnConfig fcNew = fc;
+            fcNew.rt60 = 6.0f;
+            fcNew.hfDamping = fr::kDefaultHfDamping;
+            fcNew.lateWidth = fr::kDefaultLateWidth;
+            fcNew.modulation = fr::kDefaultModulation;
+
+            fr::ParallelRender oldR, newR;
+            fr::renderErFdnFull (erOld, fcOld, erOld.injectScale, kNt, oldR);
+            fr::renderErFdnFull (erNew, fcNew, erNew.injectScale, kNt, newR);
+
+            const float mixOld = 0.42f, kOld = 1.0f;
+            const float mixNew = fr::kDefaultEarlyLateMix;
+            const float kNew = fr::earlyWetGain (fr::kDefaultScatter);
+            double eFarOld = 0.0, eFarNew = 0.0, ildOld = 0.0, ildNew = 0.0, eErOld = 0.0, eErNew = 0.0;
+            for (int i = 480; i < 1920; ++i) // ~10–40 ms ER window
+            {
+                const float oL = (1.0f - mixOld) * oldR.erL[(size_t) i] * kOld + mixOld * oldR.fdnL[(size_t) i];
+                const float oR = (1.0f - mixOld) * oldR.erR[(size_t) i] * kOld + mixOld * oldR.fdnR[(size_t) i];
+                const float nL = (1.0f - mixNew) * newR.erL[(size_t) i] * kNew + mixNew * newR.fdnL[(size_t) i];
+                const float nR = (1.0f - mixNew) * newR.erR[(size_t) i] * kNew + mixNew * newR.fdnR[(size_t) i];
+                eErOld += (double) oL * oL + (double) oR * oR;
+                eErNew += (double) nL * nL + (double) nR * nR;
+                ildOld += std::abs ((double) oL * oL - (double) oR * oR);
+                ildNew += std::abs ((double) nL * nL - (double) nR * nR);
+            }
+            for (int i = 19200; i < 43200; ++i) // 400–900 ms far tail
+            {
+                const float oL = (1.0f - mixOld) * oldR.erL[(size_t) i] * kOld + mixOld * oldR.fdnL[(size_t) i];
+                const float oR = (1.0f - mixOld) * oldR.erR[(size_t) i] * kOld + mixOld * oldR.fdnR[(size_t) i];
+                const float nL = (1.0f - mixNew) * newR.erL[(size_t) i] * kNew + mixNew * newR.fdnL[(size_t) i];
+                const float nR = (1.0f - mixNew) * newR.erR[(size_t) i] * kNew + mixNew * newR.fdnR[(size_t) i];
+                eFarOld += (double) oL * oL + (double) oR * oR;
+                eFarNew += (double) nL * nL + (double) nR * nR;
+            }
+            const double ildNOld = ildOld / std::max (eErOld, 1.0e-30);
+            const double ildNNew = ildNew / std::max (eErNew, 1.0e-30);
+            expectTrue (eFarNew > eFarOld * 1.15,
+                        "fully wet + high RT60 keeps a longer far tail");
+            expectTrue (ildNNew + 0.02 < ildNOld,
+                        "product wet reduces ER ILD (source not nailed)");
+        }
+
         // E: each image → ACN+SN3D by arrival dir; stereo isolated.
         fr::IsmConfig hoa = d;
         hoa.scatter = 0.0f;

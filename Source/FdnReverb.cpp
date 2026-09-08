@@ -87,7 +87,7 @@ void FdnReverb::prepare (double sampleRate)
     // Side so the tail has audible width without going L ≈ −R.
     // Target measured Pearson ~0.62–0.75; Mid energy still > 2× Side.
     constexpr float kMidW = 0.25f;
-    constexpr float kSideW = 0.130f;
+    constexpr float kSideW = 0.142f;
     float side[kLines];
     float sideSum = 0.0f;
     for (int i = 0; i < kLines; ++i)

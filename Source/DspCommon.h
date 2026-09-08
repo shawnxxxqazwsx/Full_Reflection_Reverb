@@ -160,9 +160,26 @@ inline float scaledWallBeta (float globalBeta, float faceTrim, float defaultBeta
     on tMix. Conservation (ε allowed): in the fade window, faded-ER energy
     plus kEarlyFdnInject² · early (parallel send) tracks the EDR remainder.
     handoffGainFromEdr already compresses bandEnergy, and FDN
-    inputScale_ = 0.50 * handoffGain, so 0.16 is not 1/√2. Default
-    scatter=0 / fdnInject=1 keeps this coefficient bit-identical. */
+    inputScale_ = 0.50 * handoffGain, so 0.16 is not 1/√2. fdnInject=1
+    keeps this coefficient bit-identical (scatter only dims ER in the wet mix). */
 inline constexpr float kEarlyFdnInject = 0.16f;
+
+/** Product wet bus: wet = (1−mix)·ER·kEarly + mix·Late.
+    kEarly < 1 so specular images cannot nail direction inside fully-wet.
+    Falls with scatter; floor keeps booths / small rooms audible. */
+inline constexpr float kDefaultEarlyLateMix = 0.70f;
+inline constexpr float kDefaultScatter      = 0.30f;
+inline constexpr float kDefaultLateWidth    = 1.20f;
+inline constexpr float kDefaultDryWet       = 0.38f;
+inline constexpr float kDefaultRt60         = 3.20f;
+inline constexpr float kDefaultHfDamping    = 0.28f;
+inline constexpr float kDefaultModulation   = 0.30f;
+
+inline float earlyWetGain (float scatter) noexcept
+{
+    scatter = clampf (scatter, 0.0f, 1.0f);
+    return 0.70f - 0.28f * scatter; // 0.70 … 0.42
+}
 
 /** Fraction of last-order IS energy treated as leftover that would have
     become order N+1. Metered always; extra inject only when scatter>0. */
