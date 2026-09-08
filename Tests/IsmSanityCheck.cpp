@@ -1883,6 +1883,21 @@ int main()
                         "polygon rim/alcove ER is distinguishable from the centre");
             expectTrue (! sameDelays (polyRim, box),
                         "polygon alcove ER is not a silent shoe-box fallback");
+
+            fr::planGeo::CollectStats st {};
+            fr::planGeo::PlanImage imgs[fr::planGeo::kMaxPlanImages];
+            const int nVis = fr::planGeo::collectPlanImages (fr::PlanShape::lShape, 6.0f, 4.0f,
+                                                             5.1f, 2.9f, 2.2f, 2.5f,
+                                                             3, imgs, fr::planGeo::kMaxPlanImages, &st);
+            std::printf ("  L Valid+Visible  kept=%d  invalid=%d  occluded=%d  frontier=%d\n",
+                         nVis, st.invalidDropped, st.occludedDropped, st.frontier);
+            expectTrue (nVis > 4 && st.occludedDropped > 0,
+                        "L-arm Valid+Visible drops occluded higher-order ghosts");
+            expectTrue (st.frontier > nVis && st.frontier <= fr::planGeo::kMaxFrontier,
+                        "polygon frontier is bounded and larger than the kept set");
+            expectTrue (alcT.usedPolygonal && alcT.polyOccludedDropped >= 0
+                        && ! alcT.clampedToPlan,
+                        "alcove build stays polygonal (no shoe-box retopology)");
         }
 
         auto differsFromLegacy = [&] (fr::PlanShape shape, const char* name)

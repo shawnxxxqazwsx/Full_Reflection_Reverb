@@ -7,7 +7,7 @@
 - **E2:** Flat / Barrel / Dome / Wide Barrel affect ISM Z lattice + mild FDN colour. Does not raise `airAbsorption`; colour fades when user HF / room extra is already dark
 - **C:** Barron-style early efficiency constrains barrel/dome stacked gain: overhead arrivals are reduced vs lateral. ER-only — FDN colour is not a concave-mirror. Coordinates with wall β / airAbsorption / D4 (does not raise them)
 - **E3:** Vineyard / L-Shape / Polygon use piecewise wall-image ER (8-pt wrap / 6-pt L / 8-gon). Shoe-box / corridor stay exact
-- **B:** Polygon visibility uses Borish first-hit occlusion; last hop cannot cut a notch. Outside-plan clamp prefers the nearest alcove wall (not the room centre). L-arm / polygon rim ER are distinguishable without clamp-only. Shoe-box / corridor stay exact
+- **B:** Polygon ISM keeps an image only if **Valid** (backtracked hit ∈ wall segment) **and** **Visible** (physical segments hit no other face). Invalid/occluded are dropped and counted — never a shoe-box retopology. DFS frontier capped at 4096 with 1/r·β energy prune. Shoe-box / corridor stay the exact grid. Clamp (H3) stays explicit for exterior points.
 - **M5:** Late Width now spreads speaker-bed / surround decode (quiet LFE skipped) and widens HOA Y. Stereo `process()` Mid/Side path unchanged
 - **E1:** HOA2 (`ambisonic(2)`, 9 ch) and HOA3 (`ambisonic(3)`, 16 ch) ACN/SN3D. FOA / stereo / 9.1.6 / Auro unchanged
 - **H1:** Geometry rebuild (Src / Shape / Ceiling) no longer `reset()`s the FDN tank

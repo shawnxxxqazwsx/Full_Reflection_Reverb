@@ -22,9 +22,11 @@ inline constexpr float kEps        = 1.0e-5f;
 inline constexpr float kScaleMin   = 0.38f;
 inline constexpr float kScaleMax   = 1.62f;
 inline constexpr float kHorseshoeOpenScale = 1.22f;
-inline constexpr int   kMaxWalls     = 20;
-inline constexpr int   kMaxPlanImages = 768;
-inline constexpr int   kMaxIsmOrder  = 5;
+inline constexpr int   kMaxWalls      = 20;
+inline constexpr int   kMaxPlanImages = 1024;  // keep-best pool after Valid+Visible
+inline constexpr int   kMaxFrontier   = 4096;  // DFS visit cap; energy-prune when full
+inline constexpr int   kMaxIsmOrder   = 5;
+inline constexpr float kBoundTol      = 2.0e-3f; // Valid: reflection may sit on the edge
 
 inline bool usesPolygonalIsm (PlanShape shape) noexcept;
 
@@ -44,6 +46,15 @@ struct PlanImage
     float x = 0.f, y = 0.f;
     int   order = 0;
     int   hits[4] {}; // L R F B
+    float score = 0.f; // 1/r · β^hits proxy for frontier prune
+};
+
+struct CollectStats
+{
+    int kept = 0;
+    int invalidDropped = 0;
+    int occludedDropped = 0;
+    int frontier = 0;
 };
 
 inline float clampf (float v, float lo, float hi) noexcept
@@ -114,6 +125,29 @@ inline bool raySeg (float ox, float oy, float dx, float dy,
         return false;
 
     tHit = t;
+    return true;
+}
+
+inline bool raySegFull (float ox, float oy, float dx, float dy,
+                        float ax, float ay, float bx, float by,
+                        float& tHit, float& uHit) noexcept
+{
+    const float ex = bx - ax;
+    const float ey = by - ay;
+    const float det = dx * ey - dy * ex;
+    if (std::abs (det) < kEps)
+        return false;
+
+    const float inv = 1.f / det;
+    const float rx = ax - ox;
+    const float ry = ay - oy;
+    const float t = (rx * ey - ry * ex) * inv;
+    const float u = (rx * dy - ry * dx) * inv;
+    if (t <= kEps)
+        return false;
+
+    tHit = t;
+    uHit = u;
     return true;
 }
 
@@ -569,85 +603,120 @@ struct CollectCtx
     Vec2 images[kMaxIsmOrder + 1] {};
     int  seq[kMaxIsmOrder] {};
     int  hits[4] {};
+    int  frontier = 0;
+    int  droppedInvalid = 0;
+    int  droppedOccluded = 0;
 };
 
-inline int firstHitWall (float ox, float oy, float dx, float dy,
-                         const Wall* walls, int nWalls, float& tHit) noexcept
+/** Gate 1 — Valid (Borish): each backtracked hit lies on that wall segment. */
+inline bool validReflection (const CollectCtx& ctx, int depth, Vec2* hits) noexcept
 {
-    float best = 1.0e9f;
-    int idx = -1;
-    for (int i = 0; i < nWalls; ++i)
-    {
-        float t = 0.f;
-        if (raySeg (ox, oy, dx, dy, walls[i].a.x, walls[i].a.y,
-                    walls[i].b.x, walls[i].b.y, t) && t < best)
-        {
-            best = t;
-            idx = i;
-        }
-    }
-    if (idx < 0)
-        return -1;
-    tHit = best;
-    return idx;
-}
-
-/** Borish validity + occlusion: sequence wall is the first hit; last hop
-    to the source must not cut through another wall (alcove / notch). */
-inline bool visiblePath (const CollectCtx& ctx, int depth) noexcept
-{
+    if (hits == nullptr || depth < 1)
+        return false;
+    hits[0] = ctx.lis;
     Vec2 p = ctx.lis;
     for (int j = depth; j >= 1; --j)
     {
-        const int wi = ctx.seq[j - 1];
-        const Wall& w = ctx.walls[wi];
+        const Wall& w = ctx.walls[ctx.seq[j - 1]];
         const float dx = ctx.images[j].x - p.x;
         const float dy = ctx.images[j].y - p.y;
-        float tSeq = 0.f;
-        if (! raySeg (p.x, p.y, dx, dy, w.a.x, w.a.y, w.b.x, w.b.y, tSeq))
+        float t = 0.f, u = 0.f;
+        if (! raySegFull (p.x, p.y, dx, dy, w.a.x, w.a.y, w.b.x, w.b.y, t, u))
             return false;
-        if (tSeq > 1.f + 1.0e-3f)
+        if (t > 1.f + kBoundTol)
             return false;
-        float tFirst = 0.f;
-        const int hit = firstHitWall (p.x, p.y, dx, dy, ctx.walls, ctx.nWalls, tFirst);
-        if (hit < 0 || (hit != wi && tFirst + 2.0e-3f < tSeq))
+        if (u < -kBoundTol || u > 1.f + kBoundTol)
             return false;
-        p.x += dx * tSeq;
-        p.y += dy * tSeq;
+        p.x += dx * t;
+        p.y += dy * t;
+        hits[depth - j + 1] = p;
     }
-    if (depth >= 1)
+    hits[depth + 1] = ctx.images[0];
+    return true;
+}
+
+/** Gate 2 — Visible: each physical segment hits no face except its endpoints. */
+inline bool visibleSegments (const CollectCtx& ctx, const Vec2* hits, int nPts) noexcept
+{
+    if (hits == nullptr || nPts < 2)
+        return false;
+    for (int i = 0; i < nPts - 1; ++i)
     {
-        const float dx = ctx.images[0].x - p.x;
-        const float dy = ctx.images[0].y - p.y;
-        if (dx * dx + dy * dy < 1.0e-10f)
-            return true;
-        float tFirst = 0.f;
-        const int hit = firstHitWall (p.x, p.y, dx, dy, ctx.walls, ctx.nWalls, tFirst);
-        if (hit >= 0 && tFirst < 1.f - 2.0e-3f)
-            return false;
+        const float ox = hits[i].x, oy = hits[i].y;
+        const float dx = hits[i + 1].x - ox;
+        const float dy = hits[i + 1].y - oy;
+        if (dx * dx + dy * dy < 1.0e-12f)
+            continue;
+        for (int w = 0; w < ctx.nWalls; ++w)
+        {
+            float t = 0.f, u = 0.f;
+            if (! raySegFull (ox, oy, dx, dy,
+                              ctx.walls[w].a.x, ctx.walls[w].a.y,
+                              ctx.walls[w].b.x, ctx.walls[w].b.y, t, u))
+                continue;
+            if (t > kBoundTol && t < 1.f - kBoundTol
+                && u >= -kBoundTol && u <= 1.f + kBoundTol)
+                return false;
+        }
     }
     return true;
 }
 
+inline float imageScore (const CollectCtx& ctx, int depth) noexcept
+{
+    const float dx = ctx.images[depth].x - ctx.lis.x;
+    const float dy = ctx.images[depth].y - ctx.lis.y;
+    const float r = std::sqrt (dx * dx + dy * dy);
+    const int h = ctx.hits[0] + ctx.hits[1] + ctx.hits[2] + ctx.hits[3];
+    return std::pow (0.98f, (float) h) / std::max (0.05f, r);
+}
+
+inline void keepImage (CollectCtx& ctx, int depth) noexcept
+{
+    PlanImage im;
+    im.x = ctx.images[depth].x;
+    im.y = ctx.images[depth].y;
+    im.order = depth;
+    im.hits[0] = ctx.hits[0];
+    im.hits[1] = ctx.hits[1];
+    im.hits[2] = ctx.hits[2];
+    im.hits[3] = ctx.hits[3];
+    im.score = imageScore (ctx, depth);
+    if (ctx.count < ctx.maxOut)
+    {
+        ctx.out[ctx.count++] = im;
+        return;
+    }
+    int weak = 0;
+    for (int i = 1; i < ctx.count; ++i)
+        if (ctx.out[i].score < ctx.out[weak].score)
+            weak = i;
+    if (im.score > ctx.out[weak].score)
+        ctx.out[weak] = im;
+}
+
 inline void collectDfs (CollectCtx& ctx, int depth, int lastWall) noexcept
 {
-    if (ctx.count >= ctx.maxOut)
+    if (ctx.frontier >= kMaxFrontier)
         return;
+    ++ctx.frontier;
 
-    if (depth == 0 || visiblePath (ctx, depth))
+    if (depth == 0)
     {
-        PlanImage im;
-        im.x = ctx.images[depth].x;
-        im.y = ctx.images[depth].y;
-        im.order = depth;
-        im.hits[0] = ctx.hits[0];
-        im.hits[1] = ctx.hits[1];
-        im.hits[2] = ctx.hits[2];
-        im.hits[3] = ctx.hits[3];
-        ctx.out[ctx.count++] = im;
+        keepImage (ctx, depth);
+    }
+    else
+    {
+        Vec2 hits[kMaxIsmOrder + 2] {};
+        if (! validReflection (ctx, depth, hits))
+            ++ctx.droppedInvalid;
+        else if (! visibleSegments (ctx, hits, depth + 2))
+            ++ctx.droppedOccluded;
+        else
+            keepImage (ctx, depth);
     }
 
-    if (depth >= ctx.maxOrder || ctx.count >= ctx.maxOut)
+    if (depth >= ctx.maxOrder || ctx.frontier >= kMaxFrontier)
         return;
 
     for (int w = 0; w < ctx.nWalls; ++w)
@@ -675,7 +744,8 @@ inline int compactPlanImages (PlanImage* imgs, int n) noexcept
             const float dy = imgs[i].y - imgs[j].y;
             if (dx * dx + dy * dy < 9.0e-4f) // 3 cm
             {
-                if (imgs[i].order < imgs[j].order)
+                if (imgs[i].order < imgs[j].order
+                    || (imgs[i].order == imgs[j].order && imgs[i].score > imgs[j].score))
                     imgs[j] = imgs[i];
                 dup = true;
                 break;
@@ -687,11 +757,16 @@ inline int compactPlanImages (PlanImage* imgs, int n) noexcept
     return w;
 }
 
-/** 2D piecewise-linear images, including the order-0 source. Returns 0 if unusable. */
+/** 2D piecewise-linear images, including the order-0 source. Returns 0 if
+    unusable (src/lis outside). Polygon mode always runs Valid+Visible;
+    invalid/occluded images are dropped — never a shoe-box retopology. */
 inline int collectPlanImages (PlanShape shape, float Lx, float Ly,
                               float srcX, float srcY, float lisX, float lisY,
-                              int maxOrder, PlanImage* out, int maxOut) noexcept
+                              int maxOrder, PlanImage* out, int maxOut,
+                              CollectStats* stats = nullptr) noexcept
 {
+    if (stats != nullptr)
+        *stats = {};
     if (out == nullptr || maxOut <= 0)
         return 0;
     if (! usesPolygonalIsm (shape))
@@ -714,7 +789,15 @@ inline int collectPlanImages (PlanShape shape, float Lx, float Ly,
     ctx.maxOut = maxOut < kMaxPlanImages ? maxOut : kMaxPlanImages;
     ctx.images[0] = { srcX, srcY };
     collectDfs (ctx, 0, -1);
-    return compactPlanImages (out, ctx.count);
+    const int kept = compactPlanImages (out, ctx.count);
+    if (stats != nullptr)
+    {
+        stats->kept = kept;
+        stats->invalidDropped = ctx.droppedInvalid;
+        stats->occludedDropped = ctx.droppedOccluded;
+        stats->frontier = ctx.frontier;
+    }
+    return kept;
 }
 
 inline bool usesPolygonalIsm (PlanShape shape) noexcept

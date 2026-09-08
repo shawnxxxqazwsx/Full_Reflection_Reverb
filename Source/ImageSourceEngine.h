@@ -88,6 +88,8 @@ struct IsmBuildResult
     float handoffBandEnergy = 0.0f; // pre-fade ISM energy in the crossover window
     bool  usedPolygonal = false;
     bool  clampedToPlan = false;
+    int   polyInvalidDropped = 0;
+    int   polyOccludedDropped = 0;
 };
 
 /** Allen–Berkley image source engine (early reflections only).

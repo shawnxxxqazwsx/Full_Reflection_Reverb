@@ -149,10 +149,13 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     if (tryPoly)
     {
         planGeo::PlanImage imgs[planGeo::kMaxPlanImages];
+        planGeo::CollectStats st;
         int n2d = planGeo::collectPlanImages (cfg.planShape, cfg.lx, cfg.ly,
                                              cfg.src.x, cfg.src.y,
                                              cfg.lis.x, cfg.lis.y,
-                                             N, imgs, planGeo::kMaxPlanImages);
+                                             N, imgs, planGeo::kMaxPlanImages, &st);
+        out.polyInvalidDropped = st.invalidDropped;
+        out.polyOccludedDropped = st.occludedDropped;
         // Never fall back to the shoe-box lattice for polygonal plans.
         if (n2d <= 0)
         {
