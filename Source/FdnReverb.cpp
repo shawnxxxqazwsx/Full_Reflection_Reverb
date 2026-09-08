@@ -37,6 +37,8 @@ void FdnReverb::prepare (double sampleRate)
     const int predNeed = nextPowerOfTwo ((int) std::ceil (std::max (sampleRate, 96000.0) * 0.75) + 8);
     predelay_.assign ((size_t) predNeed, 0.0f);
     predMask_ = predNeed - 1;
+    for (int c = 0; c < 16; ++c)
+        hoaPred_[(size_t) c].assign ((size_t) predNeed, 0.0f);
 
     // Late stereo: shared Mid + mean-zero Side.
     // History: (i&1) decode made outR ≈ −outL (Side-only). The 0.25/0.095 pair
@@ -112,6 +114,8 @@ void FdnReverb::reset() noexcept
         modPhase_[(size_t) i] = (float) i * 0.41f;
     }
     std::fill (predelay_.begin(), predelay_.end(), 0.0f);
+    for (int c = 0; c < 16; ++c)
+        std::fill (hoaPred_[(size_t) c].begin(), hoaPred_[(size_t) c].end(), 0.0f);
     predWrite_ = 0;
 }
 
@@ -350,6 +354,17 @@ void FdnReverb::setSurroundDecode (const float* weights, int nOut) noexcept
         surroundW_[(size_t) i] = weights[i];
 }
 
+void FdnReverb::setSurroundEncode (const float* weights, int nIn) noexcept
+{
+    surroundInCh_ = clampi (nIn, 0, 16);
+    surroundInW_.fill (0.0f);
+    if (weights == nullptr || surroundInCh_ <= 0)
+        return;
+    const int n = surroundInCh_ * kLines;
+    for (int i = 0; i < n; ++i)
+        surroundInW_[(size_t) i] = weights[i];
+}
+
 void FdnReverb::processSurround (const float* in, float* const* out, int nOut, int numSamples) noexcept
 {
     if (in == nullptr || out == nullptr || nOut <= 0 || predelay_.empty())
@@ -448,6 +463,155 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
             auto& line = lines_[(size_t) i];
             const int len = length_[i];
             line[(size_t) write_[i]] = z[i] * hadamardScale + x
+                                       + diff * (z[(i + 5) & (kLines - 1)] - z[i]);
+            write_[i] = write_[i] + 1;
+            if (write_[i] >= len)
+                write_[i] = 0;
+        }
+
+        for (int c = 0; c < chUse; ++c)
+            if (out[c] != nullptr)
+                out[c][n] = acc[c];
+
+        pw = (pw + 1) & predMask_;
+    }
+
+    predWrite_ = pw;
+}
+
+void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
+                                     float* const* out, int nOut, int numSamples) noexcept
+{
+    if (in == nullptr || out == nullptr || nIn <= 0 || nOut <= 0 || predelay_.empty())
+        return;
+
+    consumeQueuedUpdate();
+
+    const float fs = cfg_.sampleRate;
+    int minLen = length_[0];
+    for (int i = 1; i < kLines; ++i)
+        minLen = std::min (minLen, length_[i]);
+    const float minLineSec = (float) std::max (1, minLen) / fs;
+    const float targetOnset = cfg_.predelaySeconds + cfg_.handoffSeconds;
+    const float predSec = clampf (targetOnset - minLineSec, 1.0f / fs, 0.70f);
+    const float maxPred = (float) predMask_ - 4.0f;
+    const float predDelay = clampf (predSec * fs, 1.0f, maxPred);
+    const float inS = inputScale_;
+    const float hadamardScale = 0.25f;
+    const int chUse = clampi (nOut, 1, 16);
+    const int inUse = clampi (nIn, 1, surroundInCh_ > 0 ? surroundInCh_ : nIn);
+    const int inRows = clampi (inUse, 1, 16);
+    const float modAmt = cfg_.modulation;
+    const bool modulate = modAmt > 1.0e-5f;
+    const float invFs = 1.0f / std::max (1.0f, fs);
+    const float diff = modulate ? modAmt * 0.09f : 0.0f;
+    const bool haveEnc = surroundInCh_ > 0;
+
+    int pw = predWrite_;
+
+    for (int n = 0; n < numSamples; ++n)
+    {
+        for (int c = 0; c < inRows; ++c)
+        {
+            auto& pred = hoaPred_[(size_t) c];
+            if (pred.empty())
+                continue;
+            pred[(size_t) pw] = (in[c] != nullptr) ? in[c][n] : 0.0f;
+        }
+
+        float xLine[kLines] {};
+        if (haveEnc)
+        {
+            float delayed[16] {};
+            for (int c = 0; c < inRows; ++c)
+            {
+                auto& pred = hoaPred_[(size_t) c];
+                if (pred.empty())
+                    continue;
+                delayed[c] = interpolateLagrange3 (pred.data(), predMask_, (float) pw - predDelay);
+            }
+            for (int i = 0; i < kLines; ++i)
+            {
+                float x = 0.0f;
+                for (int c = 0; c < inRows; ++c)
+                    x += delayed[c] * surroundInW_[(size_t) (c * kLines + i)];
+                xLine[i] = x * inS;
+            }
+        }
+        else
+        {
+            auto& pred0 = hoaPred_[0];
+            const float x = pred0.empty() ? 0.0f
+                : interpolateLagrange3 (pred0.data(), predMask_, (float) pw - predDelay) * inS;
+            for (int i = 0; i < kLines; ++i)
+                xLine[i] = x;
+        }
+
+        float z[kLines];
+        for (int i = 0; i < kLines; ++i)
+        {
+            auto& line = lines_[(size_t) i];
+            const int len = length_[i];
+            float s;
+            if (! modulate)
+            {
+                int rp = write_[i] - len;
+                while (rp < 0)
+                    rp += len;
+                s = line[(size_t) rp];
+            }
+            else
+            {
+                float ph = modPhase_[i] + kTwoPi * kModHz[i] * invFs;
+                if (ph > kTwoPi)
+                    ph -= kTwoPi;
+                modPhase_[i] = ph;
+                const float depth = modAmt * (1.55f + 0.50f * (float) (i % 7));
+                s = interpolateLagrange3Wrapped (line.data(), len,
+                                                 (float) write_[i] - (float) len + depth * std::sin (ph));
+            }
+            const float a = lp_[i];
+            z[i] = gain_[i] * (1.0f - a) * s + a * lpState_[i];
+            lpState_[i] = z[i];
+        }
+
+        float acc[16] {};
+        if (surroundCh_ > 0)
+        {
+            const int rows = surroundCh_ < chUse ? surroundCh_ : chUse;
+            for (int c = 0; c < rows; ++c)
+                for (int i = 0; i < kLines; ++i)
+                    acc[c] += z[i] * surroundW_[(size_t) (c * kLines + i)];
+        }
+        else
+        {
+            for (int i = 0; i < kLines; ++i)
+            {
+                acc[0] += z[i] * outL_[i];
+                if (chUse > 1)
+                    acc[1] += z[i] * outR_[i];
+            }
+        }
+
+        for (int len = 1; len < kLines; len <<= 1)
+        {
+            for (int i = 0; i < kLines; i += len << 1)
+            {
+                for (int j = 0; j < len; ++j)
+                {
+                    const float a = z[i + j];
+                    const float b = z[i + j + len];
+                    z[i + j] = a + b;
+                    z[i + j + len] = a - b;
+                }
+            }
+        }
+
+        for (int i = 0; i < kLines; ++i)
+        {
+            auto& line = lines_[(size_t) i];
+            const int len = length_[i];
+            line[(size_t) write_[i]] = z[i] * hadamardScale + xLine[i]
                                        + diff * (z[(i + 5) & (kLines - 1)] - z[i]);
             write_[i] = write_[i] + 1;
             if (write_[i] >= len)

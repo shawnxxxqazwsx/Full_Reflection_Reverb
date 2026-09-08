@@ -289,6 +289,32 @@ inline void encodeHoaAcnSn3d (int order, float dx, float dy, float dz, float* ou
     out[15] = s58 * x * (x2 - 3.0f * y2);
 }
 
+/** Shared virtual-source sphere for Scheme I MIMO (encode + decode). */
+inline constexpr float kFdnSphereAzEl[16][2] = {
+    {   0.0f,  0.0f }, {  45.0f,  0.0f }, {  90.0f,  0.0f }, { 135.0f,  0.0f },
+    { 180.0f,  0.0f }, { -135.0f, 0.0f }, { -90.0f,  0.0f }, { -45.0f,  0.0f },
+    {  30.0f, 35.0f }, { -30.0f, 35.0f }, { 150.0f, 35.0f }, { -150.0f, 35.0f },
+    {   0.0f,-25.0f }, { 180.0f,-25.0f }, {  90.0f, 55.0f }, { -90.0f, 55.0f }
+};
+
+/** HOA → 16 FDN lines (row-major: ACN * 16). Raw SN3D; W=1 broadcasts like mono. */
+inline void fillFdnEncodeHoa (int order, float* w) noexcept
+{
+    constexpr int N = 16;
+    const int C = order <= 1 ? 4 : (order == 2 ? 9 : 16);
+    for (int i = 0; i < C * N; ++i)
+        w[i] = 0.0f;
+    for (int line = 0; line < N; ++line)
+    {
+        float rx, ry, rz;
+        azElToRoomDir (kFdnSphereAzEl[line][0], kFdnSphereAzEl[line][1], rx, ry, rz);
+        float hoa[16];
+        encodeHoaAcnSn3d (order, rx, ry, rz, hoa);
+        for (int ch = 0; ch < C; ++ch)
+            w[ch * N + line] = hoa[ch];
+    }
+}
+
 /** 16 FDN lines → HOA (row-major: ACN * 16). FOA decode stays fillFdnDecodeFoa. */
 inline void fillFdnDecodeHoa (int order, float* w) noexcept
 {
@@ -297,17 +323,10 @@ inline void fillFdnDecodeHoa (int order, float* w) noexcept
     for (int i = 0; i < C * N; ++i)
         w[i] = 0.0f;
 
-    const float azEl[N][2] = {
-        {   0.0f,  0.0f }, {  45.0f,  0.0f }, {  90.0f,  0.0f }, { 135.0f,  0.0f },
-        { 180.0f,  0.0f }, { -135.0f, 0.0f }, { -90.0f,  0.0f }, { -45.0f,  0.0f },
-        {  30.0f, 35.0f }, { -30.0f, 35.0f }, { 150.0f, 35.0f }, { -150.0f, 35.0f },
-        {   0.0f,-25.0f }, { 180.0f,-25.0f }, {  90.0f, 55.0f }, { -90.0f, 55.0f }
-    };
-
     for (int line = 0; line < N; ++line)
     {
         float rx, ry, rz;
-        azElToRoomDir (azEl[line][0], azEl[line][1], rx, ry, rz);
+        azElToRoomDir (kFdnSphereAzEl[line][0], kFdnSphereAzEl[line][1], rx, ry, rz);
         float hoa[16];
         encodeHoaAcnSn3d (order, rx, ry, rz, hoa);
         for (int ch = 0; ch < C; ++ch)
@@ -337,17 +356,10 @@ inline void fillFdnDecodeFoa (float* w /* 4 * 16 */) noexcept
     for (int i = 0; i < C * N; ++i)
         w[i] = 0.0f;
 
-    const float azEl[N][2] = {
-        {   0.0f,  0.0f }, {  45.0f,  0.0f }, {  90.0f,  0.0f }, { 135.0f,  0.0f },
-        { 180.0f,  0.0f }, { -135.0f, 0.0f }, { -90.0f,  0.0f }, { -45.0f,  0.0f },
-        {  30.0f, 35.0f }, { -30.0f, 35.0f }, { 150.0f, 35.0f }, { -150.0f, 35.0f },
-        {   0.0f,-25.0f }, { 180.0f,-25.0f }, {  90.0f, 55.0f }, { -90.0f, 55.0f }
-    };
-
     for (int line = 0; line < N; ++line)
     {
         float rx, ry, rz;
-        azElToRoomDir (azEl[line][0], azEl[line][1], rx, ry, rz);
+        azElToRoomDir (kFdnSphereAzEl[line][0], kFdnSphereAzEl[line][1], rx, ry, rz);
         float foa[4];
         encodeFoaAcnSn3d (rx, ry, rz, foa);
         for (int ch = 0; ch < C; ++ch)

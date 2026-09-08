@@ -40,7 +40,12 @@ public:
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
     /** Late energy per speaker. Stereo process() is unchanged. nOut ≤ 16. */
     void setSurroundDecode (const float* weights /* nOut * kLines */, int nOut) noexcept;
+    /** Scheme I MIMO: HOA ACN → lines. weights[ch * kLines + line], nIn ≤ 16. */
+    void setSurroundEncode (const float* weights /* nIn * kLines */, int nIn) noexcept;
     void processSurround (const float* in, float* const* out, int nOut, int numSamples) noexcept;
+    /** HOA-in → HOA-out. Shared D3 handoff predelay, then per-line SN3D inject. */
+    void processSurroundMimo (const float* const* in, int nIn,
+                              float* const* out, int nOut, int numSamples) noexcept;
 
     [[nodiscard]] float currentRt60() const noexcept { return cfg_.rt60; }
     [[nodiscard]] float totalDelaySeconds() const noexcept;
@@ -71,9 +76,12 @@ private:
     std::array<float, kLines> outR_ {};
     std::array<float, kLines> modPhase_ {};
     std::array<float, kLines * 16> surroundW_ {};
+    std::array<float, kLines * 16> surroundInW_ {};
     int surroundCh_ = 0;
+    int surroundInCh_ = 0;
 
     std::vector<float> predelay_;
+    std::array<std::vector<float>, 16> hoaPred_;
     int predMask_ = 0;
     int predWrite_ = 0;
 

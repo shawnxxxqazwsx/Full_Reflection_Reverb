@@ -500,6 +500,8 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
     const auto layout = fr::layoutFor (immersiveKind_);
     layoutCount_ = layout.count;
     lfeIndex_ = layout.lfeIndex;
+    hoaMimo_ = false;
+    fdn_.setSurroundEncode (nullptr, 0);
 
     if (immersiveKind_ == fr::ImmersiveLayout::atmos916
         || immersiveKind_ == fr::ImmersiveLayout::itu916)
@@ -521,8 +523,12 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
         float w[fr::kFoaChannels * fr::FdnReverb::kLines];
         fr::fillFdnDecodeFoa (w);
         fdn_.setSurroundDecode (w, fr::kFoaChannels);
+        float enc[fr::kFoaChannels * fr::FdnReverb::kLines];
+        fr::fillFdnEncodeHoa (1, enc);
+        fdn_.setSurroundEncode (enc, fr::kFoaChannels);
         layoutCount_ = fr::kFoaChannels;
         lfeIndex_ = -1;
+        hoaMimo_ = true;
         fillHoaHostMap (out, fr::kFoaChannels, hostMap_);
     }
     else if (immersiveKind_ == fr::ImmersiveLayout::hoa2
@@ -533,16 +539,22 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
         float w[fr::kMaxHoaChannels * fr::FdnReverb::kLines];
         fr::fillFdnDecodeHoa (order, w);
         fdn_.setSurroundDecode (w, nCh);
+        float enc[fr::kMaxHoaChannels * fr::FdnReverb::kLines];
+        fr::fillFdnEncodeHoa (order, enc);
+        fdn_.setSurroundEncode (enc, nCh);
         layoutCount_ = nCh;
         lfeIndex_ = -1;
+        hoaMimo_ = true;
         fillHoaHostMap (out, nCh, hostMap_);
     }
     else
     {
         fdn_.setSurroundDecode (nullptr, 0);
+        fdn_.setSurroundEncode (nullptr, 0);
         hostMap_.fill (-1);
         layoutCount_ = 0;
         lfeIndex_ = -1;
+        hoaMimo_ = false;
     }
 
     for (int i = 0; i < in.size() && i < (int) inMixW_.size(); ++i)
@@ -623,30 +635,57 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
         }
 
         const int nSpk = juce::jmax (1, layoutCount_);
-        ism_.processSpeakers (inScratch_.data(), earlyPtr, nSpk, m);
+        const bool mimoIn = hoaMimo_ && nIn > 2;
 
-        for (int i = 0; i < m; ++i)
+        if (mimoIn)
         {
-            if (fr::isAmbisonicKind (immersiveKind_))
+            for (int i = 0; i < m; ++i)
             {
-                inScratch_[(size_t) i] += 0.16f * earlyN_[0][(size_t) i]; // W only
-            }
-            else
-            {
-                float e = 0.0f;
-                int k = 0;
-                for (int c = 0; c < nSpk; ++c)
+                for (int acn = 0; acn < nSpk; ++acn)
                 {
-                    if (c == lfeIndex_)
-                        continue;
-                    e += earlyN_[(size_t) c][(size_t) i];
-                    ++k;
+                    const int host = hostMap_[(size_t) acn];
+                    hoaIn_[(size_t) acn][(size_t) i] =
+                        (host >= 0 && host < nIn) ? buffer.getReadPointer (host)[done + i] : 0.0f;
                 }
-                inScratch_[(size_t) i] += 0.16f * (k > 0 ? e / (float) k : 0.0f);
+                inScratch_[(size_t) i] = hoaIn_[0][(size_t) i]; // ISM still a point source from W
             }
         }
 
-        fdn_.processSurround (inScratch_.data(), latePtr, nSpk, m);
+        ism_.processSpeakers (inScratch_.data(), earlyPtr, nSpk, m);
+
+        if (mimoIn)
+        {
+            for (int i = 0; i < m; ++i)
+                hoaIn_[0][(size_t) i] += 0.16f * earlyN_[0][(size_t) i];
+            const float* inPtr[fr::kMaxHoaChannels];
+            for (int c = 0; c < nSpk; ++c)
+                inPtr[c] = hoaIn_[(size_t) c].data();
+            fdn_.processSurroundMimo (inPtr, nSpk, latePtr, nSpk, m);
+        }
+        else
+        {
+            for (int i = 0; i < m; ++i)
+            {
+                if (fr::isAmbisonicKind (immersiveKind_))
+                {
+                    inScratch_[(size_t) i] += 0.16f * earlyN_[0][(size_t) i];
+                }
+                else
+                {
+                    float e = 0.0f;
+                    int k = 0;
+                    for (int c = 0; c < nSpk; ++c)
+                    {
+                        if (c == lfeIndex_)
+                            continue;
+                        e += earlyN_[(size_t) c][(size_t) i];
+                        ++k;
+                    }
+                    inScratch_[(size_t) i] += 0.16f * (k > 0 ? e / (float) k : 0.0f);
+                }
+            }
+            fdn_.processSurround (inScratch_.data(), latePtr, nSpk, m);
+        }
 
         for (int i = 0; i < m; ++i)
         {

@@ -1340,6 +1340,68 @@ int main()
             sE += eL[(size_t) i] * eL[(size_t) i] + eR[(size_t) i] * eR[(size_t) i];
         expectTrue (sE > 0.0f, "stereo process() still has early energy after HOA tables");
 
+        // M11: HOA-in must not drop ACN>0. Scheme I encode → lines → decode.
+        {
+            float enc[16 * 16];
+            fr::fillFdnEncodeHoa (3, enc);
+            float eWrow = 0.0f, eXrow = 0.0f;
+            for (int line = 0; line < 16; ++line)
+            {
+                eWrow += enc[0 * 16 + line] * enc[0 * 16 + line];
+                eXrow += enc[3 * 16 + line] * enc[3 * 16 + line];
+            }
+            expectTrue (eWrow > 8.0f && eXrow > 1.0f, "HOA3 encode lights W and X across the sphere");
+
+            auto lateEnergy = [&] (int driveCh, float* outE) -> float
+            {
+                fr::FdnReverb fdnM;
+                fdnM.prepare (48000.0);
+                fr::FdnConfig mc;
+                mc.sampleRate = 48000.0f;
+                mc.rt60 = 1.2f;
+                mc.handoffSeconds = 0.020f;
+                mc.predelaySeconds = 0.0f;
+                mc.handoffGain = 0.3f;
+                fdnM.setConfig (mc);
+                fdnM.setSurroundDecode (dec3, 16);
+                fdnM.setSurroundEncode (enc, 16);
+                std::array<std::vector<float>, 16> inCh {}, outCh {};
+                const float* inP[16];
+                float* outP[16];
+                for (int c = 0; c < 16; ++c)
+                {
+                    inCh[(size_t) c].assign ((size_t) kN, 0.0f);
+                    outCh[(size_t) c].assign ((size_t) kN, 0.0f);
+                    inP[c] = inCh[(size_t) c].data();
+                    outP[c] = outCh[(size_t) c].data();
+                }
+                inCh[(size_t) driveCh][0] = 1.0f;
+                fdnM.processSurroundMimo (inP, 16, outP, 16, kN);
+                float sum = 0.0f;
+                for (int c = 0; c < 16; ++c)
+                {
+                    float e = 0.0f;
+                    for (int i = 0; i < kN; ++i)
+                        e += outCh[(size_t) c][(size_t) i] * outCh[(size_t) c][(size_t) i];
+                    outE[c] = e;
+                    sum += e;
+                }
+                return sum;
+            };
+
+            float eFromW[16] {}, eFromX[16] {}, eFromY[16] {};
+            const float sumW = lateEnergy (0, eFromW);
+            const float sumX = lateEnergy (3, eFromX);
+            const float sumY = lateEnergy (1, eFromY);
+            expectTrue (sumX > 1.0e-8f, "HOA3 X-only input produces late energy (not W-only eat)");
+            expectTrue (sumY > 1.0e-8f, "HOA3 Y-only input produces late energy");
+            expectTrue (sumW > 1.0e-8f, "HOA3 W-only input still produces late energy");
+            float diff = 0.0f;
+            for (int c = 0; c < 16; ++c)
+                diff += std::abs (eFromW[c] - eFromX[c]);
+            expectTrue (diff > 1.0e-6f, "HOA3 W vs X late fields differ");
+        }
+
         fr::IsmConfig foaKeep = cfg;
         foaKeep.immersive = fr::ImmersiveLayout::foa;
         foaKeep.randomize = false;
