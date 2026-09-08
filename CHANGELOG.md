@@ -2,7 +2,7 @@
 
 ## 1.2.1 — E2 ceiling DSP, E3 polygon ER, HOA, review fixes, Scheme I
 
-- **D′:** Named `kEarlyFdnInject = 0.16` (historical early→FDN feed). Last-order IS / s(f) scattered energy are metered on the geometry snapshot. `scatter` default 0 (Habets exact); `fdnInject` default 1. D3 fade 18–28 ms vs inject gain conservation (ε allowed). ER∥FDN; H1/H2 honoured. Export: ER-only, FDN-only pre/post fade, Full Schroeder EDC. Accept: no EDC step in the handoff band; resize/RT continuous; inject on vs off has the expected late-energy delta.
+- **D′:** Named `kEarlyFdnInject = 0.16` (historical early→FDN feed; scale stays 0.16). RAZR/Ewert split: \(E_\mathrm{spec}=(1-s)E\) on ER, \(E_\mathrm{diff}=sE\) through a 4-stage allpass smear → FDN. Last-order remaining spec+diff also feed the tank when \(s>0\). `scatter` default 0 (near-old peaks/EDC); two-tier wall/ceiling. No FDN makeup as fake scatter. D3 18–28 ms kept. ER∥FDN; H1/H2. Export: ER-only, FDN-only pre/post fade, Full Schroeder EDC. Accept: no EDC step; s↑ sparser ER + earlier FDN; inject on/off delta; no click changing s.
 - **H:** Product Plan / Elevation / wall-β stays the official editor. `FRR_LISTENING_DEBUG_UI` default OFF. DSP does not read the UI flag — same-preset render checksum is identical with Plan shown or hidden. No default DSP retune.
 - **E:** Each Valid+Visible (and shoe-box) image encodes ACN+SN3D by arrival direction; order follows the host; stereo `process()` stays isolated.
 - **F:** HOA host downmix table (`hoaDownmixStereo`) + optional `binauralMonitor` (default OFF). Off does not change the main-bus hash.

@@ -66,8 +66,12 @@ struct IsmTap
     float hL[4] {};
     float hR[4] {};
     float delaySeconds = 0.0f; // mean L/R, for tests / handoff
-    float gainL = 0.0f;
+    float gainL = 0.0f;      // ER specular (D3 faded). Energy (1−s)·E
     float gainR = 0.0f;
+    float diffGainL = 0.0f;  // s·E → allpass smear → FDN
+    float diffGainR = 0.0f;
+    float lateGainL = 0.0f;  // last-order remaining spec → FDN (no smear)
+    float lateGainR = 0.0f;
     float airPoleL = 0.0f; // 0 = bypass (unity DC)
     float airPoleR = 0.0f;
     int   order = 0;
@@ -121,9 +125,16 @@ public:
     void reset() noexcept;
     void publish (const IsmBuildResult& built) noexcept;
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
+    /** Specular ER plus optional D′ buses (diff → smear, late = last-order spec).
+        Null buses are skipped. Stereo process() is the isolated nOut==2 path. */
+    void process (const float* in, float* outL, float* outR,
+                  float* diffL, float* diffR, float* lateL, float* lateR,
+                  int numSamples) noexcept;
     /** Immersive speaker bed or HOA (ACN/SN3D, up to 3rd order) baked into the taps.
         Does not replace stereo process(). */
     void processSpeakers (const float* in, float* const* out, int nCh, int numSamples) noexcept;
+    void processSpeakers (const float* in, float* const* out, int nCh,
+                          float* diffMono, float* lateMono, int numSamples) noexcept;
 
     [[nodiscard]] int activeTapCount() const noexcept;
     [[nodiscard]] float publishedHandoffSeconds() const noexcept;
@@ -150,6 +161,7 @@ private:
     std::atomic<uint32_t> publishedGen_ { 0 };
     std::atomic<uint32_t> audioGen_ { 0 };
     uint32_t lastAirGen_ = 0;
+    int lastAirCount_ = -1;
     int writeBank_ = 1;
 };
 

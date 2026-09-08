@@ -2123,8 +2123,8 @@ int main()
                     "scatter=0 leaves scatteredEnergy at 0");
         expectTrue (std::abs (early0.injectScale - fr::kEarlyFdnInject) < 1.0e-7f,
                     "scatter=0 injectScale is the documented 0.16 provenance");
-        expectTrue (early0.injectEnergy > 0.0f,
-                    "injectEnergy includes last-order leak even when scatter=0");
+        expectTrue (early0.injectEnergy < 1.0e-12f,
+                    "s=0 extra inject energy is 0 (0.16 early feed only)");
 
         d.scatter = 0.45f;
         const auto earlyS = fr::ImageSourceEngine::buildTaps (d);
@@ -2132,8 +2132,31 @@ int main()
                     "s(f)>0 meters scattered energy stripped from specular");
         expectTrue (earlyS.energy + 1.0e-8f < early0.energy,
                     "scatter reduces specular ER energy");
-        expectTrue (earlyS.injectScale > early0.injectScale + 1.0e-6f,
-                    "scatter folds leftover into FDN injectScale");
+        expectTrue (std::abs (earlyS.injectScale - fr::kEarlyFdnInject) < 1.0e-7f,
+                    "inject scale stays 0.16 (no FDN makeup as fake scatter)");
+        bool s0Buses = true, s1Diff = false, s1Late = false;
+        for (int i = 0; i < early0.count; ++i)
+        {
+            const auto& t = early0.taps[(size_t) i];
+            if (std::abs (t.diffGainL) + std::abs (t.diffGainR)
+                + std::abs (t.lateGainL) + std::abs (t.lateGainR) > 1.0e-10f)
+                s0Buses = false;
+        }
+        for (int i = 0; i < earlyS.count; ++i)
+        {
+            const auto& t = earlyS.taps[(size_t) i];
+            if (std::abs (t.diffGainL) + std::abs (t.diffGainR) > 1.0e-10f)
+                s1Diff = true;
+            if (t.order == d.order
+                && std::abs (t.lateGainL) + std::abs (t.lateGainR) > 1.0e-10f)
+                s1Late = true;
+        }
+        expectTrue (s0Buses, "s=0 has no diffuse / last-order FDN buses (near-old)");
+        expectTrue (s1Diff && s1Late,
+                    "s>0: diffuse bus + last-order spec also feed FDN");
+        expectTrue (fr::ceilingFocusStrength (fr::CeilingType::flat) == 0.0f
+                    && fr::ceilingFdnColor (fr::CeilingType::flat) == 0.0f,
+                    "scatter ≠ Focus ≠ ceilingColor");
 
         fr::FdnConfig fc;
         fc.sampleRate = 48000.0f;
@@ -2161,6 +2184,59 @@ int main()
         std::printf ("  D′ EDC step in handoff band = %.3f dB  fade=%.1f ms  inject=%.3f\n",
                      stepOn, early0.fadeSeconds * 1000.0f, early0.injectScale);
         expectTrue (stepOn < 2.8f, "Full EDC has no step in the D3 handoff band");
+
+        std::vector<float> edcS ((size_t) kNe);
+        fr::schroederEdc (fullS.fullL.data(), fullS.fullR.data(), kNe, edcS.data());
+        const float stepS = fr::edcStepMetric (edcS.data(), fade0i, fade1i + 512, hop);
+        expectTrue (stepS < 2.8f, "Full EDC with s>0 still has no handoff step");
+
+        double eEr0 = 0, eErS = 0, eFdnJoin0 = 0, eFdnJoinS = 0;
+        for (int i = 0; i < 2400; ++i)
+        {
+            eEr0 += (double) fullOn.erL[(size_t) i] * fullOn.erL[(size_t) i]
+                  + (double) fullOn.erR[(size_t) i] * fullOn.erR[(size_t) i];
+            eErS += (double) fullS.erL[(size_t) i] * fullS.erL[(size_t) i]
+                  + (double) fullS.erR[(size_t) i] * fullS.erR[(size_t) i];
+        }
+        // FDN onset ≈ predelay+fade0 (~49 ms). Diffuse smear rides that send,
+        // so density shows up in the join — not in the dry-dominated 0–50 ms.
+        for (int i = 2400; i < 4800; ++i)
+        {
+            eFdnJoin0 += (double) fullOn.fdnL[(size_t) i] * fullOn.fdnL[(size_t) i]
+                       + (double) fullOn.fdnR[(size_t) i] * fullOn.fdnR[(size_t) i];
+            eFdnJoinS += (double) fullS.fdnL[(size_t) i] * fullS.fdnL[(size_t) i]
+                       + (double) fullS.fdnR[(size_t) i] * fullS.fdnR[(size_t) i];
+        }
+        const double dens0 = eFdnJoin0 / std::max (eEr0, 1.0e-18);
+        const double densS = eFdnJoinS / std::max (eErS, 1.0e-18);
+        std::printf ("  D′ s↑  ER %.3e→%.3e  FDN[50–100ms] %.3e→%.3e  dens %.3f→%.3f\n",
+                     eEr0, eErS, eFdnJoin0, eFdnJoinS, dens0, densS);
+        expectTrue (eErS + 1.0e-12 < eEr0, "s↑ sparser specular ER");
+        expectTrue (densS > dens0 * 1.05,
+                    "s↑ earlier dense FDN vs remaining specular ER");
+
+        // No click when s changes: same tap count, keep air/smear, no isolate spike.
+        {
+            fr::ImageSourceEngine ismC;
+            ismC.prepare (48000.0, 1.80f);
+            ismC.publish (early0);
+            constexpr int kNc = 4096;
+            std::vector<float> xin (kNc, 0.0f), aL (kNc), aR (kNc), bL (kNc), bR (kNc);
+            xin[0] = 1.0f;
+            ismC.process (xin.data(), aL.data(), aR.data(), kNc);
+            ismC.publish (earlyS);
+            std::fill (xin.begin(), xin.end(), 0.0f);
+            ismC.process (xin.data(), bL.data(), bR.data(), kNc);
+            float maxJump = 0.0f, maxAbs = 0.0f;
+            for (int i = 1; i < 256; ++i)
+            {
+                const float x = bL[(size_t) i];
+                maxAbs = std::max (maxAbs, std::abs (x));
+                maxJump = std::max (maxJump, std::abs (x - bL[(size_t) i - 1]));
+            }
+            expectTrue (maxJump < 0.35f || maxAbs < 1.0e-6f,
+                        "no click when changing s while running (air/smear kept)");
+        }
 
         const int lateI0 = 4800, lateI1 = 9600;
         double eFdnOn = 0, eFdnOff = 0, eLateOn = 0, eLateOff = 0;

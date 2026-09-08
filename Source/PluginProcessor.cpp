@@ -296,6 +296,7 @@ void FullReflectionReverbProcessor::prepareToPlay (double sampleRate, int sample
 
     ism_.prepare (sampleRate, 1.80f);
     fdn_.prepare (sampleRate);
+    smear_.prepare (sampleRate);
     applyImmersiveRouting();
     rebuildEarly();
 
@@ -315,6 +316,7 @@ void FullReflectionReverbProcessor::releaseResources()
 {
     ism_.reset();
     fdn_.reset();
+    smear_.reset();
 }
 
 namespace
@@ -676,17 +678,24 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             }
         }
 
-        ism_.processSpeakers (inScratch_.data(), earlyPtr, nSpk, m);
+        ism_.processSpeakers (inScratch_.data(), earlyPtr, nSpk,
+                             diffL_.data(), lastL_.data(), m);
 
-        // D′: named 0.16 provenance × live fdnInject. Audio thread reads the commit snapshot.
+        // D′: 0.16 × (ER spec + smeared diffuse + last-order spec). Not makeup.
         const float inj = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
+        const float wetS = ism_.publishedScatteredEnergy() > 1.0e-10f ? 1.0f : 0.0f;
+        smear_.process (diffL_.data(), nullptr, m, wetS);
 
         if (mimoIn)
         {
             // Scheme I: dry HOA + faded early HOA, all ACN, then MIMO encode.
+            // Diffuse/last-order stay on W — not an early HOA encode.
             for (int i = 0; i < m; ++i)
+            {
                 for (int acn = 0; acn < nSpk; ++acn)
                     hoaIn_[(size_t) acn][(size_t) i] += inj * earlyN_[(size_t) acn][(size_t) i];
+                hoaIn_[0][(size_t) i] += inj * (diffL_[(size_t) i] + lastL_[(size_t) i]);
+            }
             const float* inPtr[fr::kMaxHoaChannels];
             for (int c = 0; c < nSpk; ++c)
                 inPtr[c] = hoaIn_[(size_t) c].data();
@@ -696,9 +705,10 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
         {
             for (int i = 0; i < m; ++i)
             {
+                const float dim = inj * (diffL_[(size_t) i] + lastL_[(size_t) i]);
                 if (fr::isAmbisonicKind (immersiveKind_))
                 {
-                    inScratch_[(size_t) i] += inj * earlyN_[0][(size_t) i];
+                    inScratch_[(size_t) i] += inj * earlyN_[0][(size_t) i] + dim;
                 }
                 else
                 {
@@ -711,7 +721,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
                         e += earlyN_[(size_t) c][(size_t) i];
                         ++k;
                     }
-                    inScratch_[(size_t) i] += inj * (k > 0 ? e / (float) k : 0.0f);
+                    inScratch_[(size_t) i] += inj * (k > 0 ? e / (float) k : 0.0f) + dim;
                 }
             }
             fdn_.processSurround (inScratch_.data(), latePtr, nSpk, m);
@@ -790,10 +800,16 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
         for (int i = 0; i < m; ++i)
             inScratch_[(size_t) i] = 0.5f * (inL[done + i] + inR[done + i]);
 
-        ism_.process (inScratch_.data(), earlyL_.data(), earlyR_.data(), m);
+        ism_.process (inScratch_.data(), earlyL_.data(), earlyR_.data(),
+                      diffL_.data(), diffR_.data(), lastL_.data(), lastR_.data(), m);
         const float inj = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
+        const float wetS = ism_.publishedScatteredEnergy() > 1.0e-10f ? 1.0f : 0.0f;
+        smear_.process (diffL_.data(), diffR_.data(), m, wetS);
         for (int i = 0; i < m; ++i)
-            inScratch_[(size_t) i] += inj * 0.5f * (earlyL_[(size_t) i] + earlyR_[(size_t) i]);
+            inScratch_[(size_t) i] += inj * 0.5f
+                * (earlyL_[(size_t) i] + earlyR_[(size_t) i]
+                   + diffL_[(size_t) i] + diffR_[(size_t) i]
+                   + lastL_[(size_t) i] + lastR_[(size_t) i]);
         fdn_.process (inScratch_.data(), lateL_.data(), lateR_.data(), m);
 
         for (int i = 0; i < m; ++i)

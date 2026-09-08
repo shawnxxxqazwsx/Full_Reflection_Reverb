@@ -104,6 +104,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
             Source/DspCommon.h
             Source/EdcExport.h
             Source/Materials.h
+            Source/ScatterSmear.h
             Source/UiMode.h
     )
 

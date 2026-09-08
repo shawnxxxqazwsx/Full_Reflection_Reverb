@@ -3,6 +3,7 @@
 #include "DspCommon.h"
 #include "FdnReverb.h"
 #include "ImageSourceEngine.h"
+#include "ScatterSmear.h"
 
 #include <vector>
 
@@ -81,14 +82,27 @@ inline void renderErFdnFull (const IsmBuildResult& early, const FdnConfig& fc,
     ImageSourceEngine ism;
     ism.prepare ((double) fc.sampleRate, 1.80f);
     ism.publish (early);
-    ism.process (in.data(), out.erL.data(), out.erR.data(), n);
+
+    std::vector<float> dL ((size_t) n, 0.0f), dR ((size_t) n, 0.0f);
+    std::vector<float> lastL ((size_t) n, 0.0f), lastR ((size_t) n, 0.0f);
+    ism.process (in.data(), out.erL.data(), out.erR.data(),
+                 dL.data(), dR.data(), lastL.data(), lastR.data(), n);
+
+    ScatterSmear smear;
+    smear.prepare ((double) fc.sampleRate);
+    const float wetS = early.scatteredEnergy > 1.0e-10f ? 1.0f : 0.0f;
+    smear.snapWet (wetS);
+    smear.process (dL.data(), dR.data(), n, wetS);
 
     FdnReverb fdn;
     fdn.prepare ((double) fc.sampleRate);
     fdn.setConfig (fc);
     for (int i = 0; i < n; ++i)
         send[(size_t) i] = in[(size_t) i]
-                         + injectScale * 0.5f * (out.erL[(size_t) i] + out.erR[(size_t) i]);
+                         + injectScale * 0.5f
+                         * (out.erL[(size_t) i] + out.erR[(size_t) i]
+                            + dL[(size_t) i] + dR[(size_t) i]
+                            + lastL[(size_t) i] + lastR[(size_t) i]);
     fdn.process (send.data(), out.fdnL.data(), out.fdnR.data(), n);
 
     constexpr float mix = 0.42f;

@@ -151,8 +151,10 @@ inline float scaledWallBeta (float globalBeta, float faceTrim, float defaultBeta
     Provenance: every process() / processSurround() sample is
         fdnIn = dry + kEarlyFdnInject * early_pressure
     Last-order IS taps already live on that early bus (not a second send).
-    Scattered s(f) energy is stripped from specular ER, metered on the
-    geometry snapshot, and folded into the same inject when scatter>0.
+    D′ energy split is E_spec=(1−s)·E on the ER branch and E_diff=s·E
+    through a short allpass smear into the same inject (scale stays 0.16;
+    no FDN makeup as fake scatter). Last-order remaining spec+diff also
+    feed the tank when s>0 (not ER-only).
 
     D3 fade is 18–28 ms (roomMean 4.33→14.3 m) equal-power cosine, centred
     on tMix. Conservation (ε allowed): in the fade window, faded-ER energy
@@ -205,10 +207,11 @@ inline float fadeSecondsFromRoom (float lx, float ly, float lz) noexcept
     return clampf (0.018f + 0.008f * (roomMean - 4.333f) / 10.0f, 0.018f, 0.028f);
 }
 
-inline float injectScaleFromMeters (float scatter, float lastOrderE, float scatteredE,
-                                    float totalE) noexcept
+/** Inject coefficient stays the documented 0.16. Scatter dims ride the
+    smeared diffuse / last-order buses, not a makeup on this scale. */
+inline float injectScaleFromMeters (float, float, float, float) noexcept
 {
-    return kEarlyFdnInject * (1.0f + injectScatterBoost (scatter, lastOrderE, scatteredE, totalE));
+    return kEarlyFdnInject;
 }
 
 inline uint32_t bufferChecksum (const float* a, int n) noexcept

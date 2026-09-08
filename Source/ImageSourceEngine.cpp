@@ -1,6 +1,7 @@
 #include "ImageSourceEngine.h"
 #include "Materials.h"
 #include "PlanGeometry.h"
+#include "ScatterSmear.h"
 
 #include <cmath>
 
@@ -379,28 +380,47 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
         }
     }
 
-    // D′: meter last-order + s(f) on post-makeup / pre-fade taps, then
-    // strip scattered energy from the specular ER (scatter=0 is identity).
-    const float sMean = scatterMean (cfg.scatter);
-    const float spec = specularKeep (cfg.scatter);
+    // D′ RAZR/Ewert: E_spec=(1−s)·E on ER; E_diff=s·E → smear → FDN.
+    // Last-order remaining spec also feeds FDN (not ER-only) when s>0.
+    // s=0 is identity (diff/late gains stay 0). Two-tier: ceiling arrivals scatter more.
     const float ePreScatter = energy;
     float lastOrderE = 0.0f;
     float scatteredE = 0.0f;
     int lastOrderN = 0;
+    float specEnergy = 0.0f;
     for (int i = 0; i < nTaps; ++i)
     {
         auto& t = scratch[(size_t) i];
         const float e = t.gainL * t.gainL + t.gainR * t.gainR;
+        const float sTap = scatterForArrival (cfg.scatter, t.dirZ);
+        const float specA = ampFromEnergyFrac (1.0f - sTap);
+        const float diffA = ampFromEnergyFrac (sTap);
         if (t.order == N)
         {
             lastOrderE += e;
             ++lastOrderN;
         }
-        scatteredE += e * sMean;
-        t.gainL *= spec;
-        t.gainR *= spec;
+        scatteredE += e * sTap;
+        t.diffGainL = t.gainL * diffA;
+        t.diffGainR = t.gainR * diffA;
+        t.lateGainL = 0.0f;
+        t.lateGainR = 0.0f;
+        if (t.order == N && sTap > 1.0e-8f)
+        {
+            // Last-order is not ER-only: remaining spec splits to FDN.
+            t.lateGainL = t.gainL * specA * sTap;
+            t.lateGainR = t.gainR * specA * sTap;
+            t.gainL *= specA * (1.0f - sTap);
+            t.gainR *= specA * (1.0f - sTap);
+        }
+        else
+        {
+            t.gainL *= specA;
+            t.gainR *= specA;
+        }
+        specEnergy += t.gainL * t.gainL + t.gainR * t.gainR;
     }
-    energy *= spec * spec;
+    energy = specEnergy;
     (void) ePreScatter;
 
     // Early→late split stays in 50–80 ms. Pick tMix from discrete EDR
@@ -449,7 +469,11 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
         const float w = std::cos (x * kPi * 0.5f);
         tap.gainL *= w;
         tap.gainR *= w;
-        if (w < 0.02f)
+        // Diffuse / last-order FDN buses are not D3-faded — they densify the
+        // tank earlier when s↑. Keep the taps even if specular has faded out.
+        const bool keepDiff = std::abs (tap.diffGainL) + std::abs (tap.diffGainR)
+                            + std::abs (tap.lateGainL) + std::abs (tap.lateGainR) > 1.0e-8f;
+        if (w < 0.02f && ! keepDiff)
             continue;
         if (const int hoaOrder = hoaOrderOf (cfg.immersive); hoaOrder >= 1)
         {
@@ -495,7 +519,9 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     out.fadeSeconds = fade;
     out.lastOrderEnergy = lastOrderE;
     out.scatteredEnergy = scatteredE;
-    out.injectEnergy = lastOrderE * kLastOrderLeak + scatteredE;
+    out.injectEnergy = scatteredE;
+    if (cfg.scatter > 1.0e-8f)
+        out.injectEnergy += lastOrderE * kLastOrderLeak;
     out.injectScale = injectScaleFromMeters (cfg.scatter, lastOrderE, scatteredE, ePreScatter);
     out.lastOrderCount = lastOrderN;
     out.hoaOrder = hoaOrderOf (cfg.immersive);
@@ -516,6 +542,7 @@ void ImageSourceEngine::prepare (double sampleRate, float maxDelaySeconds)
     publishedGen_.store (0, std::memory_order_relaxed);
     audioGen_.store (0, std::memory_order_relaxed);
     lastAirGen_ = 0;
+    lastAirCount_ = -1;
     airStateL_.fill (0.0f);
     airStateR_.fill (0.0f);
     writeBank_ = 1;
@@ -546,6 +573,13 @@ void ImageSourceEngine::publish (const IsmBuildResult& built) noexcept
 
 void ImageSourceEngine::process (const float* in, float* outL, float* outR, int numSamples) noexcept
 {
+    process (in, outL, outR, nullptr, nullptr, nullptr, nullptr, numSamples);
+}
+
+void ImageSourceEngine::process (const float* in, float* outL, float* outR,
+                                 float* diffL, float* diffR, float* lateL, float* lateR,
+                                 int numSamples) noexcept
+{
     if (delay_.empty() || in == nullptr || outL == nullptr || outR == nullptr)
         return;
 
@@ -556,8 +590,13 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR, int 
 
     if (gen != lastAirGen_)
     {
-        airStateL_.fill (0.0f);
-        airStateR_.fill (0.0f);
+        // Same tap count (typical s-only rebuild): keep air state — no click.
+        if (bank.count != lastAirCount_)
+        {
+            airStateL_.fill (0.0f);
+            airStateR_.fill (0.0f);
+        }
+        lastAirCount_ = bank.count;
         lastAirGen_ = gen;
     }
 
@@ -573,6 +612,8 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR, int 
 
         float accL = 0.0f;
         float accR = 0.0f;
+        float accDL = 0.0f, accDR = 0.0f;
+        float accLL = 0.0f, accLR = 0.0f;
 
         for (int t = 0; t < nTaps; ++t)
         {
@@ -599,10 +640,28 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR, int 
 
             accL += xL * tap.gainL;
             accR += xR * tap.gainR;
+            if (diffL != nullptr)
+            {
+                accDL += xL * tap.diffGainL;
+                accDR += xR * tap.diffGainR;
+            }
+            if (lateL != nullptr)
+            {
+                accLL += xL * tap.lateGainL;
+                accLR += xR * tap.lateGainR;
+            }
         }
 
         outL[n] = accL;
         outR[n] = accR;
+        if (diffL != nullptr)
+            diffL[n] = accDL;
+        if (diffR != nullptr)
+            diffR[n] = accDR;
+        if (lateL != nullptr)
+            lateL[n] = accLL;
+        if (lateR != nullptr)
+            lateR[n] = accLR;
         w = (w + 1) & mask;
     }
 
@@ -610,6 +669,12 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR, int 
 }
 
 void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int nCh, int numSamples) noexcept
+{
+    processSpeakers (in, out, nCh, nullptr, nullptr, numSamples);
+}
+
+void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int nCh,
+                                         float* diffMono, float* lateMono, int numSamples) noexcept
 {
     if (delay_.empty() || in == nullptr || out == nullptr || nCh <= 0)
         return;
@@ -621,8 +686,12 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
 
     if (gen != lastAirGen_)
     {
-        airStateL_.fill (0.0f);
-        airStateR_.fill (0.0f);
+        if (bank.count != lastAirCount_)
+        {
+            airStateL_.fill (0.0f);
+            airStateR_.fill (0.0f);
+        }
+        lastAirCount_ = bank.count;
         lastAirGen_ = gen;
     }
 
@@ -638,6 +707,7 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
         buf[w] = in[n];
 
         float acc[kMaxSpeakers] {};
+        float accD = 0.0f, accLate = 0.0f;
 
         for (int t = 0; t < nTaps; ++t)
         {
@@ -657,11 +727,20 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
                 if (c >= 0 && c < chUse && tap.spkGain[k] != 0.0f)
                     acc[c] += x * tap.spkGain[k];
             }
+            // D′ buses stay mono pressure — not an early HOA encode (that's E).
+            if (diffMono != nullptr)
+                accD += x * 0.5f * (tap.diffGainL + tap.diffGainR);
+            if (lateMono != nullptr)
+                accLate += x * 0.5f * (tap.lateGainL + tap.lateGainR);
         }
 
         for (int c = 0; c < chUse; ++c)
             if (out[c] != nullptr)
                 out[c][n] = acc[c];
+        if (diffMono != nullptr)
+            diffMono[n] = accD;
+        if (lateMono != nullptr)
+            lateMono[n] = accLate;
 
         w = (w + 1) & mask;
     }
