@@ -2400,17 +2400,24 @@ int main()
             const float mixOld = 0.42f, kOld = 1.0f;
             const float mixNew = fr::kDefaultEarlyLateMix;
             const float kNew = fr::earlyWetGain (fr::kDefaultScatter);
-            double eFarOld = 0.0, eFarNew = 0.0, ildOld = 0.0, ildNew = 0.0, eErOld = 0.0, eErNew = 0.0;
-            for (int i = 480; i < 1920; ++i) // ~10–40 ms ER window
+            const double wErOld = (1.0 - (double) mixOld) * (double) kOld;
+            const double wErNew = (1.0 - (double) mixNew) * (double) kNew;
+            double eFarOld = 0.0, eFarNew = 0.0;
+            double eErOld = 0.0, eWetOld = 0.0, eErNew = 0.0, eWetNew = 0.0;
+            for (int i = 480; i < 3840; ++i) // 10–80 ms: ER-dominated wet
             {
-                const float oL = (1.0f - mixOld) * oldR.erL[(size_t) i] * kOld + mixOld * oldR.fdnL[(size_t) i];
-                const float oR = (1.0f - mixOld) * oldR.erR[(size_t) i] * kOld + mixOld * oldR.fdnR[(size_t) i];
-                const float nL = (1.0f - mixNew) * newR.erL[(size_t) i] * kNew + mixNew * newR.fdnL[(size_t) i];
-                const float nR = (1.0f - mixNew) * newR.erR[(size_t) i] * kNew + mixNew * newR.fdnR[(size_t) i];
-                eErOld += (double) oL * oL + (double) oR * oR;
-                eErNew += (double) nL * nL + (double) nR * nR;
-                ildOld += std::abs ((double) oL * oL - (double) oR * oR);
-                ildNew += std::abs ((double) nL * nL - (double) nR * nR);
+                const double erO = (double) oldR.erL[(size_t) i] * oldR.erL[(size_t) i]
+                                 + (double) oldR.erR[(size_t) i] * oldR.erR[(size_t) i];
+                const double fdO = (double) oldR.fdnL[(size_t) i] * oldR.fdnL[(size_t) i]
+                                 + (double) oldR.fdnR[(size_t) i] * oldR.fdnR[(size_t) i];
+                const double erN = (double) newR.erL[(size_t) i] * newR.erL[(size_t) i]
+                                 + (double) newR.erR[(size_t) i] * newR.erR[(size_t) i];
+                const double fdN = (double) newR.fdnL[(size_t) i] * newR.fdnL[(size_t) i]
+                                 + (double) newR.fdnR[(size_t) i] * newR.fdnR[(size_t) i];
+                eErOld += wErOld * wErOld * erO;
+                eWetOld += wErOld * wErOld * erO + (double) mixOld * mixOld * fdO;
+                eErNew += wErNew * wErNew * erN;
+                eWetNew += wErNew * wErNew * erN + (double) mixNew * mixNew * fdN;
             }
             for (int i = 19200; i < 43200; ++i) // 400–900 ms far tail
             {
@@ -2421,12 +2428,14 @@ int main()
                 eFarOld += (double) oL * oL + (double) oR * oR;
                 eFarNew += (double) nL * nL + (double) nR * nR;
             }
-            const double ildNOld = ildOld / std::max (eErOld, 1.0e-30);
-            const double ildNNew = ildNew / std::max (eErNew, 1.0e-30);
+            const double fracOld = eErOld / std::max (eWetOld, 1.0e-30);
+            const double fracNew = eErNew / std::max (eWetNew, 1.0e-30);
+            expectTrue (wErNew < 0.25 && wErNew < wErOld * 0.45,
+                        "product wet ER weight is down (kEarly × mix)");
+            expectTrue (fracNew + 0.12 < fracOld,
+                        "product wet is less ER-dominated (source not nailed)");
             expectTrue (eFarNew > eFarOld * 1.15,
                         "fully wet + high RT60 keeps a longer far tail");
-            expectTrue (ildNNew + 0.02 < ildNOld,
-                        "product wet reduces ER ILD (source not nailed)");
         }
 
         // E: each image → ACN+SN3D by arrival dir; stereo isolated.

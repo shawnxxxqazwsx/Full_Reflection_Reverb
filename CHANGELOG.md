@@ -5,7 +5,7 @@
 Product defaults only (saved sessions / Size rows keep their stored values). Stereo `process()` contract unchanged. No Scheme L / architecture swap / convolution.
 
 - Wet bus: `wet = (1−mix)·ER·kEarly + mix·Late` with `kEarly = 0.70 − 0.28·s` (always < 1, falls with scatter; floor 0.42 so booths stay audible)
-- New APVTS defaults: `earlyLateMix` 0.70, `scatter` 0.30, `lateWidth` 1.20, `dryWet` 0.38, `rt60` 3.20 s, `hfDamping` 0.28, `modulation` 0.30. `randomizeIsm` stays On; ISM jitter ~12 cm
+- New APVTS defaults: `earlyLateMix` 0.70, `scatter` 0.30, `lateWidth` 1.20, `dryWet` 0.38, `rt60` 3.20 s, `hfDamping` 0.28, `modulation` 0.30. `randomizeIsm` stays On
 - FDN Side decode `kSideW` 0.130 → 0.142 (still Mid > 2× Side, Pearson in 0.55–0.95)
 - Size preset RT60 / β table unchanged. `airAbsorption` / `wallBeta` defaults unchanged
 
