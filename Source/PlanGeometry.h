@@ -415,6 +415,65 @@ inline bool listenerInsideShape (PlanShape shape, float Lx, float Ly,
     }
 }
 
+inline bool planInteriorSeed (PlanShape shape, float Lx, float Ly,
+                              float& sx, float& sy) noexcept
+{
+    const float cands[][2] = {
+        { 0.50f * Lx, 0.50f * Ly },
+        { 0.30f * Lx, 0.70f * Ly },
+        { 0.30f * Lx, 0.25f * Ly },
+        { 0.55f * Lx, 0.75f * Ly }
+    };
+    for (const auto& c : cands)
+    {
+        if (listenerInsideShape (shape, Lx, Ly, c[0], c[1]))
+        {
+            sx = c[0];
+            sy = c[1];
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Pull (x,y) into the plan. Returns true if the point was moved. */
+inline bool clampIntoPlan (PlanShape shape, float Lx, float Ly,
+                           float& x, float& y) noexcept
+{
+    if (! usesPolygonalIsm (shape))
+        return false;
+    if (listenerInsideShape (shape, Lx, Ly, x, y))
+        return false;
+
+    float sx = 0.5f * Lx, sy = 0.5f * Ly;
+    if (! planInteriorSeed (shape, Lx, Ly, sx, sy))
+        return false;
+
+    const float x0 = x, y0 = y;
+    float tLo = 0.f, tHi = 1.f;
+    for (int i = 0; i < 28; ++i)
+    {
+        const float t = 0.5f * (tLo + tHi);
+        const float xt = x0 + t * (sx - x0);
+        const float yt = y0 + t * (sy - y0);
+        if (listenerInsideShape (shape, Lx, Ly, xt, yt))
+            tHi = t;
+        else
+            tLo = t;
+    }
+    float t = tHi + 0.04f;
+    if (t > 1.f)
+        t = 1.f;
+    x = x0 + t * (sx - x0);
+    y = y0 + t * (sy - y0);
+    if (! listenerInsideShape (shape, Lx, Ly, x, y))
+    {
+        x = sx;
+        y = sy;
+    }
+    return true;
+}
+
 inline Vec2 reflectPoint (Vec2 p, Vec2 a, Vec2 b) noexcept
 {
     const float ex = b.x - a.x;

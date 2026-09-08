@@ -1507,6 +1507,44 @@ int main()
         differsFromBox (fr::PlanShape::lShape,    "L-shape ER ≠ shoe-box");
         differsFromBox (fr::PlanShape::polygon,   "polygon ER ≠ shoe-box");
 
+        // H3: bbox-inside / plan-outside must clamp, not silently become shoe-box.
+        {
+            const float Lx = 6.0f, Ly = 4.0f;
+            float nx = 5.0f, ny = 1.0f; // L notch: x>0.62 Lx, y<0.42 Ly
+            expectTrue (! fr::planGeo::listenerInsideShape (fr::PlanShape::lShape, Lx, Ly, nx, ny),
+                        "L-shape notch (5,1) is outside the polyline");
+            fr::planGeo::PlanImage raw[64];
+            const int nRaw = fr::planGeo::collectPlanImages (fr::PlanShape::lShape, Lx, Ly,
+                                                             5.0f, 1.0f, 2.0f, 3.0f,
+                                                             2, raw, 64);
+            expectTrue (nRaw == 0, "collectPlanImages rejects src in the L notch");
+            expectTrue (fr::planGeo::clampIntoPlan (fr::PlanShape::lShape, Lx, Ly, nx, ny)
+                        && fr::planGeo::listenerInsideShape (fr::PlanShape::lShape, Lx, Ly, nx, ny),
+                        "clampIntoPlan pulls the L-notch point inside");
+
+            fr::IsmConfig notch = base;
+            notch.planShape = fr::PlanShape::lShape;
+            notch.src = { 5.0f, 1.0f, 1.6f };
+            notch.lis = { 2.0f, 3.0f, 1.6f };
+            notch.randomize = false;
+            const auto notchTaps = fr::ImageSourceEngine::buildTaps (notch);
+            fr::IsmConfig boxNotch = notch;
+            boxNotch.planShape = fr::PlanShape::shoeBox;
+            const auto boxTaps = fr::ImageSourceEngine::buildTaps (boxNotch);
+            float dPoly = 0.0f, dBox = 0.0f;
+            int n = notchTaps.count < boxTaps.count ? notchTaps.count : boxTaps.count;
+            if (n > 8) n = 8;
+            for (int i = 0; i < n; ++i)
+            {
+                dPoly += notchTaps.taps[(size_t) i].delaySeconds;
+                dBox += boxTaps.taps[(size_t) i].delaySeconds;
+            }
+            expectTrue (notchTaps.usedPolygonal && notchTaps.clampedToPlan,
+                        "L-notch buildTaps stays polygonal and reports clamp");
+            expectTrue (notchTaps.count > 4 && std::abs (dPoly - dBox) > 1.0e-5f,
+                        "L-notch ER is not a silent shoe-box fallback");
+        }
+
         auto differsFromLegacy = [&] (fr::PlanShape shape, const char* name)
         {
             fr::IsmConfig poly = base;

@@ -86,6 +86,8 @@ struct IsmBuildResult
     float lateHandoffSeconds = 0.0f; // tMix, 50–80 ms (FDN target onset)
     float lateHandoffGain = 0.0f;
     float handoffBandEnergy = 0.0f; // pre-fade ISM energy in the crossover window
+    bool  usedPolygonal = false;
+    bool  clampedToPlan = false;
 };
 
 /** Allen–Berkley image source engine (early reflections only).

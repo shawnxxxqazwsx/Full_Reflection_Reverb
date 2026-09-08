@@ -115,6 +115,15 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     cfg.src = clampInside (cfg.src, cfg.lx, cfg.ly, cfg.lz, margin);
     cfg.lis = clampInside (cfg.lis, cfg.lx, cfg.ly, cfg.lz, margin);
 
+    const bool tryPoly = planGeo::usesPolygonalIsm (cfg.planShape) && ! cfg.legacyPlanWarp;
+    if (tryPoly)
+    {
+        out.clampedToPlan = planGeo::clampIntoPlan (cfg.planShape, cfg.lx, cfg.ly,
+                                                    cfg.src.x, cfg.src.y)
+                         | planGeo::clampIntoPlan (cfg.planShape, cfg.lx, cfg.ly,
+                                                    cfg.lis.x, cfg.lis.y);
+    }
+
     const float lzUse = ceilingEffectiveLz (cfg.ceilingType, cfg.lz);
     const float ceilScat = ceilingScatter (cfg.ceilingType);
 
@@ -132,25 +141,26 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     std::array<IsmTap, IsmBuildResult::kMaxTaps> scratch {};
     int nTaps = 0;
 
-    const bool tryPoly = planGeo::usesPolygonalIsm (cfg.planShape) && ! cfg.legacyPlanWarp;
     bool usedPoly = false;
 
     if (tryPoly)
     {
         planGeo::PlanImage imgs[planGeo::kMaxPlanImages];
-        const int n2d = planGeo::collectPlanImages (cfg.planShape, cfg.lx, cfg.ly,
-                                                    cfg.src.x, cfg.src.y,
-                                                    cfg.lis.x, cfg.lis.y,
-                                                    N, imgs, planGeo::kMaxPlanImages);
-        int reflected = 0;
-        for (int i = 0; i < n2d; ++i)
-            if (imgs[i].order > 0)
-                ++reflected;
-
-        if (reflected >= 3)
+        int n2d = planGeo::collectPlanImages (cfg.planShape, cfg.lx, cfg.ly,
+                                             cfg.src.x, cfg.src.y,
+                                             cfg.lis.x, cfg.lis.y,
+                                             N, imgs, planGeo::kMaxPlanImages);
+        // Never fall back to the shoe-box lattice for polygonal plans.
+        if (n2d <= 0)
         {
-            usedPoly = true;
-            for (int i = 0; i < n2d; ++i)
+            imgs[0] = {};
+            imgs[0].x = cfg.src.x;
+            imgs[0].y = cfg.src.y;
+            n2d = 1;
+        }
+        usedPoly = true;
+        out.usedPolygonal = true;
+        for (int i = 0; i < n2d; ++i)
             {
                 const auto& im = imgs[i];
                 for (int n = -N; n <= N; ++n)
@@ -193,7 +203,6 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                     }
                 }
             }
-        }
     }
 
     if (! usedPoly)

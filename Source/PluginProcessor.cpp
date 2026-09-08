@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "FanWrapPresets.h"
+#include "PlanGeometry.h"
 #include "RoomSizePresets.h"
 
 namespace
@@ -199,6 +200,35 @@ void FullReflectionReverbProcessor::clampPositionsToRoom()
     nudge (IDs::lisX, margin, lx - margin);
     nudge (IDs::lisY, margin, ly - margin);
     nudge (IDs::lisZ, margin, lz - margin);
+
+    const auto shape = (fr::PlanShape) juce::jlimit (0, fr::kNumPlanShapes - 1,
+                                                    juce::roundToInt (readParam (IDs::planShape)));
+    if (fr::planGeo::usesPolygonalIsm (shape))
+    {
+        auto writeXY = [this] (const char* id, float value)
+        {
+            auto* p = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (id));
+            if (p == nullptr)
+                return;
+            if (std::abs (readParam (id) - value) <= 1.0e-4f)
+                return;
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->convertTo0to1 (value));
+            p->endChangeGesture();
+        };
+        float sx = readParam (IDs::srcX), sy = readParam (IDs::srcY);
+        if (fr::planGeo::clampIntoPlan (shape, lx, ly, sx, sy))
+        {
+            writeXY (IDs::srcX, sx);
+            writeXY (IDs::srcY, sy);
+        }
+        float lx2 = readParam (IDs::lisX), ly2 = readParam (IDs::lisY);
+        if (fr::planGeo::clampIntoPlan (shape, lx, ly, lx2, ly2))
+        {
+            writeXY (IDs::lisX, lx2);
+            writeXY (IDs::lisY, ly2);
+        }
+    }
 }
 
 void FullReflectionReverbProcessor::rebuildEarly() noexcept
