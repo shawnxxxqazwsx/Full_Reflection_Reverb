@@ -18,7 +18,7 @@ struct FdnConfig
     float handoffGain = 0.2f;
     float roomMean = (6.0f + 4.0f + 3.0f) / 3.0f;
     float modulation = 0.0f;     // 0 off (integer taps) … 1 ~5-sample LFO + light diffusion
-    float lateWidth = 1.0f;      // 1 = decode as prepared; >1 more Side
+    float lateWidth = 1.0f;      // 1 = decode as prepared; >1 more Side / bed spread / HOA Y
     float ceilingColor = 0.0f;   // 0 flat … ~0.08 dome; fades out if HF already dark
 };
 

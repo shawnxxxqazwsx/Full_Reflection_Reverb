@@ -210,7 +210,7 @@ Host IDs: `planShape` and `ceilingType` are **geometry-dirty** (rebuild ISM taps
 
 **Late — Jot FDN**
 
-- 16 delay lines, **Hadamard** unitary feedback. FOA/HOA-in uses the same tank as **Scheme I MIMO** (ACN+SN3D encode → lines → decode). Stereo and speaker beds stay on the isolated `process()` / mono-in `processSurround()` paths.
+- 16 delay lines, **Hadamard** unitary feedback. FOA/HOA-in uses the same tank as **Scheme I MIMO** (ACN+SN3D encode → lines → decode). Stereo and speaker beds stay on the isolated `process()` / mono-in `processSurround()` paths. **Late Width** widens stereo Side, spreads a speaker bed (LFE stays quiet), and raises HOA Y.
 - \(g_i = 10^{-3 m_i / (T_{60} f_s)}\) plus one-pole HF damping.
 - Input pre-delay + **50–80 ms** early→late handoff. `tMix` is the first 4 ms EDR bin in that window whose remaining ISM energy drops to ≤45% of the total (else 80 ms). 18 ms equal-power cosine fade starting at `fade0 = tMix − 9 ms`. FDN gain compresses high-β makeup and boosts short RT60 so the join does not hole out. The six shortest FDN lines stay near 45–55 ms even in large rooms so onset can still meet the fade.
 

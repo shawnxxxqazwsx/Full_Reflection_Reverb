@@ -19,6 +19,46 @@ constexpr float kModHz[FdnReverb::kLines] = {
     0.41f, 0.43f, 0.47f, 0.53f, 0.59f, 0.61f, 0.67f, 0.71f
 };
 
+/** Bed/surround Late Width: scale each live channel away from the bed mean.
+    Quiet slots (LFE) stay put so width does not lift the sub. */
+inline void applyLateWidthBed (float* acc, int n, float width) noexcept
+{
+    if (acc == nullptr || n <= 1 || std::abs (width - 1.0f) < 1.0e-5f)
+        return;
+    float amax = 0.0f;
+    for (int c = 0; c < n; ++c)
+        amax = std::max (amax, std::abs (acc[c]));
+    float mean = 0.0f;
+    int k = 0;
+    for (int c = 0; c < n; ++c)
+    {
+        if (amax > 1.0e-12f && std::abs (acc[c]) < 0.12f * amax)
+            continue;
+        mean += acc[c];
+        ++k;
+    }
+    if (k <= 0)
+        return;
+    mean /= (float) k;
+    for (int c = 0; c < n; ++c)
+    {
+        if (amax > 1.0e-12f && std::abs (acc[c]) < 0.12f * amax)
+            continue;
+        acc[c] = mean + (acc[c] - mean) * width;
+    }
+}
+
+/** HOA MIMO Late Width: widen Y (ACN1), mild on X (ACN3). W/Z unchanged. */
+inline void applyLateWidthHoa (float* acc, int n, float width) noexcept
+{
+    if (acc == nullptr || n <= 1 || std::abs (width - 1.0f) < 1.0e-5f)
+        return;
+    if (n >= 2)
+        acc[1] *= width;
+    if (n >= 4)
+        acc[3] *= 0.65f + 0.35f * width;
+}
+
 } // namespace
 
 void FdnReverb::prepare (double sampleRate)
@@ -388,6 +428,7 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
     const bool modulate = modAmt > 1.0e-5f;
     const float invFs = 1.0f / std::max (1.0f, fs);
     const float diff = modulate ? modAmt * 0.09f : 0.0f;
+    const float width = cfg_.lateWidth;
 
     float* pred = predelay_.data();
     int pw = predWrite_;
@@ -469,6 +510,8 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
                 write_[i] = 0;
         }
 
+        applyLateWidthBed (acc, chUse, width);
+
         for (int c = 0; c < chUse; ++c)
             if (out[c] != nullptr)
                 out[c][n] = acc[c];
@@ -506,6 +549,7 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
     const float invFs = 1.0f / std::max (1.0f, fs);
     const float diff = modulate ? modAmt * 0.09f : 0.0f;
     const bool haveEnc = surroundInCh_ > 0;
+    const float width = cfg_.lateWidth;
 
     int pw = predWrite_;
 
@@ -617,6 +661,8 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
             if (write_[i] >= len)
                 write_[i] = 0;
         }
+
+        applyLateWidthHoa (acc, chUse, width);
 
         for (int c = 0; c < chUse; ++c)
             if (out[c] != nullptr)

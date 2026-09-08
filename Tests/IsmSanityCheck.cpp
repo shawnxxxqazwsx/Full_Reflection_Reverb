@@ -898,6 +898,56 @@ int main()
         }
         expectTrue (lateSum > 0.0f && live >= 8, "FDN surround decode lights most of the 16 speakers");
 
+        // M5: Late Width spreads the bed (skip quiet LFE); stereo process() still owns M/S.
+        {
+            auto bedSpread = [] (const std::array<std::vector<float>, 16>& chs, int nSamp, int lfe) -> double
+            {
+                double var = 0.0;
+                for (int i = 0; i < nSamp; ++i)
+                {
+                    double mean = 0.0;
+                    int k = 0;
+                    for (int c = 0; c < 16; ++c)
+                    {
+                        if (c == lfe)
+                            continue;
+                        mean += (double) chs[(size_t) c][(size_t) i];
+                        ++k;
+                    }
+                    if (k <= 0)
+                        continue;
+                    mean /= (double) k;
+                    for (int c = 0; c < 16; ++c)
+                    {
+                        if (c == lfe)
+                            continue;
+                        const double d = (double) chs[(size_t) c][(size_t) i] - mean;
+                        var += d * d;
+                    }
+                }
+                return var;
+            };
+
+            fr::FdnConfig wide = fc;
+            wide.lateWidth = 1.50f;
+            fr::FdnReverb fdnW;
+            fdnW.prepare (48000.0);
+            fdnW.setConfig (wide);
+            fdnW.setSurroundDecode (dec, 16);
+            std::array<std::vector<float>, 16> chW {};
+            float* ptrW[16];
+            for (int c = 0; c < 16; ++c)
+            {
+                chW[(size_t) c].assign ((size_t) kLateN, 0.0f);
+                ptrW[c] = chW[(size_t) c].data();
+            }
+            fdnW.processSurround (ones.data(), ptrW, 16, kLateN);
+            const float spr1 = bedSpread (ch, kLateN, 3);
+            const float sprW = bedSpread (chW, kLateN, 3);
+            std::printf ("  lateWidth bed  spread@1=%.3e  spread@1.5=%.3e\n", spr1, sprW);
+            expectTrue (sprW > spr1 * 1.05f, "lateWidth 1.5 spreads 9.1.6 bed energy vs width 1");
+        }
+
         const auto itu = fr::layoutFor (fr::ImmersiveLayout::itu916);
         expectTrue (itu.kind == fr::ImmersiveLayout::itu916 && itu.count == 16,
                     "ITU 9.1.6 is a distinct 16-slot layout");
@@ -1440,6 +1490,44 @@ int main()
             for (int c = 0; c < 16; ++c)
                 diff += std::abs (eFromW[c] - eFromX[c]);
             expectTrue (diff > 1.0e-6f, "HOA3 W vs X late fields differ");
+
+            // M5: HOA Late Width widens Y, not W.
+            {
+                auto yEnergy = [&] (float width) -> float
+                {
+                    fr::FdnReverb fdnW;
+                    fdnW.prepare (48000.0);
+                    fr::FdnConfig wc;
+                    wc.sampleRate = 48000.0f;
+                    wc.rt60 = 1.2f;
+                    wc.handoffSeconds = 0.020f;
+                    wc.predelaySeconds = 0.0f;
+                    wc.handoffGain = 0.3f;
+                    wc.lateWidth = width;
+                    fdnW.setConfig (wc);
+                    fdnW.setSurroundDecode (dec3, 16);
+                    fdnW.setSurroundEncode (enc, 16);
+                    std::array<std::vector<float>, 16> inCh {}, outCh {};
+                    const float* inP[16];
+                    float* outP[16];
+                    for (int c = 0; c < 16; ++c)
+                    {
+                        inCh[(size_t) c].assign ((size_t) kN, 0.0f);
+                        outCh[(size_t) c].assign ((size_t) kN, 0.0f);
+                        inP[c] = inCh[(size_t) c].data();
+                        outP[c] = outCh[(size_t) c].data();
+                    }
+                    inCh[0][0] = 1.0f;
+                    fdnW.processSurroundMimo (inP, 16, outP, 16, kN);
+                    float eY = 0.0f;
+                    for (int i = 0; i < kN; ++i)
+                        eY += outCh[1][(size_t) i] * outCh[1][(size_t) i];
+                    return eY;
+                };
+                const float y1 = yEnergy (1.0f);
+                const float yW = yEnergy (1.50f);
+                expectTrue (yW > y1 * 1.10f, "HOA lateWidth 1.5 raises Y vs width 1");
+            }
 
             // Scheme I + D3: early-shaped Y on top of W changes the late field.
             {

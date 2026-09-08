@@ -8,6 +8,7 @@
 - **C:** Barron-style early efficiency constrains barrel/dome stacked gain: overhead arrivals are reduced vs lateral. ER-only — FDN colour is not a concave-mirror. Coordinates with wall β / airAbsorption / D4 (does not raise them)
 - **E3:** Vineyard / L-Shape / Polygon use piecewise wall-image ER (8-pt wrap / 6-pt L / 8-gon). Shoe-box / corridor stay exact
 - **B:** Polygon visibility uses Borish first-hit occlusion; last hop cannot cut a notch. Outside-plan clamp prefers the nearest alcove wall (not the room centre). L-arm / polygon rim ER are distinguishable without clamp-only. Shoe-box / corridor stay exact
+- **M5:** Late Width now spreads speaker-bed / surround decode (quiet LFE skipped) and widens HOA Y. Stereo `process()` Mid/Side path unchanged
 - **E1:** HOA2 (`ambisonic(2)`, 9 ch) and HOA3 (`ambisonic(3)`, 16 ch) ACN/SN3D. FOA / stereo / 9.1.6 / Auro unchanged
 - **H1:** Geometry rebuild (Src / Shape / Ceiling) no longer `reset()`s the FDN tank
 - **H2:** FDN length retune is queued and applied at `process()` block start (no audio-thread data race)
