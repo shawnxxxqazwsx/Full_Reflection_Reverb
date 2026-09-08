@@ -7,7 +7,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
-/** Left Shape / Size / Ceiling + plan canvas + right Elevation dock (~160 px). */
+/** Left Shape / Size / Ceiling + Plan; Elevation stacked under Plan at the same width. */
 class RoomPlanPanel final : public juce::Component,
                             private juce::AudioProcessorValueTreeState::Listener
 {

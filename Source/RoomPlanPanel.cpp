@@ -43,7 +43,7 @@ RoomPlanPanel::RoomPlanPanel (FullReflectionReverbProcessor& p)
         proc_.apvts, IDs::scatter, scatter_);
 
     wallAdv_.setToggleState (true, juce::dontSendNotification);
-    wallAdv_.setTooltip ("Face trims around 0.98. Global Wall Beta still scales all six.");
+    wallAdv_.setTooltip ("Face trims around 0.98. Global Beta still scales all six.");
     wallAdv_.onClick = [this] { layoutWallBetaControls(); };
     addAndMakeVisible (wallAdv_);
 
@@ -65,18 +65,18 @@ RoomPlanPanel::RoomPlanPanel (FullReflectionReverbProcessor& p)
         s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 40, 14);
         s.setNumDecimalPlacesToDisplay (3);
         s.setName (id);
-        s.setTooltip ("Face trim. Effective β = Wall Beta × (this / 0.98).");
+        s.setTooltip ("Face trim. Effective β = Beta × (this / 0.98). IDs stay wallBeta*.");
         addAndMakeVisible (lab);
         addAndMakeVisible (s);
         at = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
             proc_.apvts, id, s);
     };
-    setupFace (wallL_,  wallLLab_,  IDs::wallBetaL,     "L",     wallLAt_);
-    setupFace (wallR_,  wallRLab_,  IDs::wallBetaR,     "R",     wallRAt_);
-    setupFace (wallF_,  wallFLab_,  IDs::wallBetaF,     "F",     wallFAt_);
-    setupFace (wallB_,  wallBLab_,  IDs::wallBetaB,     "B",     wallBAt_);
-    setupFace (wallFl_, wallFlLab_, IDs::wallBetaFloor, "Floor", wallFlAt_);
-    setupFace (wallC_,  wallCLab_,  IDs::wallBetaCeil,  "Ceil",  wallCAt_);
+    setupFace (wallL_,  wallLLab_,  IDs::wallBetaL,     "β L",     wallLAt_);
+    setupFace (wallR_,  wallRLab_,  IDs::wallBetaR,     "β R",     wallRAt_);
+    setupFace (wallF_,  wallFLab_,  IDs::wallBetaF,     "β F",     wallFAt_);
+    setupFace (wallB_,  wallBLab_,  IDs::wallBetaB,     "β B",     wallBAt_);
+    setupFace (wallFl_, wallFlLab_, IDs::wallBetaFloor, "β Floor", wallFlAt_);
+    setupFace (wallC_,  wallCLab_,  IDs::wallBetaCeil,  "β Ceil",  wallCAt_);
 
     addAndMakeVisible (plan_);
     addAndMakeVisible (elev_);
@@ -214,8 +214,8 @@ void RoomPlanPanel::paint (juce::Graphics& g)
     g.drawFittedText ("ROOM PLAN", { 14, 8, 160, 20 }, juce::Justification::centredLeft, 1);
     g.setColour (PlanLook::muted);
     g.setFont (PlanLook::font (9.5f));
-    g.drawFittedText ("Plan  ·  Elevation  ·  wall-β  ·  scatter",
-                      { 170, 10, 360, 16 }, juce::Justification::centredLeft, 1);
+    g.drawFittedText ("Shape / Size / Ceiling  ·  Plan  ·  Elevation  ·  β  ·  scatter",
+                      { 170, 10, 420, 16 }, juce::Justification::centredLeft, 1);
 
     g.setColour (PlanLook::muted);
     g.setFont (PlanLook::font (10.5f));
@@ -230,8 +230,8 @@ void RoomPlanPanel::paint (juce::Graphics& g)
     g.setFont (PlanLook::font (10.0f));
     g.drawFittedText ("All dimensions in meters",
                       { 14, getHeight() - 20, 220, 16 }, juce::Justification::centredLeft, 1);
-    g.drawFittedText ("Plan view  •  Top down",
-                      { getWidth() / 2 - 90, getHeight() - 20, 180, 16 },
+    g.drawFittedText ("Plan  •  Elevation under  •  same width",
+                      { getWidth() / 2 - 130, getHeight() - 20, 260, 16 },
                       juce::Justification::centred, 1);
 }
 
@@ -259,12 +259,12 @@ void RoomPlanPanel::resized()
     const bool on = wallAdv_.getToggleState();
     if (on)
     {
-        const int xLab = 14, xS = 52, rowH = 22;
+        const int xLab = 14, xS = 68, rowH = 22;
         int y = 170;
         auto row = [&] (juce::Label& lab, juce::Slider& s)
         {
-            lab.setBounds (xLab, y, 36, rowH);
-            s.setBounds (xS, y, 130, rowH);
+            lab.setBounds (xLab, y, 52, rowH);
+            s.setBounds (xS, y, 114, rowH);
             y += rowH;
         };
         row (wallLLab_, wallL_);
@@ -283,7 +283,10 @@ void RoomPlanPanel::resized()
     body.removeFromTop (28);
     body.removeFromBottom (22);
     body.removeFromLeft (196);
-    elev_.setBounds (body.removeFromRight (160));
-    body.removeFromRight (8);
+    // r3 reachability: Elevation under Plan, same width (not a 160 px right dock).
+    constexpr int kElevH = 96;
+    constexpr int kGap = 6;
+    elev_.setBounds (body.removeFromBottom (kElevH));
+    body.removeFromBottom (kGap);
     plan_.setBounds (body);
 }

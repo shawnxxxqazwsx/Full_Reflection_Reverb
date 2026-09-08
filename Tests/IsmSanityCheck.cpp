@@ -2325,11 +2325,13 @@ int main()
                     "audio thread reads inject / last-order / fade from the commit snapshot");
 
         // H: product Plan UI (debug OFF). DSP checksum identical across two renders.
+        // Layout (Elevation under Plan) and Beta/β display names do not touch IDs.
         expectTrue (fr::kProductPlanUi && ! fr::kListeningDebugUi && ! fr::kDevDebugUi,
                     "official build: Plan/Elevation/wall-β/scatter on; listening+dev debug OFF");
-        expectTrue (fr::isProductControlId ("scatter") && fr::isProductControlId ("wallBetaCeil")
-                    && fr::isProductControlId ("planShape"),
-                    "scatter / per-wall β / Plan IDs stay product-visible");
+        expectTrue (fr::isProductControlId ("wallBeta") && fr::isProductControlId ("wallBetaL")
+                    && fr::isProductControlId ("wallBetaCeil")
+                    && fr::isProductControlId ("scatter") && fr::isProductControlId ("planShape"),
+                    "wallBeta* / scatter / Plan IDs stay product-visible (display Beta/β)");
         expectTrue (fr::isDebugOnlyControlId ("ceilingFocus") && fr::isDebugOnlyControlId ("fdnInject")
                     && ! fr::isProductControlId ("ceilingFocus"),
                     "Focus / EDC-adjacent host IDs stay debug-only");

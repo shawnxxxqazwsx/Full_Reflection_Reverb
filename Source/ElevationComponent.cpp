@@ -37,7 +37,18 @@ void ElevationComponent::parameterChanged (const juce::String&, float)
 
 juce::Rectangle<float> ElevationComponent::hallRect() const
 {
-    auto r = getLocalBounds().toFloat().reduced (8.0f, 26.0f);
+    auto r = getLocalBounds().toFloat();
+    // Wide strip (under Plan) keeps the H brace reachable; tall dock is fallback.
+    if (r.getWidth() >= r.getHeight() * 1.35f)
+    {
+        r.reduce (10.0f, 3.0f);
+        r.removeFromTop (17.0f);
+        r.removeFromLeft (40.0f);
+        r.removeFromRight (8.0f);
+        r.removeFromBottom (13.0f);
+        return r;
+    }
+    r.reduce (8.0f, 26.0f);
     r.removeFromLeft (30.0f);
     r.removeFromRight (6.0f);
     r.removeFromBottom (16.0f);
@@ -62,13 +73,14 @@ void ElevationComponent::paint (juce::Graphics& g)
     const auto ceil = (fr::CeilingType) juce::jlimit (0, fr::kNumCeilingTypes - 1,
                                                       juce::roundToInt (read (IDs::ceilingType)));
 
-    g.setColour (PlanLook::muted);
+    g.setColour (PlanLook::gold);
     g.setFont (PlanLook::font (10.5f, true));
-    g.drawFittedText ("ELEVATION", { 8, 2, getWidth() - 12, 16 },
+    g.drawFittedText ("ELEVATION", { 8, 2, 88, 16 },
                       juce::Justification::centredLeft, 1);
+    g.setColour (PlanLook::muted);
     g.setFont (PlanLook::font (9.5f));
     g.drawFittedText (fr::ceilingTypeLabel (ceil),
-                      { 8, 16, getWidth() - 12, 14 }, juce::Justification::centredLeft, 1);
+                      { 96, 2, getWidth() - 104, 16 }, juce::Justification::centredRight, 1);
 
     const auto hall = hallRect();
     const float floorY = hall.getBottom();
@@ -115,7 +127,7 @@ void ElevationComponent::paint (juce::Graphics& g)
     g.setColour (PlanLook::gold);
     g.drawLine (hx - 3.5f, hall.getY(), hx + 3.5f, hall.getY(), PlanLook::hairline);
     g.drawLine (hx - 3.5f, floorY, hx + 3.5f, floorY, PlanLook::hairline);
-    g.setColour (PlanLook::teal);
+    g.setColour (PlanLook::gold);
     g.setFont (PlanLook::font (10.0f, true));
     g.drawFittedText ("H", (int) hx - 14, (int) hall.getCentreY() - 16, 16, 14,
                       juce::Justification::centred, 1);

@@ -114,8 +114,8 @@ cmake --build build-tests -j
 | ISM order N | 3 | 2–5 |
 | **Size**（ROOM PLAN） | Studio Live ★ | 12 个鞋盒 + 8 个 Fan/Wrap 工厂预设，只写房间/坐标/β/RT60（Fan/Wrap 另设平面/天花绘制） |
 | Plan Shape / Ceiling Type | Shoe-box / Flat | Shape 会重建早期：鞋盒/走廊精确格点；Fan/Ellipse/Horseshoe/Vineyard/L/Polygon 为折线墙镜像（近似）。天花进 Z 格 + 轻度 FDN 染色 |
-| Wall β | 0.98 | 近镜面反射；六面默认跟它走 |
-| Wall Beta Left/Right/Front/Back/Floor/Ceiling | 0.98 | 每墙相对 trim（ROOM PLAN → Per-wall β；宿主可自动化） |
+| Beta（ID `wallBeta`） | 0.98 | 近镜面反射；六面默认跟它走。界面显示 Beta / β，**不改 ID** |
+| Beta L/R/F/B/Floor/Ceiling（ID `wallBetaL`…） | 0.98 | 每墙相对 trim（ROOM PLAN → Per-wall β；宿主可自动化） |
 | Scatter | 0 | 产品入口（ROOM PLAN）。0 = 旧镜面 ER。不是 Ceiling Focus |
 | Air Absorption | 0.0012 /m | ISM 路径空气吸收强度（隐藏 / 调试参数） |
 | RT60 | 2.5 s | 后期 FDN 混响时间 |
@@ -160,7 +160,7 @@ cmake --build build-tests -j
 | Garage | 7.0×5.0×2.5 | 0.93 | 0.90 |
 | Chamber ★ | 4.5×3.2×3.8 | 0.975 | 1.60 |
 
-`wallBeta` 仍是编辑器上的总控：每面 \(\beta_i = \texttt{wallBeta}\times(\texttt{wallBetaFace}_i/0.98)\)。六面默认 0.98 时，拉 Wall Beta 等于六面一起变。
+`wallBeta` 仍是编辑器上的总控（显示名 Beta / β）：每面 \(\beta_i = \texttt{wallBeta}\times(\texttt{wallBetaFace}_i/0.98)\)。六面默认 0.98 时，拉 Beta 等于六面一起变。ID 不改。
 
 **试听（Mac Standalone / 宿主）：** Dry/Wet 约 30–40%，Early/Late 0.42，Randomize ISM 开。军鼓/拍手 + 粉红噪声扫频。Vocal Booth / Control Room 听 50 ms 附近不要空、不要轰；Studio Live ★ 听后期 Mid 仍在；Bathroom-ish ★ 开关 Randomize 对比扫频回声；Cathedral-ish ★ 听 70–80 ms 接缝不要金属、高频不要炸。拉低 Wall β 应让后期早期变稀；声源拉远应变暗而不是发糊。同一 W×D×H 下把 Shape 切到 Fan Hall / Ellipse / Horseshoe / Vineyard / L-Shape / Polygon，早期时延和方向应能听出变化（近似，不是光学级）。Corridor 必须仍对齐鞋盒。天花 Flat vs Dome：穹顶镜像略晚/略弱，尾略暗，HF 保持 0.35 不应双倍发闷。
 
@@ -294,7 +294,7 @@ Host-automatable IDs: `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallB
 
 ### Product vs debug controls (H)
 
-Official ship (`FRR_LISTENING_DEBUG_UI=OFF`, `FRR_DEV_DEBUG_UI=OFF`) shows **Plan**, **Elevation**, **Per-wall β**, and **Scatter**. Listening-debug knobs (W/D/Src/Lis as a grid instead of the canvas) are opt-in only. Dev debug (image counts, EDC dump, Focus metadata) is a compile flag or host automation — **not** default product chrome. Catalog: `Source/UiCatalog.h`.
+Official ship (`FRR_LISTENING_DEBUG_UI=OFF`, `FRR_DEV_DEBUG_UI=OFF`) shows **Plan**, **Elevation under Plan (same width)**, **Per-wall β**, and **Scatter**. Copy: Shape / Size / Ceiling; wall display name Beta / β (IDs unchanged). Structure / Stage / S gold; guides / L cyan. Listening-debug knobs (W/D/Src/Lis as a grid instead of the canvas) are opt-in only. Dev debug (image counts, EDC dump, Focus metadata) is a compile flag or host automation — **not** default product chrome. Catalog: `Source/UiCatalog.h`. Fine Plan-shape paint (v7e assets) is optional and not required for this DSP-frozen H knife.
 
 | Surface | IDs (stable — do not rename) | Default UI |
 |---------|------------------------------|------------|
@@ -323,7 +323,7 @@ Source/
   PlanTypes.h / PlanLook.h   Shape / ceiling enums + Fan Hall craft (STRICT-ORIGINAL)
   PlanGeometry.h             Piecewise wall-image ER (Fan…Polygon) + plan clamp
   RoomPlanComponent.*        Top-down plan, S/L + W/D
-  ElevationComponent.*       Ceiling glyph + H brace (right dock)
+  ElevationComponent.*       Ceiling glyph + H brace (under Plan, same width)
   RoomPlanPanel.*            Shape / Size / Ceiling + plan + elevation + scatter
   UiMode.h / UiCatalog.h     Product vs listening-debug vs dev-debug catalog
   SpeakerLayout.h            9.1.6 / Auro 13.1 / FOA / HOA encode, VBAP, FDN decode, HOA→stereo

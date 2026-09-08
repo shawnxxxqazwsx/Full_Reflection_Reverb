@@ -193,7 +193,7 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
     };
 
     add (order_,    IDs::ismOrder,     "ISM Order", 0);
-    add (beta_,     IDs::wallBeta,     "Wall Beta", 3);
+    add (beta_,     IDs::wallBeta,     "Beta", 3);
     add (roomW_,    IDs::roomWidth,    "Width", 2);
     add (roomD_,    IDs::roomDepth,    "Depth", 2);
     add (roomH_,    IDs::roomHeight,   "Height", 2);
@@ -216,7 +216,7 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
     lisZ_.setup (proc_, IDs::lisZ, "Lis Z", look_, true);
 
     order_.slider.setTooltip ("ISM image order (2–5). Shoe-box early field.");
-    beta_.slider.setTooltip ("Global wall reflection — scales all six Per-wall β faces.");
+    beta_.slider.setTooltip ("Global wall β (display Beta). Scales all six Per-wall faces. ID wallBeta.");
 
     addAndMakeVisible (planPanel_);
     // H: official default keeps Plan / Elevation / wall-β / scatter reachable.

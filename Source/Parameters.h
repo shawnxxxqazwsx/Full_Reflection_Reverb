@@ -19,8 +19,8 @@ namespace IDs
     inline constexpr const char* ismOrder      = "ismOrder";
     inline constexpr const char* wallBeta      = "wallBeta";
     // Per-face Habets coefficients (editor Per-wall β + host-automatable).
-    // Mapping: β_i = wallBeta * (wallBetaFace_i / 0.98). Existing Wall Beta
-    // slider still scales all six faces; each face is a relative trim from 0.98.
+    // Mapping: β_i = wallBeta * (wallBetaFace_i / 0.98). Display name is Beta / β;
+    // IDs stay wallBeta / wallBetaL… — do not rename for layout.
     inline constexpr const char* wallBetaL     = "wallBetaL";
     inline constexpr const char* wallBetaR     = "wallBetaR";
     inline constexpr const char* wallBetaF     = "wallBetaF";
@@ -103,13 +103,13 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     p.push_back (std::make_unique<AudioParameterInt> (
         ParameterID { IDs::ismOrder, 1 }, "ISM Order", 2, 5, 3));
 
-    p.push_back (floatParam (IDs::wallBeta, "Wall Beta", 0.80f, 0.995f, 0.98f, "", 0.45f, 3));
-    p.push_back (floatParam (IDs::wallBetaL,     "Wall Beta Left",    0.80f, 0.995f, 0.98f, "", 0.45f, 3));
-    p.push_back (floatParam (IDs::wallBetaR,     "Wall Beta Right",   0.80f, 0.995f, 0.98f, "", 0.45f, 3));
-    p.push_back (floatParam (IDs::wallBetaF,     "Wall Beta Front",   0.80f, 0.995f, 0.98f, "", 0.45f, 3));
-    p.push_back (floatParam (IDs::wallBetaB,     "Wall Beta Back",    0.80f, 0.995f, 0.98f, "", 0.45f, 3));
-    p.push_back (floatParam (IDs::wallBetaFloor, "Wall Beta Floor",   0.80f, 0.995f, 0.98f, "", 0.45f, 3));
-    p.push_back (floatParam (IDs::wallBetaCeil,  "Wall Beta Ceiling", 0.80f, 0.995f, 0.98f, "", 0.45f, 3));
+    p.push_back (floatParam (IDs::wallBeta, "Beta", 0.80f, 0.995f, 0.98f, "", 0.45f, 3));
+    p.push_back (floatParam (IDs::wallBetaL,     "Beta L",     0.80f, 0.995f, 0.98f, "", 0.45f, 3));
+    p.push_back (floatParam (IDs::wallBetaR,     "Beta R",     0.80f, 0.995f, 0.98f, "", 0.45f, 3));
+    p.push_back (floatParam (IDs::wallBetaF,     "Beta F",     0.80f, 0.995f, 0.98f, "", 0.45f, 3));
+    p.push_back (floatParam (IDs::wallBetaB,     "Beta B",     0.80f, 0.995f, 0.98f, "", 0.45f, 3));
+    p.push_back (floatParam (IDs::wallBetaFloor, "Beta Floor", 0.80f, 0.995f, 0.98f, "", 0.45f, 3));
+    p.push_back (floatParam (IDs::wallBetaCeil,  "Beta Ceiling", 0.80f, 0.995f, 0.98f, "", 0.45f, 3));
     p.push_back (floatParam (IDs::airAbsorption, "Air Absorption", 0.0f, 0.02f, 0.0012f, "1/m", 0.40f, 4));
     p.push_back (floatParam (IDs::rt60, "RT60", 0.30f, 8.0f, 2.50f, "s", 0.55f, 2));
     p.push_back (floatParam (IDs::earlyLateMix, "Early/Late Mix", 0.0f, 1.0f, 0.42f, "", 1.0f, 2));
