@@ -96,9 +96,10 @@ struct IsmBuildResult
     float handoffBandEnergy = 0.0f; // pre-fade ISM energy in the crossover window
     float fadeSeconds = 0.018f;     // D3 18–28 ms equal-power cosine
     float lastOrderEnergy = 0.0f;   // pre-fade pressure² of order==N taps
-    float scatteredEnergy = 0.0f;   // s(f) energy stripped from specular
-    float injectEnergy = 0.0f;      // lastOrder*kLastOrderLeak + scattered
-    float injectScale = kEarlyFdnInject; // snapshot send (scatter boost; inject=1)
+    float preScatterEnergy = 0.0f;  // Habets energy before the complementary split
+    float scatteredEnergy = 0.0f;   // s·E (diffuse bus; power-complement of spec)
+    float injectEnergy = 0.0f;      // scattered + last-order remaining spec → FDN
+    float injectScale = kEarlyFdnInject; // stays 0.16 — not a scatter makeup
     int   lastOrderCount = 0;
     int   hoaOrder = 0;             // 0 stereo-isolated; 1–3 follows host
     bool  usedPolygonal = false;

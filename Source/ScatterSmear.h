@@ -7,9 +7,9 @@
 
 namespace fr {
 
-/** Short nested-allpass smear for D′ diffuse → FDN (RAZR / Ewert-like).
-    4 stages, ~0.4–2 ms. Bounded CPU. Audio-thread state is not cleared on
-    geometry publish (no click when s changes). s=0 feeds silence. */
+/** Short nested-allpass smear for D′ diffuse → FDN (Ewert 2025 / RAZR).
+    4 stages, ~0.4–2 ms. Temporally smears E_diff only. Audio-thread state
+    is not cleared on geometry publish (no click when s changes). s=0 silence. */
 class ScatterSmear
 {
 public:
@@ -110,6 +110,50 @@ inline float ampFromEnergyFrac (float frac) noexcept
 {
     frac = clampf (frac, 0.0f, 1.0f);
     return frac <= 0.0f ? 0.0f : std::sqrt (frac);
+}
+
+/** Ewert 2025 / RAZR: power-complementary IS split |Hσ|²+|Hδ|²=1.
+    Broadband collapse of the complementary shelves: E_spec=(1−s)·E, E_diff=s·E.
+    Last-order remaining spec is routed to the FDN with kLastOrderLeak (energy),
+    not a second amplitude×s mix (that punched a hole). s=0 is identity. */
+struct PowerComplementSplit
+{
+    float specL = 0.0f, specR = 0.0f;
+    float diffL = 0.0f, diffR = 0.0f;
+    float lateL = 0.0f, lateR = 0.0f;
+};
+
+inline float splitEnergy (const PowerComplementSplit& o) noexcept
+{
+    return o.specL * o.specL + o.specR * o.specR
+         + o.diffL * o.diffL + o.diffR * o.diffR
+         + o.lateL * o.lateL + o.lateR * o.lateR;
+}
+
+inline PowerComplementSplit powerComplementSplit (float gL, float gR, float sTap,
+                                                  bool lastOrderToFdn) noexcept
+{
+    sTap = clampf (sTap, 0.0f, 1.0f);
+    const float specA = ampFromEnergyFrac (1.0f - sTap);
+    const float diffA = ampFromEnergyFrac (sTap);
+    PowerComplementSplit o;
+    o.diffL = gL * diffA;
+    o.diffR = gR * diffA;
+    if (lastOrderToFdn && sTap > 1.0e-8f)
+    {
+        const float leakA = ampFromEnergyFrac (kLastOrderLeak);
+        const float keepA = ampFromEnergyFrac (1.0f - kLastOrderLeak);
+        o.specL = gL * specA * keepA;
+        o.specR = gR * specA * keepA;
+        o.lateL = gL * specA * leakA;
+        o.lateR = gR * specA * leakA;
+    }
+    else
+    {
+        o.specL = gL * specA;
+        o.specR = gR * specA;
+    }
+    return o;
 }
 
 } // namespace fr

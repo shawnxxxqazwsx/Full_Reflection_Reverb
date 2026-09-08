@@ -151,10 +151,11 @@ inline float scaledWallBeta (float globalBeta, float faceTrim, float defaultBeta
     Provenance: every process() / processSurround() sample is
         fdnIn = dry + kEarlyFdnInject * early_pressure
     Last-order IS taps already live on that early bus (not a second send).
-    D′ energy split is E_spec=(1−s)·E on the ER branch and E_diff=s·E
-    through a short allpass smear into the same inject (scale stays 0.16;
-    no FDN makeup as fake scatter). Last-order remaining spec+diff also
-    feed the tank when s>0 (not ER-only).
+    D′ (Ewert 2025 / RAZR): power-complementary split
+    |Hσ|²+|Hδ|²=1 → E_spec=(1−s)·E on ER, E_diff=s·E through a short
+    allpass smear into the same inject (scale stays 0.16; no FDN makeup
+    as fake scatter). Last-order remaining spec also feeds the tank when
+    s>0 via kLastOrderLeak (energy), not an amplitude×s second mix.
 
     D3 fade is 18–28 ms (roomMean 4.33→14.3 m) equal-power cosine, centred
     on tMix. Conservation (ε allowed): in the fade window, faded-ER energy
@@ -190,15 +191,16 @@ inline float specularKeep (float scatter) noexcept
     return k <= 0.0f ? 0.0f : std::sqrt (k);
 }
 
-/** Extra inject on top of kEarlyFdnInject. Zero when scatter=0. */
+/** Dead helper — do not call. Raising the 0.16 scale would be FDN makeup
+    pretending to be scatter. D′ dims ride the complementary buses. */
 inline float injectScatterBoost (float scatter, float lastOrderE, float scatteredE,
                                  float totalE) noexcept
 {
-    if (scatter <= 1.0e-8f)
-        return 0.0f;
-    const float extra = (scatteredE + kLastOrderLeak * lastOrderE)
-                        / std::max (totalE, 1.0e-12f);
-    return clampf (0.55f * extra, 0.0f, 0.80f);
+    (void) scatter;
+    (void) lastOrderE;
+    (void) scatteredE;
+    (void) totalE;
+    return 0.0f;
 }
 
 inline float fadeSecondsFromRoom (float lx, float ly, float lz) noexcept

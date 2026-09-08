@@ -9,6 +9,7 @@
 #include "Materials.h"
 #include "UiMode.h"
 #include "UiCatalog.h"
+#include "ScatterSmear.h"
 
 #include <algorithm>
 #include <array>
@@ -2126,6 +2127,31 @@ int main()
                     "scatter=0 injectScale is the documented 0.16 provenance");
         expectTrue (early0.injectEnergy < 1.0e-12f,
                     "s=0 extra inject energy is 0 (0.16 early feed only)");
+        expectTrue (std::abs (early0.preScatterEnergy - early0.energy) < 1.0e-6f,
+                    "s=0 complementary split is identity (energy conserved)");
+
+        {
+            const float gL = 0.50f, gR = 0.30f;
+            const float eIn = gL * gL + gR * gR;
+            const float ss[] = { 0.0f, 0.25f, 0.45f, 0.80f, 1.0f };
+            bool conserved = true;
+            for (float s : ss)
+            {
+                for (int last = 0; last < 2; ++last)
+                {
+                    const auto sp = fr::powerComplementSplit (gL, gR, s, last != 0);
+                    if (std::abs (fr::splitEnergy (sp) - eIn) > 1.0e-6f)
+                        conserved = false;
+                }
+            }
+            const auto id = fr::powerComplementSplit (gL, gR, 0.0f, true);
+            expectTrue (conserved, "power-complementary split conserves |g|² for all s");
+            expectTrue (std::abs (id.specL - gL) < 1.0e-7f && std::abs (id.diffL) < 1.0e-12f
+                        && std::abs (id.lateL) < 1.0e-12f,
+                        "s=0 last-order split is a no-op (checksum path)");
+            expectTrue (fr::injectScatterBoost (0.45f, 1.0f, 1.0f, 1.0f) == 0.0f,
+                        "injectScatterBoost stays 0 (no FDN makeup as fake scatter)");
+        }
 
         d.scatter = 0.45f;
         const auto earlyS = fr::ImageSourceEngine::buildTaps (d);
@@ -2135,6 +2161,9 @@ int main()
                     "scatter reduces specular ER energy");
         expectTrue (std::abs (earlyS.injectScale - fr::kEarlyFdnInject) < 1.0e-7f,
                     "inject scale stays 0.16 (no FDN makeup as fake scatter)");
+        expectTrue (std::abs (earlyS.preScatterEnergy
+                             - (earlyS.energy + earlyS.injectEnergy)) < 1.5e-5f,
+                    "E_spec+E_diff+E_late = E (Ewert power-complementary)");
         bool s0Buses = true, s1Diff = false, s1Late = false;
         for (int i = 0; i < early0.count; ++i)
         {

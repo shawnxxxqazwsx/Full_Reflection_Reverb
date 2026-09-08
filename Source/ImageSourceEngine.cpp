@@ -380,12 +380,13 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
         }
     }
 
-    // D′ RAZR/Ewert: E_spec=(1−s)·E on ER; E_diff=s·E → smear → FDN.
-    // Last-order remaining spec also feeds FDN (not ER-only) when s>0.
-    // s=0 is identity (diff/late gains stay 0). Two-tier: ceiling arrivals scatter more.
+    // D′ Ewert 2025: |Hσ|²+|Hδ|²=1 → E_spec=(1−s)·E on ER, E_diff=s·E → smear → FDN.
+    // Last-order remaining spec also feeds FDN (kLastOrderLeak, energy) when s>0.
+    // s=0 is identity. Two-tier: ceiling arrivals scatter more. No FDN makeup.
     const float ePreScatter = energy;
     float lastOrderE = 0.0f;
     float scatteredE = 0.0f;
+    float lateSpecE = 0.0f;
     int lastOrderN = 0;
     float specEnergy = 0.0f;
     for (int i = 0; i < nTaps; ++i)
@@ -393,35 +394,23 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
         auto& t = scratch[(size_t) i];
         const float e = t.gainL * t.gainL + t.gainR * t.gainR;
         const float sTap = scatterForArrival (cfg.scatter, t.dirZ);
-        const float specA = ampFromEnergyFrac (1.0f - sTap);
-        const float diffA = ampFromEnergyFrac (sTap);
         if (t.order == N)
         {
             lastOrderE += e;
             ++lastOrderN;
         }
         scatteredE += e * sTap;
-        t.diffGainL = t.gainL * diffA;
-        t.diffGainR = t.gainR * diffA;
-        t.lateGainL = 0.0f;
-        t.lateGainR = 0.0f;
-        if (t.order == N && sTap > 1.0e-8f)
-        {
-            // Last-order is not ER-only: remaining spec splits to FDN.
-            t.lateGainL = t.gainL * specA * sTap;
-            t.lateGainR = t.gainR * specA * sTap;
-            t.gainL *= specA * (1.0f - sTap);
-            t.gainR *= specA * (1.0f - sTap);
-        }
-        else
-        {
-            t.gainL *= specA;
-            t.gainR *= specA;
-        }
+        const auto sp = powerComplementSplit (t.gainL, t.gainR, sTap, t.order == N);
+        t.gainL = sp.specL;
+        t.gainR = sp.specR;
+        t.diffGainL = sp.diffL;
+        t.diffGainR = sp.diffR;
+        t.lateGainL = sp.lateL;
+        t.lateGainR = sp.lateR;
         specEnergy += t.gainL * t.gainL + t.gainR * t.gainR;
+        lateSpecE += t.lateGainL * t.lateGainL + t.lateGainR * t.lateGainR;
     }
     energy = specEnergy;
-    (void) ePreScatter;
 
     // Early→late split stays in 50–80 ms. Pick tMix from discrete EDR
     // (remaining tap energy), then apply a D3 18–28 ms equal-power fade.
@@ -518,10 +507,9 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     out.lateHandoffGain = handoffGainFromEdr (tMix, bandEnergy, cfg.rt60);
     out.fadeSeconds = fade;
     out.lastOrderEnergy = lastOrderE;
+    out.preScatterEnergy = ePreScatter;
     out.scatteredEnergy = scatteredE;
-    out.injectEnergy = scatteredE;
-    if (cfg.scatter > 1.0e-8f)
-        out.injectEnergy += lastOrderE * kLastOrderLeak;
+    out.injectEnergy = scatteredE + lateSpecE;
     out.injectScale = injectScaleFromMeters (cfg.scatter, lastOrderE, scatteredE, ePreScatter);
     out.lastOrderCount = lastOrderN;
     out.hoaOrder = hoaOrderOf (cfg.immersive);
