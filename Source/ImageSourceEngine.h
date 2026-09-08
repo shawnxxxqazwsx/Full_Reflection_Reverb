@@ -50,7 +50,7 @@ struct IsmConfig
     bool  includeDirect = false;
     bool  applyMakeup = true; // plugin level; tests can disable for Habets gain check
     ImmersiveLayout immersive = ImmersiveLayout::stereo; // stereo process ignores this
-    PlanShape planShape = PlanShape::shoeBox; // shoeBox/corridor exact; fan/ellipse/horseshoe polygonal ISM
+    PlanShape planShape = PlanShape::shoeBox; // shoeBox/corridor exact; others piecewise walls
     CeilingType ceilingType = CeilingType::flat; // flat = exact Z lattice; vaults stretch + scatter
     bool legacyPlanWarp = false; // tests only: a2622b2 XY scale instead of C1 walls
 };

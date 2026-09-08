@@ -7,7 +7,7 @@
 
 namespace fr {
 
-/** Bounding-box Size rows for Fan / Wrap. Fan / Ellipse / Horseshoe use wall-image ER; Vineyard stays bbox. */
+/** Size rows for Fan / Wrap. Fan / Ellipse / Horseshoe / Vineyard use wall-image ER. */
 struct FanWrapPreset
 {
     const char* key;

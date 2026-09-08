@@ -1220,18 +1220,7 @@ int main()
         expectTrue (sameDelays (box, fr::ImageSourceEngine::buildTaps (cor)),
                     "corridor keeps exact shoe-box ER delays");
 
-        const fr::PlanShape bboxShapes[] = {
-            fr::PlanShape::vineyard, fr::PlanShape::lShape, fr::PlanShape::polygon
-        };
-        const char* bboxNames[] = {
-            "vineyard stays bbox ER", "L-shape stays bbox ER", "polygon stays bbox ER"
-        };
-        for (int i = 0; i < 3; ++i)
-        {
-            fr::IsmConfig c = base;
-            c.planShape = bboxShapes[i];
-            expectTrue (sameDelays (box, fr::ImageSourceEngine::buildTaps (c)), bboxNames[i]);
-        }
+        // E3: vineyard / L / polygon now use piecewise walls (no longer bbox).
 
         struct ErStats
         {
@@ -1285,6 +1274,9 @@ int main()
         differsFromBox (fr::PlanShape::fanHall,   "fanHall ER ≠ shoe-box");
         differsFromBox (fr::PlanShape::ellipse,   "ellipse ER ≠ shoe-box");
         differsFromBox (fr::PlanShape::horseshoe, "horseshoe ER ≠ shoe-box");
+        differsFromBox (fr::PlanShape::vineyard,  "vineyard ER ≠ shoe-box");
+        differsFromBox (fr::PlanShape::lShape,    "L-shape ER ≠ shoe-box");
+        differsFromBox (fr::PlanShape::polygon,   "polygon ER ≠ shoe-box");
 
         auto differsFromLegacy = [&] (fr::PlanShape shape, const char* name)
         {
@@ -1327,6 +1319,26 @@ int main()
                 if (imgs[i].order == 1)
                     ++first;
             expectTrue (n > 4 && first >= 2, "fan piecewise ISM yields first-order wall images");
+        }
+        {
+            const fr::PlanShape extra[] = {
+                fr::PlanShape::vineyard, fr::PlanShape::lShape, fr::PlanShape::polygon
+            };
+            const char* extraName[] = { "vineyard", "L-shape", "polygon" };
+            for (int s = 0; s < 3; ++s)
+            {
+                fr::planGeo::PlanImage imgs[fr::planGeo::kMaxPlanImages];
+                const int n = fr::planGeo::collectPlanImages (extra[s], 4.0f, 5.0f,
+                                                              1.0f, 1.0f, 2.0f, 3.0f,
+                                                              2, imgs, fr::planGeo::kMaxPlanImages);
+                int first = 0;
+                for (int i = 0; i < n; ++i)
+                    if (imgs[i].order == 1)
+                        ++first;
+                char buf[96];
+                std::snprintf (buf, sizeof (buf), "%s piecewise ISM yields first-order wall images", extraName[s]);
+                expectTrue (n > 4 && first >= 2, buf);
+            }
         }
 
         float wix = -1.0f, wiy = 1.0f;

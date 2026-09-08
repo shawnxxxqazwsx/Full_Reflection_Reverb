@@ -3,8 +3,8 @@
 namespace fr {
 
 /** Plan silhouette. Shoe-box / corridor keep the exact Allen–Berkley lattice.
-    Fan / ellipse / horseshoe use piecewise-linear wall images (approx).
-    Vineyard / L / polygon stay bbox. */
+    Fan / ellipse / horseshoe / vineyard / L / polygon use piecewise-linear
+    wall images (approx). Not a full 3D mesh. */
 enum class PlanShape : int
 {
     shoeBox = 0,
@@ -85,8 +85,11 @@ inline const char* planHonestyTooltip (PlanShape s) noexcept
         case PlanShape::horseshoe:
             return "Horseshoe — early reflections use a U-wall image + open proscenium (approx, not optical-grade).";
         case PlanShape::vineyard:
+            return "Vineyard Wrap — early reflections use a wrapping wall image (approx, not a terrace mesh).";
         case PlanShape::lShape:
+            return "L-Shape — early reflections use the L polyline (approx). Notch is not a shoe-box.";
         case PlanShape::polygon:
+            return "Polygon — early reflections use an 8-segment hall outline (approx, not a CAD mesh).";
         default:
             return kPlanPreviewTooltip;
     }

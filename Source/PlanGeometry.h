@@ -6,8 +6,8 @@
 // Plan-boundary helpers for Geometry Phase 2 / C1 early reflections.
 // Message-thread only (called from ImageSourceEngine::buildTaps). No heap.
 //
-// C1: piecewise-linear wall image sources (Borish-style 2D sequences +
-// shoe-box floor/ceiling). Fan / ellipse / horseshoe leave the bounding box.
+// C1 / E3: piecewise-linear wall image sources (Borish-style 2D sequences +
+// shoe-box floor/ceiling). Fan / ellipse / horseshoe / vineyard / L / polygon.
 // The a2622b2 listener→image XY scale (`warpImageXY`) is kept for tests only.
 // Not optical-grade TIR and not a full 3D mesh.
 
@@ -305,6 +305,50 @@ inline int buildPlanLoop (PlanShape shape, float Lx, float Ly,
             closed = false; // open proscenium — no front-wall segment
             return 12;
         }
+        case PlanShape::vineyard:
+        {
+            if (maxPts < 8)
+                return 0;
+            // Wrapping hall: narrow stage, sides step out, wide back.
+            pts[0] = { 0.22f * Lx, 0.f };
+            pts[1] = { 0.78f * Lx, 0.f };
+            pts[2] = { 0.96f * Lx, 0.26f * Ly };
+            pts[3] = { Lx,         0.62f * Ly };
+            pts[4] = { 0.84f * Lx, Ly };
+            pts[5] = { 0.16f * Lx, Ly };
+            pts[6] = { 0.f,        0.62f * Ly };
+            pts[7] = { 0.04f * Lx, 0.26f * Ly };
+            closed = true;
+            return 8;
+        }
+        case PlanShape::lShape:
+        {
+            if (maxPts < 6)
+                return 0;
+            pts[0] = { 0.f,          0.f };
+            pts[1] = { 0.62f * Lx,   0.f };
+            pts[2] = { 0.62f * Lx,   0.42f * Ly };
+            pts[3] = { Lx,           0.42f * Ly };
+            pts[4] = { Lx,           Ly };
+            pts[5] = { 0.f,          Ly };
+            closed = true;
+            return 6;
+        }
+        case PlanShape::polygon:
+        {
+            if (maxPts < 8)
+                return 0;
+            pts[0] = { 0.10f * Lx, 0.04f * Ly };
+            pts[1] = { 0.86f * Lx, 0.08f * Ly };
+            pts[2] = { Lx,         0.38f * Ly };
+            pts[3] = { 0.90f * Lx, 0.90f * Ly };
+            pts[4] = { 0.50f * Lx, Ly };
+            pts[5] = { 0.08f * Lx, 0.86f * Ly };
+            pts[6] = { 0.f,        0.46f * Ly };
+            pts[7] = { 0.06f * Lx, 0.16f * Ly };
+            closed = true;
+            return 8;
+        }
         default:
             return 0;
     }
@@ -362,6 +406,9 @@ inline bool listenerInsideShape (PlanShape shape, float Lx, float Ly,
         }
         case PlanShape::fanHall:
         case PlanShape::horseshoe:
+        case PlanShape::vineyard:
+        case PlanShape::lShape:
+        case PlanShape::polygon:
             return pointInsidePlan (shape, Lx, Ly, lx, ly);
         default:
             return true;
@@ -506,7 +553,10 @@ inline bool usesPolygonalIsm (PlanShape shape) noexcept
 {
     return shape == PlanShape::fanHall
         || shape == PlanShape::ellipse
-        || shape == PlanShape::horseshoe;
+        || shape == PlanShape::horseshoe
+        || shape == PlanShape::vineyard
+        || shape == PlanShape::lShape
+        || shape == PlanShape::polygon;
 }
 
 inline bool shapeExitT (PlanShape shape, float Lx, float Ly,
