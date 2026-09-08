@@ -293,6 +293,37 @@ int main()
         expectTrue (corr > 0.50 && corr < 0.95, "modulated FDN stays musical, not Side-only");
     }
 
+    // H1: applyRoomScale must not wipe tank energy (Src / Shape / Ceiling path).
+    {
+        fr::FdnReverb fdnKeep;
+        fr::FdnConfig kc = fc;
+        kc.rt60 = 2.5f;
+        kc.hfDamping = 0.35f;
+        kc.predelaySeconds = 0.0f;
+        kc.handoffSeconds = 0.0f;
+        kc.handoffGain = 0.5f;
+        kc.roomMean = 4.333f;
+        fdnKeep.prepare (48000.0);
+        fdnKeep.setConfig (kc);
+        constexpr int kNk = 8192;
+        std::vector<float> burst ((size_t) kNk, 0.0f), tL ((size_t) kNk), tR ((size_t) kNk);
+        burst[0] = 1.0f;
+        fdnKeep.process (burst.data(), tL.data(), tR.data(), kNk);
+        std::vector<float> zIn ((size_t) kNk, 0.0f), aL ((size_t) kNk), aR ((size_t) kNk);
+        fdnKeep.process (zIn.data(), aL.data(), aR.data(), kNk);
+        float eBefore = 0.0f;
+        for (int i = 0; i < kNk; ++i)
+            eBefore += aL[(size_t) i] * aL[(size_t) i] + aR[(size_t) i] * aR[(size_t) i];
+        fdnKeep.applyRoomScale (kc);
+        std::vector<float> bL ((size_t) kNk), bR ((size_t) kNk);
+        fdnKeep.process (zIn.data(), bL.data(), bR.data(), kNk);
+        float eAfter = 0.0f;
+        for (int i = 0; i < kNk; ++i)
+            eAfter += bL[(size_t) i] * bL[(size_t) i] + bR[(size_t) i] * bR[(size_t) i];
+        expectTrue (eBefore > 1.0e-8f && eAfter > eBefore * 0.25f,
+                    "applyRoomScale keeps FDN tail energy (no full-tank reset)");
+    }
+
     // Real-time-ish process path: prepare engine, publish, render a block.
     fr::ImageSourceEngine eng;
     eng.prepare (48000.0, 1.5f);

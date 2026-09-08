@@ -87,6 +87,8 @@ private:
     std::atomic<bool> lateDirty_ { true };
     double sampleRate_ = 48000.0;
     int maxBlock_ = 512;
+    float fdnRoomMean_ = -1.0f;
+    float fdnScaleFs_ = -1.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FullReflectionReverbProcessor)
 };

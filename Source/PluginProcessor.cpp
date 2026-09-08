@@ -209,7 +209,19 @@ void FullReflectionReverbProcessor::rebuildEarly() noexcept
     ism_.publish (built);
 
     auto fdnCfg = currentFdnConfig (built.lateHandoffSeconds, built.lateHandoffGain);
-    fdn_.applyRoomScale (fdnCfg);
+    const bool scaleChanged = std::abs (fdnCfg.roomMean - fdnRoomMean_) > 1.0e-3f
+                              || std::abs (fdnCfg.sampleRate - fdnScaleFs_) > 0.5f;
+    if (scaleChanged)
+    {
+        fdn_.applyRoomScale (fdnCfg);
+        fdnRoomMean_ = fdnCfg.roomMean;
+        fdnScaleFs_ = fdnCfg.sampleRate;
+    }
+    else
+    {
+        // Src / listener / Shape / Ceiling / β: ISM swap + FDN params only.
+        fdn_.setConfig (fdnCfg);
+    }
 }
 
 void FullReflectionReverbProcessor::applyLateConfig() noexcept

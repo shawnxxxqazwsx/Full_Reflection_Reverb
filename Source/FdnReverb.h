@@ -31,7 +31,7 @@ public:
     void prepare (double sampleRate);
     void reset() noexcept;
     void setConfig (const FdnConfig& cfg) noexcept;
-    /** Message-thread only: handshake, then retune delay lengths to roomMean (no alloc). */
+    /** Message-thread: retune delay lengths to roomMean. Does not clear the tank. */
     void applyRoomScale (const FdnConfig& cfg) noexcept;
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
     /** Late energy per speaker. Stereo process() is unchanged. nOut ≤ 16. */

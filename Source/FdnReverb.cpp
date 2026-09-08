@@ -91,8 +91,8 @@ void FdnReverb::applyDelayLengths() noexcept
         if (allocated_[i] > 0)
             len = std::min (len, allocated_[i]);
         length_[i] = len;
-        if (write_[i] >= length_[i])
-            write_[i] = 0;
+        if (length_[i] > 0 && write_[i] >= length_[i])
+            write_[i] %= length_[i];
     }
 }
 
@@ -134,7 +134,8 @@ void FdnReverb::applyRoomScale (const FdnConfig& cfg) noexcept
         ++spins;
 
     applyDelayLengths();
-    reset();
+    // Keep tank energy — Src / Shape / Ceiling must not chop the tail.
+    // prepare()/releaseResources() still call reset().
     updateGains();
     publishedGen_.store (live + 1, std::memory_order_release);
 }
