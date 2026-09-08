@@ -87,9 +87,9 @@ inline const char* planHonestyTooltip (PlanShape s) noexcept
         case PlanShape::vineyard:
             return "Vineyard Wrap — early reflections use a wrapping wall image (approx, not a terrace mesh).";
         case PlanShape::lShape:
-            return "L-Shape — early reflections use the L polyline (approx). Notch is not a shoe-box.";
+            return "L-Shape — early reflections use the L polyline with visibility/occlusion (approx). Alcoves are not clamp-only; the notch is not a shoe-box.";
         case PlanShape::polygon:
-            return "Polygon — early reflections use an 8-segment hall outline (approx, not a CAD mesh).";
+            return "Polygon — early reflections use an 8-segment hall outline with visibility/occlusion (approx, not a CAD mesh).";
         default:
             return kPlanPreviewTooltip;
     }

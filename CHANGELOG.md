@@ -6,6 +6,7 @@
 
 - **E2:** Flat / Barrel / Dome / Wide Barrel affect ISM Z lattice + mild FDN colour. Does not raise `airAbsorption`; colour fades when user HF / room extra is already dark
 - **E3:** Vineyard / L-Shape / Polygon use piecewise wall-image ER (8-pt wrap / 6-pt L / 8-gon). Shoe-box / corridor stay exact
+- **B:** Polygon visibility uses Borish first-hit occlusion; last hop cannot cut a notch. Outside-plan clamp prefers the nearest alcove wall (not the room centre). L-arm / polygon rim ER are distinguishable without clamp-only. Shoe-box / corridor stay exact
 - **E1:** HOA2 (`ambisonic(2)`, 9 ch) and HOA3 (`ambisonic(3)`, 16 ch) ACN/SN3D. FOA / stereo / 9.1.6 / Auro unchanged
 - **H1:** Geometry rebuild (Src / Shape / Ceiling) no longer `reset()`s the FDN tank
 - **H2:** FDN length retune is queued and applied at `process()` block start (no audio-thread data race)

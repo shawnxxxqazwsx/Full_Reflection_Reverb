@@ -6,9 +6,11 @@
 // Plan-boundary helpers for Geometry Phase 2 / C1 early reflections.
 // Message-thread only (called from ImageSourceEngine::buildTaps). No heap.
 //
-// C1 / E3: piecewise-linear wall image sources (Borish-style 2D sequences +
-// shoe-box floor/ceiling). Fan / ellipse / horseshoe / vineyard / L / polygon.
-// The a2622b2 listener→image XY scale (`warpImageXY`) is kept for tests only.
+// C1 / E3 / B: piecewise-linear wall image sources (Borish-style 2D sequences +
+// first-hit occlusion + shoe-box floor/ceiling). Fan / ellipse / horseshoe /
+// vineyard / L / polygon. Alcoves keep local identity (nearest-wall clamp);
+// they do not rely on yanking src/lis to the room centre. The a2622b2
+// listener→image XY scale (`warpImageXY`) is kept for tests only.
 // Not optical-grade TIR and not a full 3D mesh.
 
 namespace fr
@@ -420,9 +422,11 @@ inline bool planInteriorSeed (PlanShape shape, float Lx, float Ly,
 {
     const float cands[][2] = {
         { 0.50f * Lx, 0.50f * Ly },
+        { 0.80f * Lx, 0.70f * Ly }, // L-arm / right pocket
         { 0.30f * Lx, 0.70f * Ly },
         { 0.30f * Lx, 0.25f * Ly },
-        { 0.55f * Lx, 0.75f * Ly }
+        { 0.55f * Lx, 0.75f * Ly },
+        { 0.72f * Lx, 0.28f * Ly }
     };
     for (const auto& c : cands)
     {
@@ -436,7 +440,10 @@ inline bool planInteriorSeed (PlanShape shape, float Lx, float Ly,
     return false;
 }
 
-/** Pull (x,y) into the plan. Returns true if the point was moved. */
+/** Pull (x,y) into the plan. Returns true if the point was moved.
+    Prefers the nearest wall + inward nudge so a notch lands in the local
+    alcove, not the room centre. Binary-search toward an interior seed is
+    the fallback. */
 inline bool clampIntoPlan (PlanShape shape, float Lx, float Ly,
                            float& x, float& y) noexcept
 {
@@ -445,32 +452,95 @@ inline bool clampIntoPlan (PlanShape shape, float Lx, float Ly,
     if (listenerInsideShape (shape, Lx, Ly, x, y))
         return false;
 
-    float sx = 0.5f * Lx, sy = 0.5f * Ly;
-    if (! planInteriorSeed (shape, Lx, Ly, sx, sy))
-        return false;
+    Wall walls[kMaxWalls];
+    const int nWalls = buildPlanWalls (shape, Lx, Ly, walls, kMaxWalls);
+    float bestD = 1.0e9f;
+    float bestX = x, bestY = y;
+    bool found = false;
+    const float nudge = 0.06f;
+    for (int i = 0; i < nWalls; ++i)
+    {
+        const float ax = walls[i].a.x, ay = walls[i].a.y;
+        const float bx = walls[i].b.x, by = walls[i].b.y;
+        const float ex = bx - ax, ey = by - ay;
+        const float el2 = ex * ex + ey * ey;
+        if (el2 < 1.0e-10f)
+            continue;
+        float t = ((x - ax) * ex + (y - ay) * ey) / el2;
+        t = clampf (t, 0.f, 1.f);
+        const float qx = ax + t * ex;
+        const float qy = ay + t * ey;
+        const float inv = 1.f / std::sqrt (el2);
+        // CCW loop: inward is left of a→b = (-ey, ex).
+        const float ix = qx - ey * inv * nudge;
+        const float iy = qy + ex * inv * nudge;
+        if (! listenerInsideShape (shape, Lx, Ly, ix, iy))
+            continue;
+        const float dx = x - ix, dy = y - iy;
+        const float d = dx * dx + dy * dy;
+        if (d < bestD)
+        {
+            bestD = d;
+            bestX = ix;
+            bestY = iy;
+            found = true;
+        }
+    }
+    if (found)
+    {
+        x = bestX;
+        y = bestY;
+        return true;
+    }
 
+    const float seeds[][2] = {
+        { 0.50f * Lx, 0.50f * Ly },
+        { 0.80f * Lx, 0.70f * Ly },
+        { 0.30f * Lx, 0.70f * Ly },
+        { 0.30f * Lx, 0.25f * Ly }
+    };
     const float x0 = x, y0 = y;
-    float tLo = 0.f, tHi = 1.f;
-    for (int i = 0; i < 28; ++i)
+    bool pulled = false;
+    float pullX = x, pullY = y, pullD = 1.0e9f;
+    for (const auto& s : seeds)
     {
-        const float t = 0.5f * (tLo + tHi);
-        const float xt = x0 + t * (sx - x0);
-        const float yt = y0 + t * (sy - y0);
-        if (listenerInsideShape (shape, Lx, Ly, xt, yt))
-            tHi = t;
-        else
-            tLo = t;
+        if (! listenerInsideShape (shape, Lx, Ly, s[0], s[1]))
+            continue;
+        float tLo = 0.f, tHi = 1.f;
+        for (int i = 0; i < 28; ++i)
+        {
+            const float t = 0.5f * (tLo + tHi);
+            const float xt = x0 + t * (s[0] - x0);
+            const float yt = y0 + t * (s[1] - y0);
+            if (listenerInsideShape (shape, Lx, Ly, xt, yt))
+                tHi = t;
+            else
+                tLo = t;
+        }
+        float t = tHi + 0.04f;
+        if (t > 1.f)
+            t = 1.f;
+        float xt = x0 + t * (s[0] - x0);
+        float yt = y0 + t * (s[1] - y0);
+        if (! listenerInsideShape (shape, Lx, Ly, xt, yt))
+        {
+            xt = s[0];
+            yt = s[1];
+        }
+        const float dx = x0 - xt, dy = y0 - yt;
+        const float d = dx * dx + dy * dy;
+        if (d < pullD)
+        {
+            pullD = d;
+            pullX = xt;
+            pullY = yt;
+            pulled = true;
+        }
     }
-    float t = tHi + 0.04f;
-    if (t > 1.f)
-        t = 1.f;
-    x = x0 + t * (sx - x0);
-    y = y0 + t * (sy - y0);
-    if (! listenerInsideShape (shape, Lx, Ly, x, y))
-    {
-        x = sx;
-        y = sy;
-    }
+    if (! pulled)
+        return false;
+    x = pullX;
+    y = pullY;
     return true;
 }
 
@@ -501,21 +571,60 @@ struct CollectCtx
     int  hits[4] {};
 };
 
+inline int firstHitWall (float ox, float oy, float dx, float dy,
+                         const Wall* walls, int nWalls, float& tHit) noexcept
+{
+    float best = 1.0e9f;
+    int idx = -1;
+    for (int i = 0; i < nWalls; ++i)
+    {
+        float t = 0.f;
+        if (raySeg (ox, oy, dx, dy, walls[i].a.x, walls[i].a.y,
+                    walls[i].b.x, walls[i].b.y, t) && t < best)
+        {
+            best = t;
+            idx = i;
+        }
+    }
+    if (idx < 0)
+        return -1;
+    tHit = best;
+    return idx;
+}
+
+/** Borish validity + occlusion: sequence wall is the first hit; last hop
+    to the source must not cut through another wall (alcove / notch). */
 inline bool visiblePath (const CollectCtx& ctx, int depth) noexcept
 {
     Vec2 p = ctx.lis;
     for (int j = depth; j >= 1; --j)
     {
-        const Wall& w = ctx.walls[ctx.seq[j - 1]];
+        const int wi = ctx.seq[j - 1];
+        const Wall& w = ctx.walls[wi];
         const float dx = ctx.images[j].x - p.x;
         const float dy = ctx.images[j].y - p.y;
-        float t = 0.f;
-        if (! raySeg (p.x, p.y, dx, dy, w.a.x, w.a.y, w.b.x, w.b.y, t))
+        float tSeq = 0.f;
+        if (! raySeg (p.x, p.y, dx, dy, w.a.x, w.a.y, w.b.x, w.b.y, tSeq))
             return false;
-        if (t > 1.f + 1.0e-3f)
+        if (tSeq > 1.f + 1.0e-3f)
             return false;
-        p.x += dx * t;
-        p.y += dy * t;
+        float tFirst = 0.f;
+        const int hit = firstHitWall (p.x, p.y, dx, dy, ctx.walls, ctx.nWalls, tFirst);
+        if (hit < 0 || (hit != wi && tFirst + 2.0e-3f < tSeq))
+            return false;
+        p.x += dx * tSeq;
+        p.y += dy * tSeq;
+    }
+    if (depth >= 1)
+    {
+        const float dx = ctx.images[0].x - p.x;
+        const float dy = ctx.images[0].y - p.y;
+        if (dx * dx + dy * dy < 1.0e-10f)
+            return true;
+        float tFirst = 0.f;
+        const int hit = firstHitWall (p.x, p.y, dx, dy, ctx.walls, ctx.nWalls, tFirst);
+        if (hit >= 0 && tFirst < 1.f - 2.0e-3f)
+            return false;
     }
     return true;
 }

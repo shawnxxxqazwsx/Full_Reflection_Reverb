@@ -188,7 +188,7 @@ The hybrid split is intentional:
 - Frequency-dependent air: per-path one-pole (farther → darker, cutoff kept in 2.2–14 kHz) plus a mild LF \(\exp(-0.2\alpha r)\). `airAbsorption` (default 0.0012 /m) is host-automatable and hidden from the editor. \(\alpha=0\) bypasses the poles so Habets gains stay exact.
 - Stereo: ±8.75 cm ear offset (ITD + 1/r ILD). Source/listener are clamped 5 cm inside the box when the room shrinks.
 - Anti sweeping-echo: **non-cubic default 6×4×3 m** and **Randomized ISM** (deterministic position/delay jitter), toggle **default ON**.
-- Factory **Size** combo (ROOM PLAN): 12 shoe-box + 8 Fan/Wrap rows. Writes room / positions / `wallBeta` / `rt60`. Fan/Wrap also set `planShape` / `ceilingType`. **C1 / E3:** Fan / Ellipse / Horseshoe / Vineyard / L-Shape / Polygon use piecewise-linear wall images in XY (plus shoe-box floor/ceiling). Shoe-box / corridor stay on the exact Allen–Berkley lattice. Src/lis outside a plan (but inside the bbox) are clamped in — never a silent shoe-box fallback. **E2:** ceiling type stretches the Z lattice and adds mild FDN colour (not extra `airAbsorption`). Not optical-grade.
+- Factory **Size** combo (ROOM PLAN): 12 shoe-box + 8 Fan/Wrap rows. Writes room / positions / `wallBeta` / `rt60`. Fan/Wrap also set `planShape` / `ceilingType`. **C1 / E3 / B:** Fan / Ellipse / Horseshoe / Vineyard / L-Shape / Polygon use piecewise-linear wall images in XY (plus shoe-box floor/ceiling) with Borish first-hit occlusion. Alcoves keep local identity (nearest-wall clamp); they are not clamp-only. Shoe-box / corridor stay on the exact Allen–Berkley lattice. Src/lis outside a plan (but inside the bbox) are clamped in — never a silent shoe-box fallback. **E2:** ceiling type stretches the Z lattice and adds mild FDN colour (not extra `airAbsorption`). Not optical-grade.
 
 ### Immersive buses (9.1.6 + Auro 13.1 + FOA / HOA)
 
@@ -232,7 +232,7 @@ Load **Full Reflection Reverb** (Standalone or VST3/AU). Dry/Wet ~30–40%, Earl
 | Corridor | Flutter risk if Randomize Off; On keeps it usable |
 | Fan Intimate ★ / Ellipse Court ★ / Vineyard Studio ★ | Shape vs Shoe-box: early pattern should move (approx, not optical) |
 
-Also: drop **Wall Beta** on Studio Live — later ISM should thin out. Move source farther from listener — HF should darken, not get muddy. Late field must stay Mid-hot if you solo Mid/Side. Switch Shape to **Fan / Ellipse / Horseshoe / Vineyard / L-Shape / Polygon** on the same W×D×H — early hits should change. Corridor must still match shoe-box. Ceiling **Flat vs Dome**: dome images a bit later/weaker; tail slightly darker at the same HF 0.35.
+Also: drop **Wall Beta** on Studio Live — later ISM should thin out. Move source farther from listener — HF should darken, not get muddy. Late field must stay Mid-hot if you solo Mid/Side. Switch Shape to **Fan / Ellipse / Horseshoe / Vineyard / L-Shape / Polygon** on the same W×D×H — early hits should change. Corridor must still match shoe-box. **L-Shape alcove:** park Lis in the main hall and A/B Src in the short arm vs the main volume — ER should change (darker / fewer slaps), not just snap to a centre clamp. Polygon: Src near the rim vs centre should move the early pattern. Ceiling **Flat vs Dome**: dome images a bit later/weaker; tail slightly darker at the same HF 0.35.
 
 ### macOS VST3 / AU build
 

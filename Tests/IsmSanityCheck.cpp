@@ -1684,6 +1684,84 @@ int main()
                         "L-notch buildTaps stays polygonal and reports clamp");
             expectTrue (notchTaps.count > 4 && std::abs (dPoly - dBox) > 1.0e-5f,
                         "L-notch ER is not a silent shoe-box fallback");
+
+            // B: nearest-wall clamp lands in the L-arm alcove, not the room centre.
+            float cx = 5.0f, cy = 1.0f;
+            fr::planGeo::clampIntoPlan (fr::PlanShape::lShape, Lx, Ly, cx, cy);
+            expectTrue (cy > 0.42f * Ly - 0.02f && cx > 0.50f * Lx,
+                        "L-notch clamp keeps alcove identity (not centre yank)");
+        }
+
+        // B: L / polygon alcoves are distinguishable via visibility, not clamp-only.
+        {
+            auto erEnergyDelay = [] (const fr::IsmBuildResult& r, float& e, float& tMean)
+            {
+                double es = 0.0, ts = 0.0;
+                for (int i = 0; i < r.count; ++i)
+                {
+                    const auto& tap = r.taps[(size_t) i];
+                    const double w = (double) tap.gainL * tap.gainL + (double) tap.gainR * tap.gainR;
+                    es += w;
+                    ts += w * (double) tap.delaySeconds;
+                }
+                e = (float) es;
+                tMean = es > 1.0e-18 ? (float) (ts / es) : 0.f;
+            };
+
+            fr::IsmConfig hall = base;
+            hall.planShape = fr::PlanShape::lShape;
+            hall.src = { 1.8f, 1.2f, 1.6f };
+            hall.lis = { 2.2f, 2.5f, 1.6f };
+            hall.randomize = false;
+            const auto hallT = fr::ImageSourceEngine::buildTaps (hall);
+
+            fr::IsmConfig alc = hall;
+            alc.src = { 5.1f, 2.9f, 1.6f }; // L-arm, inside polyline
+            const auto alcT = fr::ImageSourceEngine::buildTaps (alc);
+            expectTrue (fr::planGeo::listenerInsideShape (fr::PlanShape::lShape, 6.0f, 4.0f, 5.1f, 2.9f)
+                        && ! alcT.clampedToPlan,
+                        "L-arm source is inside the alcove (no clamp)");
+            expectTrue (alcT.usedPolygonal && alcT.count > 4, "L-arm alcove still builds polygonal ER");
+
+            float eH = 0, tH = 0, eA = 0, tA = 0;
+            erEnergyDelay (hallT, eH, tH);
+            erEnergyDelay (alcT, eA, tA);
+            const float dMeanMs = std::abs (tA - tH) * 1000.f;
+            int firstHall = 0, firstAlc = 0;
+            for (int i = 0; i < hallT.count; ++i)
+                if (hallT.taps[(size_t) i].order == 1)
+                    ++firstHall;
+            for (int i = 0; i < alcT.count; ++i)
+                if (alcT.taps[(size_t) i].order == 1)
+                    ++firstAlc;
+            std::printf ("  L alcove vs hall  Δmean %.3f ms  E %.3e vs %.3e  1st %d vs %d  taps %d vs %d\n",
+                         dMeanMs, eA, eH, firstAlc, firstHall, alcT.count, hallT.count);
+            expectTrue (dMeanMs > 0.20f || std::abs (eA - eH) > 0.04f * std::max (eH, eA)
+                        || firstAlc != firstHall || alcT.count != hallT.count,
+                        "L-arm alcove ER is distinguishable from the main hall");
+
+            fr::IsmConfig polyC = base;
+            polyC.planShape = fr::PlanShape::polygon;
+            polyC.src = { 3.0f, 2.0f, 1.6f };
+            polyC.lis = { 2.5f, 2.2f, 1.6f };
+            polyC.randomize = false;
+            const auto polyCentre = fr::ImageSourceEngine::buildTaps (polyC);
+            fr::IsmConfig polyR = polyC;
+            polyR.src = { 5.85f, 0.22f, 1.6f }; // bbox-inside, typically outside 8-gon
+            const auto polyRim = fr::ImageSourceEngine::buildTaps (polyR);
+            expectTrue (polyRim.usedPolygonal && polyRim.count > 4,
+                        "polygon rim/alcove stays polygonal");
+            float eC = 0, tC = 0, eR = 0, tR = 0;
+            erEnergyDelay (polyCentre, eC, tC);
+            erEnergyDelay (polyRim, eR, tR);
+            const float dPolyMs = std::abs (tR - tC) * 1000.f;
+            std::printf ("  polygon rim vs centre  Δmean %.3f ms  E %.3e vs %.3e  taps %d vs %d  clamped %d\n",
+                         dPolyMs, eR, eC, polyRim.count, polyCentre.count, (int) polyRim.clampedToPlan);
+            expectTrue (dPolyMs > 0.15f || std::abs (eR - eC) > 0.03f * std::max (eC, eR)
+                        || polyRim.count != polyCentre.count,
+                        "polygon rim/alcove ER is distinguishable from the centre");
+            expectTrue (! sameDelays (polyRim, box),
+                        "polygon alcove ER is not a silent shoe-box fallback");
         }
 
         auto differsFromLegacy = [&] (fr::PlanShape shape, const char* name)
