@@ -321,7 +321,8 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     }
     tMix = clampf (tMix, 0.050f, 0.080f);
 
-    const float fade = 0.018f;
+    const float roomMean = (cfg.lx + cfg.ly + cfg.lz) * (1.0f / 3.0f);
+    const float fade = clampf (0.018f + 0.008f * (roomMean - 4.333f) / 10.0f, 0.018f, 0.028f);
     const float fade0 = tMix - 0.5f * fade;
     const float fade1 = tMix + 0.5f * fade;
     float bandEnergy = 0.0f;
