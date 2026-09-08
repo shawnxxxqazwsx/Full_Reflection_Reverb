@@ -201,16 +201,16 @@ Default layout is still **stereo in / stereo out**. The shipped stereo `process(
 | Atmos 9.1.6 (`create9point1point6`) | **Usable** | Early images VBAP to bed/height (no LFE); FDN lines decoded across 16 speakers, quiet LFE |
 | ITU 9.1.6 | Usable | Same engine; host channels remapped by type (`leftSurround`/`leftCentre` aliases) |
 | Auro-3D 13.1 | **Usable** | 7.1 + 5 height (30°) + VOG. Typed 14-channel set (`topFrontCentre`, `topMiddle`). Not 7.1.6 |
-| Ambisonic FOA (`ambisonic(1)`) | **Usable** | ACN / SN3D B-format. Early: image dir → W Y Z X. Late: FDN lines encoded on a sphere. FOA in uses **W** as the tank send |
-| Ambisonic HOA2 / HOA3 (`ambisonic(2)` / `ambisonic(3)`) | **Usable** | 9 / 16 ch ACN/SN3D. **Scheme I MIMO:** full-order in → 16-line FDN → HOA out. ISM early still from W. Cap 3OA. Distinguished from 9.1.6 by channel types |
+| Ambisonic FOA (`ambisonic(1)`) | **Usable** | ACN / SN3D B-format. Early: image dir → W Y Z X (ISM still from W). Late: **Scheme I MIMO** — all 4 ACN in → 16-line FDN → FOA out. Stereo-in→FOA-out still uses the mono-in surround decode |
+| Ambisonic HOA2 / HOA3 (`ambisonic(2)` / `ambisonic(3)`) | **Usable** | 9 / 16 ch ACN/SN3D. **Scheme I MIMO:** full-order in → 16-line Hadamard FDN → HOA out (encode/decode on a sphere). ISM early still from W, then all early ACN fade into the MIMO send (D3). Cap 3OA. Distinguished from 9.1.6 by channel types |
 
 **Host limitations:** Logic / Pro Tools / Nuendo / Reaper can ask for 9.1.6 if the session bed matches. Auro 13.1 needs a host that will instantiate the 14-channel typed set (Nuendo / some Pyramix / Reaper custom). FOA/HOA need a host that instantiates JUCE `ambisonic(n)`. Many hosts (Live, GarageBand, this repo’s Linux Standalone) stay stereo and never call the surround path. VST3 must be scanned after a rebuild. No object/binaural/4th-order render.
 
-Host IDs: `planShape` and `ceilingType` are **geometry-dirty** (rebuild ISM taps; FDN tank is not reset). Face β IDs are editor-visible.
+Host IDs: `planShape` and `ceilingType` are **geometry-dirty** (rebuild ISM taps; FDN tank is not reset — H1). Room-mean FDN length retune is queued and applied at the next `process()` / `processSurround()` block start (H2). Face β IDs are editor-visible.
 
 **Late — Jot FDN**
 
-- 16 delay lines, **Hadamard** unitary feedback.
+- 16 delay lines, **Hadamard** unitary feedback. FOA/HOA-in uses the same tank as **Scheme I MIMO** (ACN+SN3D encode → lines → decode). Stereo and speaker beds stay on the isolated `process()` / mono-in `processSurround()` paths.
 - \(g_i = 10^{-3 m_i / (T_{60} f_s)}\) plus one-pole HF damping.
 - Input pre-delay + **50–80 ms** early→late handoff. `tMix` is the first 4 ms EDR bin in that window whose remaining ISM energy drops to ≤45% of the total (else 80 ms). 18 ms equal-power cosine fade starting at `fade0 = tMix − 9 ms`. FDN gain compresses high-β makeup and boosts short RT60 so the join does not hole out. The six shortest FDN lines stay near 45–55 ms even in large rooms so onset can still meet the fade.
 

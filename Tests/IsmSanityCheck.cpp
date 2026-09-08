@@ -1138,6 +1138,46 @@ int main()
         }
         expectTrue (lateSum > 0.0f && live == 4, "FOA FDN decode lights W Y Z X");
 
+        // M11: FOA-in MIMO eats all 4 ACN (not W-only). Same processSurroundMimo as HOA.
+        {
+            float enc[4 * 16];
+            fr::fillFdnEncodeHoa (1, enc);
+            fr::FdnReverb fdnM;
+            fdnM.prepare (48000.0);
+            fr::FdnConfig mc;
+            mc.sampleRate = 48000.0f;
+            mc.rt60 = 1.2f;
+            mc.handoffSeconds = 0.020f;
+            mc.predelaySeconds = 0.0f;
+            mc.handoffGain = 0.3f;
+            fdnM.setConfig (mc);
+            fdnM.setSurroundDecode (dec, 4);
+            fdnM.setSurroundEncode (enc, 4);
+            std::array<std::vector<float>, 4> inCh {}, outCh {};
+            const float* inP[4];
+            float* outP[4];
+            for (int c = 0; c < 4; ++c)
+            {
+                inCh[(size_t) c].assign ((size_t) kN, 0.0f);
+                outCh[(size_t) c].assign ((size_t) kN, 0.0f);
+                inP[c] = inCh[(size_t) c].data();
+                outP[c] = outCh[(size_t) c].data();
+            }
+            inCh[3][0] = 1.0f; // X-only
+            fdnM.processSurroundMimo (inP, 4, outP, 4, kN);
+            float sumX = 0.0f, eX = 0.0f;
+            for (int c = 0; c < 4; ++c)
+                for (int i = 0; i < kN; ++i)
+                {
+                    const float s = outCh[(size_t) c][(size_t) i];
+                    sumX += s * s;
+                    if (c == 3)
+                        eX += s * s;
+                }
+            expectTrue (sumX > 1.0e-8f, "FOA X-only input produces late energy (not W-only eat)");
+            expectTrue (eX > 0.0f, "FOA X-only late reaches X");
+        }
+
         fr::IsmConfig st = cfg;
         st.immersive = fr::ImmersiveLayout::stereo;
         st.randomize = false;
