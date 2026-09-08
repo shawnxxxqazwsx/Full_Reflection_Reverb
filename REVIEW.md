@@ -1,9 +1,8 @@
 # Full Reflection Reverb — 只读代码审查
 
 审查对象：PR #1 分支 `cursor/full-reflection-reverb-plugin-774f`  
-HEAD：`bf5ce19`（2026-09-08）  
-范围：`e386d8d`（D3）→ `6e3b5cc`（E2 天花 DSP）→ `bf5ce19`（E3 vineyard / L / polygon ER）  
-未实现：E1 HOA（树内只有 FOA `ambisonic(1)`）。
+HEAD：`063b989`（2026-09-08）  
+范围：`e386d8d`（D3 / D1–D4 基线）→ `6e3b5cc`（E2 天花 DSP）→ `bf5ce19`（E3 vineyard / L / polygon ER）→ `11d6990` + `063b989`（E1 HOA2/HOA3）
 
 本文件只记录问题与建议方向，**不改 DSP / UI**。
 
@@ -11,10 +10,13 @@ HEAD：`bf5ce19`（2026-09-08）
 
 ## 结论
 
-**没有 Critical（崩溃、确定性炸音、立体声 `process()` 被 surround 污染、D1 Side-only 回归）问题。**
+**没有 Critical 问题。** 未发现崩溃路径、确定性炸音、surround 污染立体声 `process()`、或 D1「后期只有 Side」回归。
 
-D1–D4 在当前 HEAD 上仍然成立；`nOut > 2` 才进 `processSurround`，立体声路径在 E2/E3 中未被改写。  
-真正会咬试听 / merge / Mac 打包的是：**几何脏参数会 reset 整个 FDN**、**E3 在凹槽外静默回退鞋盒格点**、**`getName()` 仍是中文**、**默认仍编 Listening-debug UI**、以及 **README/CHANGELOG/PR 正文与 HEAD 不符**。
+E2→E3→E1 梯子在代码里已齐：天花进 ISM/FDN、折线墙 ER、HOA2（9 ch）/ HOA3（16 ch，ACN/SN3D）。`nOut > 2` 才进 `processSurround`；E1 用公开 `AudioChannelSet::ambisonic(2/3)`，并先匹配 9.1.6，避免与 HOA3 同为 16 ch 撞车。
+
+`IsmSanityCheck` @ `063b989`：**全部通过**。D1 **corr=0.723**，D2 **mod corr=0.684**（与 `e386d8d` 声称一致）。
+
+真正会咬试听 / merge / Mac 打包的仍是：几何脏参数 `reset()` 整个 FDN、E3 凹槽静默回退鞋盒、`getName()` 中文、默认 Listening-debug UI、以及 **README/CHANGELOG 仍写「HOA 未做 / Vineyard 仍是 bbox / 天花只绘制」**（PR #1 body 已更新，仓库文档没有）。
 
 ---
 
@@ -29,54 +31,49 @@ D1–D4 在当前 HEAD 上仍然成立；`nOut > 2` 才进 `processSurround`，�
 ### H1. 任意 geometry-dirty 都会 `reset()` 后期 FDN
 
 - 文件：`Source/PluginProcessor.cpp` `rebuildEarly()`；`Source/FdnReverb.cpp` `applyRoomScale()`
-- 现象：`rebuildEarly()` 在发布 ISM taps 后**总是**调用 `fdn_.applyRoomScale()`，而后者在握手后执行 `applyDelayLengths()` + **`reset()`**（清零 16 条延迟线）。
-- 为何要紧：`kGeometryIds` 包含 `wallBeta*`、`airAbsorption`、`ismOrder`、`randomizeIsm`、`src/lis XYZ`、`planShape`、**`ceilingType`（E2）**。拖 Source、改 Wall β、切 Shape/Ceiling，后期尾巴会被瞬间掐掉再重建。E2/E3 让这类操作更频繁。
-- 建议：只有 `roomMean` / 采样率变化才改线长并 reset；β / 坐标 / Shape / Ceiling 只 `publish` ISM，FDN 用 `setConfig()` 更新 `handoffGain` / `ceilingColor`。
+- 现象：发布 ISM taps 后**总是** `fdn_.applyRoomScale()` → `applyDelayLengths()` + **`reset()`**。
+- 为何要紧：`kGeometryIds` 含 `wallBeta*`、`airAbsorption`、`ismOrder`、`randomizeIsm`、`src/lis XYZ`、`planShape`、**`ceilingType`（E2）**。拖声源、改 β、切 Shape/Ceiling 会掐掉后期尾巴。E2/E3 让这类操作更频繁。
+- 建议：只有 `roomMean` / 采样率变化才改线长并 reset；其余只 `publish` ISM + `setConfig()`（handoff / `ceilingColor`）。
 
-### H2. FDN「握手」在音频线程已进入 `process()` 时仍会改共享状态
+### H2. FDN「握手」在音频已进入 `process()` 时仍改共享状态
 
 - 文件：`Source/FdnReverb.cpp` `applyRoomScale()` / `process()` / `processSurround()`
-- 现象：`audioGen_ == publishedGen_` 表示音频线程**已经开始**用当前代，不是「这一块已经结束」。消息线程看到相等就立刻改 `length_[]`、`write_[]`、并 `reset()` 缓冲。空转上限 4000 次，远不够等完一个 `processBlock`。
-- 为何要紧：C++ data race（UB）。实听上是卡嗒 / 尾巴被抹掉，预分配所以不太会崩。ISM 双缓冲写的是另一 bank，相对安全；FDN 没有双缓冲。
-- 建议：延迟线长度用双缓冲，或等 `audioGen_` 在块末尾发布「done」后再写；禁止在音频跑着时 `reset()`。
+- 现象：`audioGen_ == publishedGen_` 表示音频**已经开始**用当前代。消息线程看到相等就改 `length_[]` 并 `reset()`。空转 4000 次等不完一块。E1 的 HOA decode 矩阵同样无锁写入（`setSurroundDecode`）。
+- 为何要紧：C++ data race。实听卡嗒 / 尾巴被抹；缓冲预分配，不太会崩。ISM 写另一 bank 相对安全。
+- 建议：线长双缓冲，或块末发布 done 后再写；禁止音频跑着时 `reset()`。
 
 ### H3. E3：src/lis 在多边形外（仍在包围盒内）时静默回到鞋盒格点
 
-- 文件：`Source/PlanGeometry.h` `collectPlanImages()`（`listenerInsideShape` 失败则 `return 0`）；`Source/ImageSourceEngine.cpp` `reflected >= 3` 才 `usedPoly`，否则走 Allen–Berkley 格点。
-- 复现（本环境探针，同一 src）：Studio Live `6×4`，L-Shape，src 放在凹槽 `(5.0, 1.0)`（包围盒内、L 外）  
-  - `collectPlanImages` = **0**  
-  - `buildTaps` 与同坐标鞋盒 **delay 逐 tap 相同**
-- 为何要紧：调试 UI 的 Src XY 只钳在鞋盒 5 cm 内（`clampPositionsToRoom`），**不钳到折线内部**。用户选 L-Shape 再把声源推进缺口，早期场突然变回鞋盒，无 UI / 无日志。Vineyard / Polygon 贴边时同样会发生。
-- 建议：失败时不要静默回退；钳 src/lis 进多边形，或保留上次折线 taps 并标「outside plan」。测试应覆盖凹槽坐标。
+- 文件：`Source/PlanGeometry.h` `collectPlanImages()`；`Source/ImageSourceEngine.cpp`（`reflected >= 3` 才 `usedPoly`）
+- 复现：Studio Live `6×4`，L-Shape，src `(5.0, 1.0)`（包围盒内、L 凹槽外）→ `collect=0`，与同坐标鞋盒 **delay 逐 tap 相同**。
+- 为何要紧：`clampPositionsToRoom` 只钳鞋盒 5 cm，不钳折线内部。选 L-Shape 再推进缺口，早期场变回鞋盒，无 UI / 无日志。
+- 建议：失败勿静默回退；钳进多边形或保留上次折线 taps。测试应覆盖凹槽坐标。
 
 ### H4. `AudioProcessor::getName()` 仍返回「全反射混响」
 
-- 文件：`Source/PluginProcessor.h:30`
-- 现象：GUI / APVTS 名称已英文化（1.0.2 / 1.0.3），但宿主插件列表常用 `getName()`。`PRODUCT_NAME` 是 `"Full Reflection Reverb"`。
-- 为何要紧：这是已知中文 mojibake 的最后一条宿主可见字符串。Logic / AU 校验显示名可能再次乱码。
-- 建议：`getName()` 改回 ASCII 产品名；中文只留在 README。
+- 文件：`Source/PluginProcessor.h:30`（`063b989` 未改）
+- 为何要紧：GUI / APVTS 已英文；宿主插件列表常用 `getName()`。已知 mojibake 的最后一条可见中文。
+- 建议：`getName()` 改 ASCII 产品名。
 
 ### H5. 默认构建仍是 `FRR_LISTENING_DEBUG_UI=ON`
 
-- 文件：`CMakeLists.txt`（option 默认 ON）；`scripts/macos-build.sh` 未传 `OFF`；`Source/UiMode.h`
-- 现象：Plan / Elevation / Per-wall β **源码仍编译**，但默认隐藏。`macos-build.sh` 打出来的 VST3/AU 是旋钮调试 UI。
-- 为何要紧：merge 到 main 会把临时 UI 当正式编辑器。C2 的每墙 β 在调试 UI 里不可见（只在隐藏的 `RoomPlanPanel` 上），听感与文档「ROOM PLAN → Per-wall β」对不上。
-- 建议：发版 / `macos-build.sh` 默认 `OFF`；或把 debug flag 改成默认 OFF，试听时再开。
+- 文件：`CMakeLists.txt`；`scripts/macos-build.sh`；`Source/UiMode.h`
+- 现象：Plan / Elevation / Per-wall β 源码仍编，默认隐藏。发版脚本打出旋钮调试 UI。
+- 建议：`macos-build.sh` / 发版默认 `OFF`。
 
-### H6. 文档 / PR 正文与 HEAD 脱节（会误导试听与 merge）
+### H6. 仓库文档与 HEAD 脱节（PR body 已跟上，README/CHANGELOG 没有）
 
-当前代码：
+当前代码（`063b989`）：
 
-- E2：`ceilingType` **已进 ISM Z 格 + scatter + FDN `ceilingColor`**，且在 `kGeometryIds`
-- E3：Vineyard / L / Polygon **已是折线墙镜像**，不再是 bbox
+- E2：`ceilingType` 进 ISM Z 格 + scatter + FDN `ceilingColor`，且在 `kGeometryIds`
+- E3：Vineyard / L / Polygon 是折线墙镜像
+- E1：`hoa2` / `hoa3`，`ambisonic(2/3)`，ACN/SN3D
 
-仍写「天花只绘制 / Vineyard 仍是包围盒」的位置：
+仍过时：
 
-- `README.md`（中英 Size / 试听 / Host IDs）
-- `CHANGELOG.md` 1.2.0 Geometry / Ceiling 条
-- PR #1 body（停在 `e386d8d` 的 D1–D4，未提 E2/E3）
-
-试听清单还写「Vineyard / L-Shape 不应改变早期」——按 HEAD 这是错的。
+- `README.md` 中英 Size / 试听 / Host IDs：Vineyard bbox、天花只绘制、**「Ambisonic HOA | Not yet」**
+- `CHANGELOG.md` 1.2.0：Vineyard bbox、Ceiling drawing-only
+- PR #1 body **已**写 E2/E3/E1（以 body 为准时不要只读 README）
 
 ---
 
@@ -84,69 +81,62 @@ D1–D4 在当前 HEAD 上仍然成立；`nOut > 2` 才进 `processSurround`，�
 
 ### M1. E3 L 形是凹室，可见性 DFS 不是完整凹室 ISM
 
-- 文件：`Source/PlanGeometry.h` `collectDfs` / `visiblePath` / `buildPlanLoop`（L 为 6 段折线）
-- 现象：序列反射只检查「是否打到预定墙段」，不保证折线段之间的路径不穿出 L 的缺口。
-- 为何要紧：Fan / Ellipse 近似凸；L 明确凹。高阶 tap 可能是几何上不存在的路径。测试里 L vs 鞋盒只差 ΔmeanDelay **0.288 ms**、ΔmeanDir **0.025**、tap 数 24=24，Studio Live 尺寸上几乎听不出。
-- 建议：文档写明「凹室近似」；考虑缺口遮挡，或 L 只用一阶 + 鞋盒高阶。
+- 文件：`Source/PlanGeometry.h` `collectDfs` / `visiblePath` / `buildPlanLoop`
+- 测试：L vs 鞋盒 ΔmeanDelay **0.288 ms**、ΔmeanDir **0.025**、tap 数 24=24。Studio 尺寸上几乎听不出。
+- 建议：文档写明凹室近似；或缺口遮挡。
 
-### M2. 折线墙的 `faceFromOutward` 把内角墙映射到 L/R/F/B
+### M2. 折线墙 `faceFromOutward` 把内角墙映射到 L/R/F/B
 
 - 文件：`Source/PlanGeometry.h` `addWall()` / `faceFromOutward()`
-- 现象：L 缺口边会被标成 Right / Front，与外墙共用 `wallBetaR` / `wallBetaF`。
-- 为何要紧：C2 每墙 β 在 E3 形状上语义漂移；拉「Right β」也会打到 L 的内角。
-- 建议：内角用独立 trim，或 tooltip 写明「折线墙只按法向归到四面」。
+- 为何要紧：C2 每墙 β 在 L / vineyard 上语义漂移。
 
 ### M3. Listening-debug UI 双份 APVTS attachment
 
-- 文件：`Source/PluginEditor.cpp`（debug 下 `shapeAt_` / `ceilAt_`）；`Source/RoomPlanPanel.cpp`（隐藏面板仍创建同一 ID 的 ComboBoxAttachment + 六面 β SliderAttachment）；`srcZ`/`lisZ` 同时有 Knob + Meter attachment。
-- 为何要紧：JUCE 对同一参数两个 ComboBoxAttachment 会抢 `onChange`。`FRR_LISTENING_DEBUG_UI=OFF` 时编辑器不再挂 shape/ceil，恢复路径较好；**ON 时是双绑定**。
-- 建议：隐藏 Plan 时不要构造 attachment（或改用普通 listener）；srcZ 只保留一份。
+- 文件：`PluginEditor.cpp`（debug `shapeAt_` / `ceilAt_`）；隐藏 `RoomPlanPanel` 仍绑定同一 ID。`srcZ`/`lisZ` 同时 Knob + Meter。
+- `OFF` 恢复路径较好；**ON 时双绑定**。
 
 ### M4. Debug Size 菜单不随参数回写；Ceiling tooltip 冻在 Flat
 
-- 文件：`PluginEditor.cpp` `setupSizeMenu()` — `sizeBox_` 无 `syncSizeBoxFromParams`；`ceilBox_.setTooltip(ceilingHonestyTooltip(flat))` 只设一次。隐藏的 `RoomPlanPanel` 才有同步。
-- 建议：把 Panel 的 sync / tooltip 提到编辑器，或 debug 下复用 Panel 的 combo 而不是再做一套。
+- 文件：`PluginEditor.cpp` `setupSizeMenu()`
 
 ### M5. `lateWidth` 只作用于立体声 FDN decode
 
-- 文件：`Source/FdnReverb.cpp` `process()` Mid/Side 缩放；`processSurround()` 不用 `lateWidth`
-- 为何要紧：9.1.6 / Auro / FOA 下 Late Width 旋钮无声。立体声 contract 仍成立，但是 UI/DSP 不同步。
-- 建议：surround 忽略则 disable 旋钮；或对 bed 做类似的宽度缩放。
+- 文件：`FdnReverb.cpp` `process()` vs `processSurround()`
+- E1 之后 HOA2/HOA3 同样忽略 Late Width。
 
 ### M6. `setStateInformation` 不显式 dirty 几何
 
-- 文件：`Source/PluginProcessor.cpp` `setStateInformation()` → 只 `replaceState`
-- 为何要紧：依赖 APVTS listener。JUCE 版本若对未变化参数不回调，session 加载后仍用旧 taps。E2/E3 后 shape/ceiling 更依赖这次重建。
-- 建议：`replaceState` 之后强制 `geometryDirty_` / `lateDirty_`，若已 `prepare` 则 `rebuildEarly()`。
+- 文件：`PluginProcessor.cpp` — 只 `replaceState`。E2/E3/E1 后 shape / ceiling / immersive taps 更依赖这次重建。
 
 ### M7. Immersive host-map 回退可能撞车；无 JUCE 级映射测试
 
-- 文件：`PluginProcessor.cpp` `fillHostMap()`：`Lss` 与 `Lsr` 都可以回退到 `leftSurround`
-- 现象：JUCE `create9point1point6ITU()` 同时有 `leftSurroundSide` + `leftSurround` 时不撞（Lss 命中 Side，Lsr 回退 Surround）——这是 `2bd6c1b` 对「ITU 环绕静音」的修复，逻辑仍在。
-- 缺口：测试只断言 `SpeakerLayout` 角度，**没有**用 `AudioChannelSet` 跑 `fillHostMap`。自定义 16 ch / 无类型总线仍可能双写同一 host ch。
-- `isAuro131()` 对「14 ch + LFE + TFC + topMiddle + 无 Tsl」偏松。
+- `fillHostMap()`：`Lss` 与 `Lsr` 都可回退到 `leftSurround`
+- 标准 JUCE ITU 集合上不撞（`2bd6c1b` 仍在）
+- E1：`fillHoaHostMap` 缺类型时回退为序号 `i`；测试只跑 encode/decode 表，**没有** `AudioChannelSet` 实例
 
-### M8. E2 把整段 Z 格周期改成 `ceilingEffectiveLz`，不只「天花镜像」
+### M8. E2 把整段 Z 格周期改成 `ceilingEffectiveLz`
 
-- 文件：`ImageSourceEngine.cpp`：`iz = (1-2r)*src.z + 2n*lzUse`（鞋盒格点与折线+Z 都如此）；`ceilScat` 只乘 `hitsZH`
-- 现象：一阶地面（n=0,r=1）仍与 `lz` 无关；但 `|n|≥1` 的地面/混合像也按加高后的周期走。
-- 为何要紧：Barrel/Dome 会轻微改地面到达时间。测试：flat mean 15.187 ms vs dome 15.339 ms，Edome ≈ 0.90× Eflat。
-- 建议：只拉伸天花板像，或文档改成「Z 格周期 = 平均拱高」。
+- 一阶地面仍与 `lz` 无关；`|n|≥1` 的地面/混合像也按加高周期走。
+- 测试：flat mean 15.187 ms vs dome 15.339 ms，Edome ≈ 0.90× Eflat。
 
-### M9. E2 切 Ceiling 走 geometry 路径 → 再次触发 H1 的 FDN reset
+### M9. 切 Ceiling 走 geometry 路径 → 再触发 H1
 
-- `ceilingType` 在 `kGeometryIds` 不在 `kLateIds`。改拱形本可只更新 ISM taps + `setConfig(ceilingColor)`，现在会整罐 reset。
-- D4 耦合本身合理：`ceilExtra *= (1-0.70*hf) * (1-0.55*extra/0.26)`，且**不**提高 `airAbsorption`。
+- `ceilingType` 在 `kGeometryIds` 不在 `kLateIds`。本可只更新 taps + `setConfig(ceilingColor)`。
+- D4 耦合合理：`ceilExtra` 随用户 HF 与 `extra` 衰减；**不**提高 `airAbsorption`。
 
-### M10. 测试缺口（E2/E3 之后变大）
+### M10. 测试缺口（E2/E3/E1 之后变大）
 
-`IsmSanityCheck` 在 `bf5ce19` **全部通过**，但：
+- Fan/Wrap 冒烟仍常按默认鞋盒+Flat 建 taps（未设预设的 `planShape` / `ceilingType`）。
+- 无 L 凹槽回退（H3）。
+- 无 `lateWidth` / D4 大厅 HF 的定量断言。
+- 无 processor 级 `nOut==2` vs `nOut>2`（无 JUCE）。
+- 无 HOA3 vs `create9point1point6()` 的 **JUCE `AudioChannelSet` 判别**测试（逻辑在 `immersiveOf` 里，测试覆盖不到）。
+- 无 CI。Linux 默认 `c++`→clang 缺 `-lstdc++` 软链。
 
-- Fan/Wrap 冒烟**没有**把 `pc.planShape` / `ceilingType` 设成预设值，仍按默认鞋盒+Flat 建 taps。
-- 无 L 凹槽回退测试（H3）。
-- 无 `lateWidth` 数值断言、无 D4「大厅 HF 更暗」的频谱/pole 断言。
-- 无 processor 级 `nOut==2` vs `nOut>2` 测试（无 JUCE）。
-- 无 CI（`.github/` 空）。Linux 默认 `c++`→clang 且缺 `libstdc++.so` 软链，CMake 用系统 `c++` 会失败；本次用 `g++` 才编过。
+### M11. HOA 输入仍只用 W（Y/Z/X 与 2–3 阶被丢）
+
+- 文件：`PluginProcessor.cpp` `applyImmersiveRouting()` — `isAmbisonicBus(in)` 后只给 `ambisonicACN0` 权重 1。
+- PR body 已写明。插在完整 HOA 链上时，罐送是全向，不是输入的方向/高阶。不是回归，但是听感陷阱。
 
 ---
 
@@ -154,71 +144,97 @@ D1–D4 在当前 HEAD 上仍然成立；`nOut > 2` 才进 `processSurround`，�
 
 ### L1. `applyLateConfig()` 用 `fade0 + 9 ms` 反推 tMix
 
-- 文件：`PluginProcessor.cpp`；`ImageSourceEngine.cpp` 里 fade 已是 18–28 ms（D3）
-- Studio（18 ms）正确；大厅最多偏约 5 ms。`sizeEase` 要 t>62 ms 才 >1，实际增益误差很小。注释仍写「fade is 18 ms」。
-- `handoffGainFromEdr` 的测试也把 `lateHandoffSeconds`（实为 fade0）当成 tMix。
+- D3 fade 已是 18–28 ms。大厅最多偏约 5 ms；`sizeEase` 实际误差很小。
 
 ### L2. 折线 ISM 消息线程最坏情况偏重
 
-- `kMaxPlanImages=768`，椭圆 16 墙 × order 5 DFS，超过 cap 后仍可能先走一段。不在音频线程，但拖 Shape 可能卡 UI。
+- 椭圆 16 墙 × order 5 DFS；不在音频线程。
 
-### L3. FOA / surround 早期只用左耳 Lagrange（`delayIntL`）
+### L3. Surround / HOA 早期只用左耳 Lagrange
 
-- `processSpeakers()` 丢掉 ITD。与「VBAP / FOA 方向」一致，但和立体声耳间距合同不一致。
+- `processSpeakers()` 丢 ITD。
 
 ### L4. 包装 / 工程卫生
 
-- `macos-build.sh` 只打印 ad-hoc `codesign`，不签、不公证。Gatekeeper 会隔离。
-- `HARDENED_RUNTIME_ENABLED ${APPLE}` 在非 Apple 上展开为空，问题不大。
+- `macos-build.sh` 只打印 ad-hoc `codesign`。
 - 未用 `juce_recommended_warning_flags`。
-- `AU_SANDBOX_SAFE TRUE` + `COPY_PLUGIN_AFTER_BUILD` 在 Apple 上合理；Linux 云环境**不能**打 AU / 通用二进制 / `auval`。
+- 本环境不能打 AU / 通用二进制 / `auval`。
+- VST3 官方 Ambisonics 上限 3 阶（25 ch HOA4 本来就不该走 VST3）——与「无 4th-order」一致。
 
-### L5. `kPlanPreviewTooltip` 仍写「early reflections still use shoe-box (bbox)」
+### L5. `kPlanPreviewTooltip` 仍写 bbox ER
 
-- E3 后只应作为未知 shape 的 fallback。
+- E3 后只应作未知 shape 的 fallback。
+
+### L6. E1：`processSpeakers` 对所有 immersive tap 循环 16 个 HOA 槽
+
+- 9.1.6 / Auro VBAP 只用前 4 个，其余为 0。多做空乘。`IsmTap` 每 tap 多 12 个 float，双银行复制更大（仍在消息线程）。
+
+### L7. `063b989` 放宽 HOA3 FDN 频带能量门槛
+
+- 3 阶目标 0.07 → 单通道能量 0.0049；7 路合计 ≈ 0.034，旧门槛 0.05 会假红。改为 `e3 > 0.01` **数学上合理**，不是掩盖静音。仍建议断言「每路 ACN 都 > ε」而不是整带求和。
 
 ---
 
-## D1–D4 与回归（对照 PR 正文，HEAD = bf5ce19）
+## E2（`6e3b5cc`）
+
+| 声称 | 核查 |
+|------|------|
+| Flat 保持精确 Z 格 | `ceilingEffectiveLz(flat)==lz`，`scatter==1`，`fdnColor==0`；Habets / 一阶时间测试未动 |
+| Barrel / Wide Barrel / Dome 提高天花像周期 + 每天花命中 scatter | `lzUse` + `ceilScat^hitsZH`；不改 `wallBetaCeil` 参数本身 |
+| 不提高 `airAbsorption` | `airPoleFromDistance` 无拱形项 |
+| 轻度 FDN 颜色，用户 HF / D4 extra 已暗则退 | `updateGains()` `ceilExtra` |
+| 立体声 `process()` 不变 | E2 diff 不含该函数 |
+
+缺口：见 H1（切 Ceiling 会 reset FDN）、M8（整段 Z 周期）。
+
+---
+
+## E3（`bf5ce19`）
+
+| 声称 | 核查 |
+|------|------|
+| Vineyard / L / Polygon 离开 bbox | `usesPolygonalIsm` 含三者；测试 vs 鞋盒可区分 |
+| Fan / Ellipse / Horseshoe 仍 C1 | 未改其折线；仍 vs scale warp |
+| 鞋盒 / corridor 精确 | corridor same-delay 通过 |
+| 工厂 Fan/Wrap 坐标在多边形内 | Symphony Wrap / Fan Intimate / Ellipse Court：内部 |
+| 立体声不变 | 只改 `PlanGeometry` / 测试 / tooltip |
+
+缺口：见 H3、M1、M2。L 在 Studio 尺寸上差异很小。
+
+---
+
+## E1 HOA（`11d6990` / `063b989`）
+
+| 声称 | 核查 |
+|------|------|
+| HOA2 = 9 ch `ambisonic(2)`，HOA3 = 16 ch `ambisonic(3)` | `hoa2`/`hoa3`；`isBusesLayoutSupported` 走 `isAmbisonicBus` |
+| ACN / SN3D | `encodeHoaAcnSn3d`：W=1，YZX，二阶 √3 / (3z²−1)/2，三阶 √(5/8) √(3/8) √15 — 与 Ambix SN3D 一致。平面波能量 ~2 / ~3 / ~4 |
+| FOA 路径不变 | 后期仍 `fillFdnDecodeFoa`；早期改走 `encodeHoaAcnSn3d(1)`，测试与 `encodeFoaAcnSn3d` 逐通道相等；FOA tap 的 ACN4–15 保持 0 |
+| HOA in 只用 W | `isAmbisonicBus` + `ambisonicACN0`（M11） |
+| 只用公开 `AudioChannelSet` API | `ambisonic(2/3)`；ACN0–15 **显式列表**（避开 JUCE enum 在 topSide 处的空隙） |
+| HOA3 与 9.1.6 区分（同为 16 ch） | `immersiveOf`：**先** ITU/Atmos `create9point1point6*`，再 `isHoa3`。JUCE `getAmbisonicOrder()` 要求集合 **等于** `ambisonic(N)`，9.1.6 返回 −1 |
+| 无 4 阶 / 无双耳 / 无解码到扬声器 | 代码无 `ambisonic(4)`、无 binaural |
+| 立体声 / FOA / 9.1.6 / Auro / Late Width / Modulation 不变 | E1 未改立体声 `process()`、未改 FDN Side 矩阵 / modulation-off 整数路径；`lateWidth` 仍仅立体声（M5，原已如此） |
+
+`FdnReverb::setSurroundDecode` 上限 16 = HOA3，正好装满 `surroundW_[16*16]`。
+
+---
+
+## D1–D4 与回归（基线 `e386d8d`，HEAD `063b989`）
 
 | 项 | 声称 | HEAD 核查 | 回归？ |
 |----|------|-----------|--------|
-| D1 立体声宽度 | mean-zero Side + Walsh bit3，Side 0.130，Pearson ~0.723，Mid>2×Side | `FdnReverb::prepare()` 仍减去 side 均值并 RMS 归一化。`IsmSanityCheck`：**corr=0.723**，mid=6.51e-2 > 2× side=1.05e-2 | 否 |
-| D1 `lateWidth` | 默认 1.0，decode 后乘 Side | 立体声 `process()` 有；surround 无（M5） | 立体声未破 |
-| D2 Modulation | 0 = 整数 tap；0.22 = LFO+Lagrange+邻线 bleed | `modulate` 开关仍在；mod corr=**0.684** | 否 |
-| D3 Handoff | Studio fade 18 ms；大厅最长 28 ms；sizeEase 仅 tMix>55 ms | `buildTaps` 仍如此；默认 fade0 打印为 41.0 ms（=50−9）。E2/E3 未改这段 | 否 |
-| D4 Air/HF | 大厅 FDN 多一点 HF；用户 HF 已暗则退；ISM air 仍只跟距离 | `updateGains()` 的 `extra` 仍在；E2 只**叠加** `ceilExtra`，Flat 时为 0。`airPoleFromDistance` 无 `roomMean` | 否（Flat）；Dome 会再加点 FDN HF（有意） |
-| 立体声隔离 | `nOut>2` → surround | `processBlock` 未改；E2/E3 diff 不含此函数 | 否 |
-| ITU 9.1.6 | 独立 bed + host-map 回退 | `makeItu916()` ±15°/±110° 仍在；测试过角度 | 代码仍在；缺 JUCE host-map 测试 |
-| 中文 UI | 编辑器英文 | `Source/` 仅 `getName()` 含 CJK（H4） | GUI OK |
-| Side-only 后期 | 已修 | Mid≫Side，corr=0.723 ≠ −1 | 仍修好 |
+| D1 立体声宽度 | mean-zero Side，Pearson ~0.723，Mid>2×Side | **corr=0.723**，mid=6.51e-2，side=1.05e-2 | 否 |
+| D1 `lateWidth` | 立体声 decode 后乘 Side | 立体声有；surround/HOA 无（M5） | 立体声未破 |
+| D2 Modulation | 0 = 整数 tap；0.22 = LFO | **mod corr=0.684** | 否 |
+| D3 Handoff | 18–28 ms fade；sizeEase 仅 tMix>55 ms | `buildTaps` 未改；默认 fade0=41.0 ms | 否 |
+| D4 Air/HF | 大厅 FDN 多一点 HF；ISM air 只跟距离 | `extra` 仍在；E2 只在非 Flat 叠加 `ceilExtra` | 否（Flat）；Dome 有意略暗 |
+| 立体声隔离 | `nOut>2` → surround | HOA2(9)/HOA3(16) 走 surround；`nOut==2` 仍是 ISM L/R + Mid/Side FDN | 否 |
+| ITU 9.1.6 | 独立 bed + host-map | 角度表仍在；先于 HOA3 匹配 | 代码仍在 |
+| 中文 UI | 编辑器英文 | 仅 `getName()` 含 CJK（H4） | GUI OK |
+| Side-only 后期 | 已修 | Mid≫Side | 仍修好 |
 
-E2/E3 **没有**改 `process()` / `processSurround()` / FDN Side 矩阵 / modulation-off 整数路径。
-
----
-
-## E2 / E3 专项
-
-### E2（`6e3b5cc`）看起来成立的部分
-
-- Flat：`ceilingEffectiveLz == lz`，`ceilingScatter == 1`，`ceilingFdnColor == 0` → 鞋盒 Habets / 一阶时间测试未动。
-- Dome/Barrel 提高有效 Lz + 天花命中额外损耗；FDN 颜色随用户 HF 与 D4 `extra` 衰减。
-- `airAbsorption` 未被拱形加大。
-- 调试 UI 有 Ceiling combo，ID 仍是 `ceilingType`。
-- 测试：vault 仍能建 taps；dome 更晚/更弱；dome 下立体声 `process()` 仍有能量。
-
-### E3（`bf5ce19`）看起来成立的部分
-
-- `usesPolygonalIsm` 含 vineyard / lShape / polygon；鞋盒 / corridor 仍走精确格点（corridor same-delay 测试过）。
-- 工厂 Fan/Wrap 坐标（Symphony Wrap、Fan Intimate、Ellipse Court）在对应多边形**内部**。
-- Studio Live 默认 XYZ 在 vineyard / polygon / L 内（未进缺口时 E3 会生效）。
-- 测试：三形状 vs 鞋盒可区分；`collectPlanImages` 一阶墙 ≥2。
-- Tooltip 已改成「wrapping / L polyline / 8-segment」，不再说 bbox。
-- 未引入 HOA。
-
-### E3 主要风险
-
-见 **H3**（凹槽静默回退）与 **M1/M2**（凹室 + 墙面归类）。
+E2/E3/E1 **都没有**改立体声 `process()` 循环、FDN Side 矩阵、或 modulation==0 的整数读指针。
 
 ---
 
@@ -226,70 +242,63 @@ E2/E3 **没有**改 `process()` / `processSurround()` / FDN Side 矩阵 / modula
 
 | 检查 | 结果 |
 |------|------|
-| Plan 隐藏、源码仍进 `target_sources` | 是（`PluginEditor` 始终构造 `RoomPlanPanel`） |
-| 参数 ID 未改名 | 是（`Parameters.h` 无重命名） |
-| `OFF` 恢复 v7e | 是：debug combo 隐藏，Plan 显示；W/D 与 Src/Lis 旋钮隐藏，改由 Plan 拖动 |
-| Debug 下 Per-wall β | **不可见**（只在隐藏 Panel 里） |
-| Debug 下双 attachment | 是（M3） |
-| Size 菜单 | 只写、不读（M4） |
+| Plan 隐藏、源码仍编译 | 是 |
+| 参数 ID 稳定 | 是（E1 无新 APVTS ID；HOA 靠宿主总线） |
+| `OFF` 恢复 v7e | 是 |
+| Debug 下 Per-wall β | 不可见 |
+| 双 attachment | 是（M3） |
+| HOA 额外 UI | 无（声称如此；宿主选 `ambisonic(2/3)`） |
 
 ---
 
-## 看起来正常的部分（已核对）
+## 看起来正常（已核对）
 
-- 立体声 `process()`：mono 和、ISM L/R、0.16 早场馈入 FDN、等功率 dry/wet；`nOut>2` 早退。
-- `processBlock` 无堆分配；ISM/FDN 缓冲预分配；块 >4096 会切片。
-- ISM 双缓冲 + 代数握手写**非活动** bank。
-- Habets 1/(4πr) 与逐墙 β 乘积（测试 relerr 0）。
-- `airAbsorption==0` 旁路一阶极点。
-- Randomize ISM 对镜像位置做确定性抖动。
-- ITU 与 Atmos 角度表分离；LFE 不进 VBAP。
-- FOA ACN/SN3D：前→+X，左→+Y，上→+Z；输入只用 W。
-- Auro 14 ch 用公共 `channelSetWithChannels`（无 private initializer_list）。
-- Size / Fan-Wrap 仍只写那 11 个 float ID，另设 choice；面会 trim 回到 0.98。
-- 默认房间 6×4×3 非立方；工厂表非立方。
-- `IsmSanityCheck` @ `bf5ce19`：**全部通过**（见下）。
+- 立体声：mono 和、ISM L/R、0.16 早场馈入、等功率 dry/wet；`nOut>2` 早退。
+- `processBlock` 无堆分配；ISM/FDN 预分配；块 >4096 切片。
+- ISM 双缓冲写非活动 bank。
+- Habets 1/(4πr) 与逐墙 β：relerr 0。
+- `airAbsorption==0` 旁路极点；Randomize 抖动镜像位置。
+- LFE 不进 VBAP；FOA 前→+X、左→+Y、上→+Z。
+- Auro 14 ch 用公共 `channelSetWithChannels`。
+- Size / Fan-Wrap 仍写那 11 个 float ID；面会 trim 回 0.98。
+- 默认 6×4×3 非立方。
+- E2 Flat 不改 Habets；Dome ER 更晚/更弱。
+- E3 工厂坐标在多边形内；corridor 与鞋盒 delay 相同。
+- E1：order-1 encode ≡ FOA；HOA3 平面波能量 ~4；FOA tap 高阶槽为 0；fanHall+HOA3 仍编码；ACN 类型显式列出；`immersiveOf` 先 9.1.6 后 HOA3。
+- JUCE `getAmbisonicOrder()` 对非精确 ambisonic 集合返回 −1（9.1.6 不会仅因 16 ch 变成 HOA3）。
 
 ---
 
 ## 测试
 
-本环境（Linux，`CMAKE_CXX_COMPILER=g++`，`FULLREFLECTION_BUILD_PLUGIN=OFF`）：
+本环境（Linux，`g++`，`FULLREFLECTION_BUILD_PLUGIN=OFF`），源树 `063b989`：
 
 ```
-/tmp/frr-tests/IsmSanityCheck
-→ All sanity checks passed.
-FDN late M/S  corr=0.723   (PR 声称 0.723)
-FDN mod M/S   corr=0.684   (PR 声称 0.684)
+IsmSanityCheck → All sanity checks passed.
+FDN late M/S  corr=0.723
+FDN mod M/S   corr=0.684
 ```
 
-**未能运行：**
-
-- JUCE 插件 / Standalone / VST3（未 FetchContent；系统 `c++`→clang 缺 `-lstdc++`）
-- AU、`auval`、通用二进制、codesign（非 Mac）
-- 宿主内立体声 / 9.1.6 / Auro / FOA 听感
-- `FRR_LISTENING_DEBUG_UI=OFF` 的 GUI 恢复（无 JUCE 编辑器）
-
-E3 凹槽回退用独立探针确认（H3），**不在** `IsmSanityCheck` 里。
+**未能运行：** JUCE 插件 / VST3 / AU / `auval` / 通用二进制 / 宿主内 9.1.6·Auro·FOA·HOA 听感 / debug UI 开关的 GUI。E3 凹槽回退用独立探针确认，不在仓库测试里。
 
 ---
 
 ## Merge / Mac 打包清单
 
-1. 先定 Listening-debug UI 是临时还是发版默认（H5）。
-2. 同步 README / CHANGELOG / PR body 与 E2+E3（H6）。
-3. `getName()` ASCII（H4），再在 Mac 上 `auval -v aufx FrRv FlRf`。
-4. 发版脚本应 `codesign`（至少 ad-hoc）；公证仍需 Apple 账号。
-5. 不要在 Linux CI 上假设 `c++` 能链 `libstdc++`；指明 `g++` 或装 clang 的 stdlib。
-6. E1 HOA 尚未开始；不要把 FOA 写成 HOA。
+1. 定 Listening-debug UI 是否发版默认（H5）。
+2. 同步 README / CHANGELOG 与 E2+E3+E1（H6）。PR body 已较新。
+3. `getName()` ASCII（H4），再 `auval -v aufx FrRv FlRf`。
+4. 发版至少 ad-hoc `codesign`。HOA3 需宿主真正实例化 `ambisonic(3)`（Reaper / Nuendo / Ardour）；Live / GarageBand / 本仓库 Standalone 仍是立体声。
+5. Linux CI 不要假设系统 `c++`（clang）能链 `libstdc++`。
+6. VST3 Ambisonics 停在 3 阶是格式上限，不是漏做。
 
 ---
 
-## 建议修复顺序（仍不在本审查里做）
+## 建议修复顺序（不在本审查里做）
 
-1. H1/H2 — 几何更新不要 reset FDN；修好握手（试听点击）
-2. H3 — E3 凹槽回退 + 测试
-3. H4/H5/H6 — 名称、默认 UI、文档
-4. M3/M4 — debug UI attachment / Size 同步
-5. M6 — session 加载后强制 rebuild
-6. M10 — Fan/Wrap 用真实 `planShape`/`ceilingType` 测；补 D4 / host-map
+1. H1/H2 — 几何更新不要 reset FDN；修好握手  
+2. H3 — E3 凹槽回退 + 测试  
+3. H4/H5/H6 — 名称、默认 UI、文档（含 README 的「HOA Not yet」）  
+4. M3/M4 — debug UI attachment / Size 同步  
+5. M6 — session 加载后强制 rebuild  
+6. M10 — Fan/Wrap 用真实 shape/ceiling；JUCE 级 HOA3≠9.1.6；补 D4 / host-map  
