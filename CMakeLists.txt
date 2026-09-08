@@ -31,6 +31,7 @@ if(FULLREFLECTION_BUILD_TESTS)
     )
     target_include_directories(IsmSanityCheck PRIVATE Source)
     target_compile_features(IsmSanityCheck PRIVATE cxx_std_17)
+    target_compile_definitions(IsmSanityCheck PRIVATE FRR_LISTENING_DEBUG_UI=0)
 
     enable_testing()
     add_test(NAME IsmSanityCheck COMMAND IsmSanityCheck)
@@ -101,6 +102,8 @@ if(FULLREFLECTION_BUILD_PLUGIN)
             Source/ImageSourceEngine.h
             Source/FdnReverb.h
             Source/DspCommon.h
+            Source/EdcExport.h
+            Source/Materials.h
             Source/UiMode.h
     )
 

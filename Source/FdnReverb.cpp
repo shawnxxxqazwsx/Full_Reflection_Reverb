@@ -170,6 +170,8 @@ void FdnReverb::setConfig (const FdnConfig& cfg) noexcept
     cfg_.modulation = clampf (cfg.modulation, 0.0f, 1.0f);
     cfg_.lateWidth = clampf (cfg.lateWidth, 0.50f, 1.60f);
     cfg_.ceilingColor = clampf (cfg.ceilingColor, 0.0f, 0.12f);
+    cfg_.t60HiRatio = clampf (cfg.t60HiRatio, 0.50f, 1.50f);
+    cfg_.t60LoRatio = clampf (cfg.t60LoRatio, 0.50f, 1.50f);
     // Lengths stay put here so RT60/HF/predelay can update on the audio thread.
     updateGains();
 }
@@ -209,6 +211,8 @@ void FdnReverb::consumeQueuedUpdate() noexcept
     cfg_.handoffSeconds = clampf (q.cfg.handoffSeconds, 0.0f, 0.40f);
     cfg_.handoffGain = clampf (q.cfg.handoffGain, 0.0f, 1.5f);
     cfg_.ceilingColor = clampf (q.cfg.ceilingColor, 0.0f, 0.12f);
+    cfg_.t60HiRatio = clampf (q.cfg.t60HiRatio, 0.50f, 1.50f);
+    cfg_.t60LoRatio = clampf (q.cfg.t60LoRatio, 0.50f, 1.50f);
     if (q.cfg.sampleRate > 1.0f)
         cfg_.sampleRate = q.cfg.sampleRate;
     if (q.retune)
@@ -227,7 +231,7 @@ void FdnReverb::consumeQueuedUpdate() noexcept
 void FdnReverb::updateGains() noexcept
 {
     const float fs = std::max (1.0f, cfg_.sampleRate);
-    const float t60 = std::max (0.15f, cfg_.rt60);
+    const float t60 = std::max (0.15f, cfg_.rt60 * (0.55f + 0.45f * cfg_.t60LoRatio));
     // Large rooms pick up a little extra HF loss; user HF already dark
     // fades that extra out so airAbsorption + HF do not double-muffle.
     const float extra = clampf (0.20f * std::log10 (std::max (cfg_.roomMean, 4.333f) / 4.333f),
@@ -237,7 +241,10 @@ void FdnReverb::updateGains() noexcept
     const float ceilExtra = cfg_.ceilingColor
                             * (1.0f - 0.70f * cfg_.hfDamping)
                             * (1.0f - 0.55f * extra / 0.26f);
-    const float hf = clampf (cfg_.hfDamping + extra * (1.0f - 0.65f * cfg_.hfDamping) + ceilExtra,
+    // G: T60(f) high-band. Neutral / t60Hi=1 → 0 extra. Distinct from ceilingColor.
+    const float matHf = clampf ((1.0f - cfg_.t60HiRatio) * 0.28f, 0.0f, 0.22f);
+    const float hf = clampf (cfg_.hfDamping + extra * (1.0f - 0.65f * cfg_.hfDamping)
+                             + ceilExtra + matHf,
                              0.0f, 1.0f);
     const float lp = clampf (0.80f * hf, 0.0f, 0.92f);
 

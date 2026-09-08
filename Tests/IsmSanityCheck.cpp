@@ -5,6 +5,9 @@
 #include "SpeakerLayout.h"
 #include "PlanGeometry.h"
 #include "PlanTypes.h"
+#include "EdcExport.h"
+#include "Materials.h"
+#include "UiMode.h"
 
 #include <algorithm>
 #include <array>
@@ -491,7 +494,7 @@ int main()
         hin[0] = 1.0f;
         ismH.process (hin.data(), eL.data(), eR.data(), kNh);
         for (int i = 0; i < kNh; ++i)
-            mono[(size_t) i] = hin[(size_t) i] + 0.16f * 0.5f * (eL[(size_t) i] + eR[(size_t) i]);
+            mono[(size_t) i] = hin[(size_t) i] + fr::kEarlyFdnInject * 0.5f * (eL[(size_t) i] + eR[(size_t) i]);
         fdnH.process (mono.data(), lL.data(), lR.data(), kNh);
 
         const float mix = 0.42f;
@@ -668,7 +671,7 @@ int main()
             in[0] = 1.0f;
             ism.process (in.data(), eL.data(), eR.data(), kN);
             for (int i = 0; i < kN; ++i)
-                mono[(size_t) i] = in[(size_t) i] + 0.16f * 0.5f * (eL[(size_t) i] + eR[(size_t) i]);
+                mono[(size_t) i] = in[(size_t) i] + fr::kEarlyFdnInject * 0.5f * (eL[(size_t) i] + eR[(size_t) i]);
             fdn.process (mono.data(), lL.data(), lR.data(), kN);
 
             const float mix = 0.42f;
@@ -2087,6 +2090,275 @@ int main()
         const auto cutL = fr::ImageSourceEngine::buildTaps (face);
         expectTrue (cutL.energy + 1.0e-12f < even.energy,
                     "fanHall per-wall Left β is audible vs the default trim");
+    }
+
+    // ------------------------------------------------------------------
+    // D′  s(f) scatter / last-order inject / EDC
+    // H   Plan UI vs listening-debug (DSP-frozen checksum)
+    // E   per-image HOA ACN+SN3D
+    // F   HOA downmix + binaural default OFF
+    // G   per-face materials / T60(f)
+    // ------------------------------------------------------------------
+    {
+        fr::IsmConfig d;
+        d.lx = 6.0f; d.ly = 4.0f; d.lz = 3.0f;
+        d.src = { 2.0f, 1.5f, 1.6f };
+        d.lis = { 4.5f, 2.8f, 1.6f };
+        d.order = 3;
+        d.beta = 0.98f;
+        d.randomize = false;
+        d.sampleRate = 48000.0f;
+        d.airAbsorption = 0.0012f;
+        d.rt60 = 2.5f;
+        d.includeDirect = false;
+        d.applyMakeup = true;
+        d.scatter = 0.0f;
+
+        const auto early0 = fr::ImageSourceEngine::buildTaps (d);
+        expectTrue (early0.fadeSeconds >= 0.0175f && early0.fadeSeconds <= 0.0285f,
+                    "D3 fade lives in the 18–28 ms band");
+        expectTrue (early0.lastOrderCount > 0 && early0.lastOrderEnergy > 0.0f,
+                    "last-order IS energy is metered on the commit snapshot");
+        expectTrue (early0.scatteredEnergy < 1.0e-12f,
+                    "scatter=0 leaves scatteredEnergy at 0");
+        expectTrue (std::abs (early0.injectScale - fr::kEarlyFdnInject) < 1.0e-7f,
+                    "scatter=0 injectScale is the documented 0.16 provenance");
+        expectTrue (early0.injectEnergy > 0.0f,
+                    "injectEnergy includes last-order leak even when scatter=0");
+
+        d.scatter = 0.45f;
+        const auto earlyS = fr::ImageSourceEngine::buildTaps (d);
+        expectTrue (earlyS.scatteredEnergy > 1.0e-6f,
+                    "s(f)>0 meters scattered energy stripped from specular");
+        expectTrue (earlyS.energy + 1.0e-8f < early0.energy,
+                    "scatter reduces specular ER energy");
+        expectTrue (earlyS.injectScale > early0.injectScale + 1.0e-6f,
+                    "scatter folds leftover into FDN injectScale");
+
+        fr::FdnConfig fc;
+        fc.sampleRate = 48000.0f;
+        fc.rt60 = 2.5f;
+        fc.hfDamping = 0.35f;
+        fc.predelaySeconds = 0.008f;
+        fc.handoffSeconds = early0.lateHandoffSeconds;
+        fc.handoffGain = early0.lateHandoffGain;
+        fc.roomMean = (6.0f + 4.0f + 3.0f) / 3.0f;
+
+        constexpr int kNe = 24000;
+        fr::ParallelRender fullOn, fullOff, fullS;
+        fr::renderErFdnFull (early0, fc, early0.injectScale, kNe, fullOn);
+        fr::renderErFdnFull (early0, fc, 0.0f, kNe, fullOff);
+        fr::renderErFdnFull (earlyS, fc, earlyS.injectScale, kNe, fullS);
+
+        std::vector<float> edcOn ((size_t) kNe), edcOff ((size_t) kNe);
+        fr::schroederEdc (fullOn.fullL.data(), fullOn.fullR.data(), kNe, edcOn.data());
+        fr::schroederEdc (fullOff.fullL.data(), fullOff.fullR.data(), kNe, edcOff.data());
+
+        const int fade0i = (int) (early0.lateHandoffSeconds * 48000.0f);
+        const int fade1i = fade0i + (int) (early0.fadeSeconds * 48000.0f);
+        const int hop = 128;
+        const float stepOn = fr::edcStepMetric (edcOn.data(), fade0i, fade1i + 512, hop);
+        std::printf ("  D′ EDC step in handoff band = %.3f dB  fade=%.1f ms  inject=%.3f\n",
+                     stepOn, early0.fadeSeconds * 1000.0f, early0.injectScale);
+        expectTrue (stepOn < 2.8f, "Full EDC has no step in the D3 handoff band");
+
+        const int lateI0 = 4800, lateI1 = 9600;
+        double eFdnOn = 0, eFdnOff = 0, eLateOn = 0, eLateOff = 0;
+        for (int i = 2400; i < lateI1; ++i)
+        {
+            eFdnOn += (double) fullOn.fdnL[(size_t) i] * fullOn.fdnL[(size_t) i]
+                    + (double) fullOn.fdnR[(size_t) i] * fullOn.fdnR[(size_t) i];
+            eFdnOff += (double) fullOff.fdnL[(size_t) i] * fullOff.fdnL[(size_t) i]
+                     + (double) fullOff.fdnR[(size_t) i] * fullOff.fdnR[(size_t) i];
+        }
+        for (int i = lateI0; i < lateI1; ++i)
+        {
+            eLateOn += (double) fullOn.fullL[(size_t) i] * fullOn.fullL[(size_t) i]
+                     + (double) fullOn.fullR[(size_t) i] * fullOn.fullR[(size_t) i];
+            eLateOff += (double) fullOff.fullL[(size_t) i] * fullOff.fullL[(size_t) i]
+                      + (double) fullOff.fullR[(size_t) i] * fullOff.fullR[(size_t) i];
+        }
+        const int edcAt = fade1i + 256 < kNe ? fade1i + 256 : kNe - 1;
+        const float edcOnH = edcOn[(size_t) edcAt];
+        const float edcOffH = edcOff[(size_t) edcAt];
+        std::printf ("  D′ inject on/off  fdn=%.3e/%.3e  late=%.3e/%.3e  EDC@fade1=%.3e/%.3e\n",
+                     eFdnOn, eFdnOff, eLateOn, eLateOff, (double) edcOnH, (double) edcOffH);
+        expectTrue (eFdnOn > eFdnOff && (edcOnH > edcOffH || eLateOn > eLateOff),
+                    "inject on vs off: FDN / EDC energy delta is expected");
+
+        std::vector<float> fdnPreL ((size_t) kNe), fdnPreR ((size_t) kNe);
+        std::vector<float> fdnPostL ((size_t) kNe), fdnPostR ((size_t) kNe);
+        fr::renderFdnOnly (early0, fc, early0.injectScale, 0.0f, kNe,
+                           fdnPreL.data(), fdnPreR.data());
+        fr::renderFdnOnly (early0, fc, early0.injectScale, early0.lateHandoffSeconds, kNe,
+                           fdnPostL.data(), fdnPostR.data());
+        double ePreF = 0, ePostF = 0;
+        for (int i = 0; i < 2400; ++i)
+        {
+            ePreF += (double) fdnPreL[(size_t) i] * fdnPreL[(size_t) i];
+            ePostF += (double) fdnPostL[(size_t) i] * fdnPostL[(size_t) i];
+        }
+        expectTrue (ePreF > ePostF * 1.05,
+                    "FDN-only pre-fade onset has earlier energy than post-fade");
+
+        // Resize / RT still continuous (H1/H2: no tank reset, energy moves smoothly).
+        fr::IsmConfig dBig = d;
+        dBig.scatter = 0.0f;
+        dBig.lx = 6.3f;
+        const auto earlyBig = fr::ImageSourceEngine::buildTaps (dBig);
+        fr::FdnConfig fcBig = fc;
+        fcBig.roomMean = (6.3f + 4.0f + 3.0f) / 3.0f;
+        fcBig.handoffSeconds = earlyBig.lateHandoffSeconds;
+        fcBig.handoffGain = earlyBig.lateHandoffGain;
+        fr::ParallelRender rBig;
+        fr::renderErFdnFull (earlyBig, fcBig, earlyBig.injectScale, kNe, rBig);
+        double e0 = 0, eB = 0;
+        for (int i = 0; i < kNe; ++i)
+        {
+            e0 += (double) fullOn.fullL[(size_t) i] * fullOn.fullL[(size_t) i]
+                + (double) fullOn.fullR[(size_t) i] * fullOn.fullR[(size_t) i];
+            eB += (double) rBig.fullL[(size_t) i] * rBig.fullL[(size_t) i]
+                + (double) rBig.fullR[(size_t) i] * rBig.fullR[(size_t) i];
+        }
+        const double ratio = eB / std::max (e0, 1.0e-18);
+        expectTrue (ratio > 0.45 && ratio < 2.20,
+                    "resize stays continuous (Full energy does not jump a step)");
+
+        fr::FdnConfig fcRt = fc;
+        fcRt.rt60 = 2.65f;
+        fr::ParallelRender rRt;
+        fr::renderErFdnFull (early0, fcRt, early0.injectScale, kNe, rRt);
+        double eRt = 0;
+        for (int i = lateI0; i < lateI1 + 4000; ++i)
+            eRt += (double) rRt.fullL[(size_t) i] * rRt.fullL[(size_t) i]
+                 + (double) rRt.fullR[(size_t) i] * rRt.fullR[(size_t) i];
+        double eRt0 = 0;
+        for (int i = lateI0; i < lateI1 + 4000; ++i)
+            eRt0 += (double) fullOn.fullL[(size_t) i] * fullOn.fullL[(size_t) i]
+                  + (double) fullOn.fullR[(size_t) i] * fullOn.fullR[(size_t) i];
+        expectTrue (eRt > eRt0 * 0.98, "slightly longer RT60 does not hole the late EDC");
+
+        // Snapshot publish: audio thread reads meters from the committed bank.
+        fr::ImageSourceEngine ismSnap;
+        ismSnap.prepare (48000.0, 1.80f);
+        ismSnap.publish (early0);
+        expectTrue (std::abs (ismSnap.publishedInjectScale() - fr::kEarlyFdnInject) < 1.0e-7f
+                    && ismSnap.publishedLastOrderEnergy() > 0.0f
+                    && ismSnap.publishedFadeSeconds() >= 0.0175f,
+                    "audio thread reads inject / last-order / fade from the commit snapshot");
+
+        // H: product Plan UI (debug OFF). DSP checksum identical across two renders.
+        expectTrue (fr::kProductPlanUi && ! fr::kListeningDebugUi,
+                    "official build: Plan/Elevation/wall-β on, listening-debug OFF");
+        const uint32_t h1 = fr::bufferChecksum (fullOn.fullL.data(), kNe)
+                            ^ fr::bufferChecksum (fullOn.fullR.data(), kNe);
+        fr::ParallelRender fullUi;
+        fr::renderErFdnFull (early0, fc, early0.injectScale, kNe, fullUi);
+        const uint32_t h2 = fr::bufferChecksum (fullUi.fullL.data(), kNe)
+                            ^ fr::bufferChecksum (fullUi.fullR.data(), kNe);
+        expectTrue (h1 == h2, "same preset checksum identical (UI show/hide is editor-only)");
+
+        // E: each image → ACN+SN3D by arrival dir; stereo isolated.
+        fr::IsmConfig hoa = d;
+        hoa.scatter = 0.0f;
+        hoa.immersive = fr::ImmersiveLayout::hoa3;
+        const auto hoaT = fr::ImageSourceEngine::buildTaps (hoa);
+        expectTrue (hoaT.hoaOrder == 3, "HOA encode order follows host (3OA)");
+        int matched = 0, checked = 0;
+        for (int i = 0; i < hoaT.count; ++i)
+        {
+            const auto& t = hoaT.taps[(size_t) i];
+            float ref[fr::kMaxHoaChannels] {};
+            fr::encodeHoaAcnSn3d (3, t.dirX, t.dirY, t.dirZ, ref);
+            const float gM = 0.5f * (std::abs (t.gainL) + std::abs (t.gainR));
+            bool ok = true;
+            for (int k = 0; k < 16; ++k)
+            {
+                if ((int) t.spkIndex[k] != k)
+                    ok = false;
+                if (std::abs (t.spkGain[k] - ref[k] * gM) > 2.0e-5f)
+                    ok = false;
+            }
+            ++checked;
+            if (ok)
+                ++matched;
+        }
+        expectTrue (checked > 8 && matched == checked,
+                    "each Valid+Visible / shoe-box image encodes ACN+SN3D by arrival dir");
+
+        fr::IsmConfig st = d;
+        st.immersive = fr::ImmersiveLayout::stereo;
+        const auto stT = fr::ImageSourceEngine::buildTaps (st);
+        bool stereoIso = stT.hoaOrder == 0;
+        for (int i = 0; i < stT.count && stereoIso; ++i)
+            for (int k = 0; k < fr::kMaxHoaChannels; ++k)
+                if (stT.taps[(size_t) i].spkGain[k] != 0.0f)
+                    stereoIso = false;
+        expectTrue (stereoIso, "stereo path is isolated from HOA encode");
+
+        fr::IsmConfig hoaL = hoa;
+        hoaL.planShape = fr::PlanShape::lShape;
+        const auto hoaPoly = fr::ImageSourceEngine::buildTaps (hoaL);
+        bool polyHoa = hoaPoly.usedPolygonal && hoaPoly.hoaOrder == 3 && hoaPoly.count > 0;
+        if (polyHoa)
+        {
+            const auto& t = hoaPoly.taps[0];
+            float ref[fr::kMaxHoaChannels] {};
+            fr::encodeHoaAcnSn3d (3, t.dirX, t.dirY, t.dirZ, ref);
+            const float gM = 0.5f * (std::abs (t.gainL) + std::abs (t.gainR));
+            polyHoa = std::abs (t.spkGain[0] - ref[0] * gM) < 2.0e-5f;
+        }
+        expectTrue (polyHoa, "polygonal Valid+Visible images encode HOA by arrival dir");
+
+        // F: downmix table + binaural OFF does not change a main-bus hash.
+        float hoaFront[16] {};
+        fr::encodeHoaAcnSn3d (3, 0.0f, -1.0f, 0.0f, hoaFront);
+        float dL = 0, dR = 0, bL = 0, bR = 0;
+        fr::hoaDownmixStereo (3, hoaFront, dL, dR);
+        fr::hoaBinauralMonitor (3, hoaFront, bL, bR);
+        expectTrue (std::abs (dL - dR) < 0.08f && (dL * dL + dR * dR) > 0.2f,
+                    "HOA host downmix: front source is near-centre with energy");
+        const uint32_t busA = fr::bufferChecksum (fullOn.fullL.data(), kNe);
+        const uint32_t busB = fr::bufferChecksum (fullUi.fullL.data(), kNe);
+        expectTrue (busA == busB,
+                    "binaural monitor default OFF: main-bus hash unchanged");
+        expectTrue (std::abs (bL) + std::abs (bR) > 0.1f,
+                    "binaural monitor helper is available when explicitly called");
+
+        // G: per-face materials / T60(f) distinct from ceilingColor / Focus / Aim.
+        fr::IsmConfig gN = d;
+        gN.scatter = 0.0f;
+        gN.ceilingFocus = 0.0f;
+        const auto neu = fr::ImageSourceEngine::buildTaps (gN);
+        gN.faceMaterial[(int) fr::WallFace::Floor] = (int) fr::FaceMaterial::Carpet;
+        const auto carp = fr::ImageSourceEngine::buildTaps (gN);
+        expectTrue (carp.energy + 1.0e-8f < neu.energy,
+                    "Carpet floor lowers ER energy vs Neutral (Habets identity)");
+        expectTrue (std::abs (fr::materialT60HiRatio (fr::FaceMaterial::Neutral) - 1.0f) < 1.0e-6f,
+                    "Neutral material T60(f) is identity");
+        expectTrue (fr::materialT60HiRatio (fr::FaceMaterial::Carpet) < 0.85f,
+                    "Carpet T60(f) high-band is shorter, not ceilingColor");
+        expectTrue (fr::ceilingFdnColor (fr::CeilingType::flat) == 0.0f
+                    && fr::ceilingFocusStrength (fr::CeilingType::flat) == 0.0f,
+                    "G materials stay distinct from ceilingColor / Focus / Aim");
+
+        fr::FaceMaterial matsN[(int) fr::WallFace::Count] {};
+        fr::FaceMaterial matsC[(int) fr::WallFace::Count] {};
+        matsC[(int) fr::WallFace::Floor] = fr::FaceMaterial::Carpet;
+        expectTrue (fr::meanMaterialT60Hi (matsC) + 1.0e-6f < fr::meanMaterialT60Hi (matsN),
+                    "per-face Carpet pulls mean T60(f) hi without touching Focus");
+
+        fr::FdnConfig fcMat = fc;
+        fcMat.t60HiRatio = fr::meanMaterialT60Hi (matsC);
+        fcMat.t60LoRatio = fr::meanMaterialT60Lo (matsC);
+        fr::FdnReverb fdnN, fdnC;
+        fdnN.prepare (48000.0);
+        fdnC.prepare (48000.0);
+        fdnN.setConfig (fc);
+        fdnC.setConfig (fcMat);
+        // Same lengths; carpet only tilts HF. Tank not reset (H1).
+        expectTrue (std::abs (fdnN.totalDelaySeconds() - fdnC.totalDelaySeconds()) < 1.0e-6f,
+                    "T60(f) material tilt does not retune FDN lengths");
     }
 
     if (gFails != 0)

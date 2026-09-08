@@ -2,6 +2,11 @@
 
 ## 1.2.1 — E2 ceiling DSP, E3 polygon ER, HOA, review fixes, Scheme I
 
+- **D′:** Named `kEarlyFdnInject = 0.16` (historical early→FDN feed). Last-order IS / s(f) scattered energy are metered on the geometry snapshot. `scatter` default 0 (Habets exact); `fdnInject` default 1. D3 fade 18–28 ms vs inject gain conservation (ε allowed). ER∥FDN; H1/H2 honoured. Export: ER-only, FDN-only pre/post fade, Full Schroeder EDC. Accept: no EDC step in the handoff band; resize/RT continuous; inject on vs off has the expected late-energy delta.
+- **H:** Product Plan / Elevation / wall-β stays the official editor. `FRR_LISTENING_DEBUG_UI` default OFF. DSP does not read the UI flag — same-preset render checksum is identical with Plan shown or hidden. No default DSP retune.
+- **E:** Each Valid+Visible (and shoe-box) image encodes ACN+SN3D by arrival direction; order follows the host; stereo `process()` stays isolated.
+- **F:** HOA host downmix table (`hoaDownmixStereo`) + optional `binauralMonitor` (default OFF). Off does not change the main-bus hash.
+- **G:** Per-face materials + `t60Lo` / `t60Hi`. Neutral + 1.0 is identity. Distinct from `ceilingColor` / Ceiling Focus / Aim.
 - **M11 / Scheme I:** HOA/FOA late is a MIMO FDN (ACN/SN3D encode → 16 Hadamard lines → decode). All current-order input channels feed the tank; W-only eat is gone. Early ISM remains a point source from W, then all early ACN fade into the MIMO send (D3 handoff). Stereo / 9.1.6 / Auro keep the mono-in surround path. VST3 cap 3OA.
 
 - **E2:** Flat / Barrel / Dome / Wide Barrel affect ISM Z lattice + mild FDN colour. Does not raise `airAbsorption`; colour fades when user HF / room extra is already dark

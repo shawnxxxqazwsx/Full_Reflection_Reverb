@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 namespace fr {
 
@@ -143,6 +144,84 @@ inline float scaledWallBeta (float globalBeta, float faceTrim, float defaultBeta
 {
     const float def = std::max (1.0e-4f, defaultBeta);
     return clampf (globalBeta * (faceTrim / def), 0.50f, 0.999f);
+}
+
+/** Parallel ER∥FDN early→tank inject. Historical ~0.16 early feed.
+
+    Provenance: every process() / processSurround() sample is
+        fdnIn = dry + kEarlyFdnInject * early_pressure
+    Last-order IS taps already live on that early bus (not a second send).
+    Scattered s(f) energy is stripped from specular ER, metered on the
+    geometry snapshot, and folded into the same inject when scatter>0.
+
+    D3 fade is 18–28 ms (roomMean 4.33→14.3 m) equal-power cosine, centred
+    on tMix. Conservation (ε allowed): in the fade window, faded-ER energy
+    plus kEarlyFdnInject² · early (parallel send) tracks the EDR remainder.
+    handoffGainFromEdr already compresses bandEnergy, and FDN
+    inputScale_ = 0.50 * handoffGain, so 0.16 is not 1/√2. Default
+    scatter=0 / fdnInject=1 keeps this coefficient bit-identical. */
+inline constexpr float kEarlyFdnInject = 0.16f;
+
+/** Fraction of last-order IS energy treated as leftover that would have
+    become order N+1. Metered always; extra inject only when scatter>0. */
+inline constexpr float kLastOrderLeak = 0.22f;
+
+/** s(f): HF scatters more than LF. scatter=0 → all specular (Habets).
+    freqNorm 0 ≈ 250 Hz, 1 ≈ 4 kHz+. */
+inline float scatterCoeff (float scatter, float freqNorm) noexcept
+{
+    scatter = clampf (scatter, 0.0f, 1.0f);
+    freqNorm = clampf (freqNorm, 0.0f, 1.0f);
+    const float sLf = scatter * 0.35f;
+    return sLf + (scatter - sLf) * freqNorm;
+}
+
+/** Energy-weighted mean s for specular keep / inject meters (250 Hz–4 kHz). */
+inline float scatterMean (float scatter) noexcept
+{
+    return 0.45f * scatterCoeff (scatter, 0.15f) + 0.55f * scatterCoeff (scatter, 0.85f);
+}
+
+inline float specularKeep (float scatter) noexcept
+{
+    const float k = 1.0f - scatterMean (scatter);
+    return k <= 0.0f ? 0.0f : std::sqrt (k);
+}
+
+/** Extra inject on top of kEarlyFdnInject. Zero when scatter=0. */
+inline float injectScatterBoost (float scatter, float lastOrderE, float scatteredE,
+                                 float totalE) noexcept
+{
+    if (scatter <= 1.0e-8f)
+        return 0.0f;
+    const float extra = (scatteredE + kLastOrderLeak * lastOrderE)
+                        / std::max (totalE, 1.0e-12f);
+    return clampf (0.55f * extra, 0.0f, 0.80f);
+}
+
+inline float fadeSecondsFromRoom (float lx, float ly, float lz) noexcept
+{
+    const float roomMean = (lx + ly + lz) * (1.0f / 3.0f);
+    return clampf (0.018f + 0.008f * (roomMean - 4.333f) / 10.0f, 0.018f, 0.028f);
+}
+
+inline float injectScaleFromMeters (float scatter, float lastOrderE, float scatteredE,
+                                    float totalE) noexcept
+{
+    return kEarlyFdnInject * (1.0f + injectScatterBoost (scatter, lastOrderE, scatteredE, totalE));
+}
+
+inline uint32_t bufferChecksum (const float* a, int n) noexcept
+{
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < n; ++i)
+    {
+        uint32_t u = 0;
+        std::memcpy (&u, a + i, sizeof (float));
+        h ^= u;
+        h *= 16777619u;
+    }
+    return h;
 }
 
 /** EDR-style late gain at the early→late join. bandEnergy is pre-fade

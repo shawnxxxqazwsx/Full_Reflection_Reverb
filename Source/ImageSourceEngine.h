@@ -54,6 +54,8 @@ struct IsmConfig
     CeilingType ceilingType = CeilingType::flat; // flat = exact Z lattice; vaults stretch + scatter
     float ceilingFocus = 0.0f; // 0 none … 1 full type focus (ER only; dome > barrel)
     float ceilingAim = 0.40f;  // 0 lateral/Barron … 1 overhead; does not feed FDN
+    float scatter = 0.0f;      // s(f) 0 = all specular (Habets); HF scatters more
+    std::array<int, (int) WallFace::Count> faceMaterial {{ 0, 0, 0, 0, 0, 0 }}; // FaceMaterial
     bool legacyPlanWarp = false; // tests only: a2622b2 XY scale instead of C1 walls
 };
 
@@ -88,6 +90,13 @@ struct IsmBuildResult
     float lateHandoffSeconds = 0.0f; // tMix, 50–80 ms (FDN target onset)
     float lateHandoffGain = 0.0f;
     float handoffBandEnergy = 0.0f; // pre-fade ISM energy in the crossover window
+    float fadeSeconds = 0.018f;     // D3 18–28 ms equal-power cosine
+    float lastOrderEnergy = 0.0f;   // pre-fade pressure² of order==N taps
+    float scatteredEnergy = 0.0f;   // s(f) energy stripped from specular
+    float injectEnergy = 0.0f;      // lastOrder*kLastOrderLeak + scattered
+    float injectScale = kEarlyFdnInject; // snapshot send (scatter boost; inject=1)
+    int   lastOrderCount = 0;
+    int   hoaOrder = 0;             // 0 stereo-isolated; 1–3 follows host
     bool  usedPolygonal = false;
     bool  clampedToPlan = false;
     int   polyInvalidDropped = 0;
@@ -120,6 +129,11 @@ public:
     [[nodiscard]] float publishedHandoffSeconds() const noexcept;
     [[nodiscard]] float publishedHandoffGain() const noexcept;
     [[nodiscard]] float publishedHandoffBandEnergy() const noexcept;
+    [[nodiscard]] float publishedInjectScale() const noexcept;
+    [[nodiscard]] float publishedLastOrderEnergy() const noexcept;
+    [[nodiscard]] float publishedScatteredEnergy() const noexcept;
+    [[nodiscard]] float publishedInjectEnergy() const noexcept;
+    [[nodiscard]] float publishedFadeSeconds() const noexcept;
 
 private:
     static constexpr int kBanks = 2;

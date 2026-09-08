@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Materials.h"
 #include "PlanTypes.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -44,6 +45,20 @@ namespace IDs
     // ER-only concave focus / Barron aim. Hidden from the official editor; host-automatable.
     inline constexpr const char* ceilingFocus  = "ceilingFocus";
     inline constexpr const char* ceilingAim    = "ceilingAim";
+    // D′: s(f) scatter + last-order/scattered → FDN inject. Defaults keep 0.16 path.
+    inline constexpr const char* scatter       = "scatter";
+    inline constexpr const char* fdnInject     = "fdnInject";
+    // F: optional binaural monitor. Default OFF — must not change main-bus hash.
+    inline constexpr const char* binauralMonitor = "binauralMonitor";
+    // G: T60(f) tilt. Distinct from ceilingColor / Focus / Aim. Default 1 = identity.
+    inline constexpr const char* t60Lo         = "t60Lo";
+    inline constexpr const char* t60Hi         = "t60Hi";
+    inline constexpr const char* matL          = "matL";
+    inline constexpr const char* matR          = "matR";
+    inline constexpr const char* matF          = "matF";
+    inline constexpr const char* matB          = "matB";
+    inline constexpr const char* matFloor      = "matFloor";
+    inline constexpr const char* matCeil       = "matCeil";
 }
 
 inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
@@ -123,6 +138,27 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         ParameterID { IDs::ceilingType, 1 }, "Ceiling Type", ceilings, 0));
     p.push_back (floatParam (IDs::ceilingFocus, "Ceiling Focus", 0.0f, 1.0f, 0.50f, "", 1.0f, 2));
     p.push_back (floatParam (IDs::ceilingAim,   "Ceiling Aim",   0.0f, 1.0f, 0.40f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::scatter,   "Scatter",    0.0f, 1.0f, 0.00f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::fdnInject, "FDN Inject", 0.0f, 1.0f, 1.00f, "", 1.0f, 2));
+    p.push_back (std::make_unique<AudioParameterBool> (
+        ParameterID { IDs::binauralMonitor, 1 }, "Binaural Monitor", false));
+    p.push_back (floatParam (IDs::t60Lo, "T60 Low",  0.50f, 1.50f, 1.00f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::t60Hi, "T60 High", 0.50f, 1.50f, 1.00f, "", 1.0f, 2));
+
+    juce::StringArray mats;
+    for (int i = 0; i < fr::kNumFaceMaterials; ++i)
+        mats.add (fr::kFaceMaterialLabels[i]);
+    auto matChoice = [&mats] (const char* id, const juce::String& name)
+    {
+        return std::make_unique<AudioParameterChoice> (
+            ParameterID { id, 1 }, name, mats, 0);
+    };
+    p.push_back (matChoice (IDs::matL,     "Material Left"));
+    p.push_back (matChoice (IDs::matR,     "Material Right"));
+    p.push_back (matChoice (IDs::matF,     "Material Front"));
+    p.push_back (matChoice (IDs::matB,     "Material Back"));
+    p.push_back (matChoice (IDs::matFloor, "Material Floor"));
+    p.push_back (matChoice (IDs::matCeil,  "Material Ceiling"));
 
     return { p.begin(), p.end() };
 }

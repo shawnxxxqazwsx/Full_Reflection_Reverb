@@ -1,4 +1,5 @@
 #include "ImageSourceEngine.h"
+#include "Materials.h"
 #include "PlanGeometry.h"
 
 #include <cmath>
@@ -151,7 +152,10 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     cfg.airAbsorption = clampf (cfg.airAbsorption, 0.0f, 0.02f);
     cfg.ceilingFocus = clampf (cfg.ceilingFocus, 0.0f, 1.0f);
     cfg.ceilingAim = clampf (cfg.ceilingAim, 0.0f, 1.0f);
+    cfg.scatter = clampf (cfg.scatter, 0.0f, 1.0f);
     cfg.rt60 = clampf (cfg.rt60, 0.15f, 12.0f);
+    for (auto& m : cfg.faceMaterial)
+        m = clampi (m, 0, kNumFaceMaterials - 1);
 
     if (! cfg.perWallExplicit)
     {
@@ -246,12 +250,18 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                         }
 
                         const float betaProd =
-                            std::pow (cfg.wallBeta[(int) WallFace::Left],   (float) im.hits[0])
-                          * std::pow (cfg.wallBeta[(int) WallFace::Right],  (float) im.hits[1])
-                          * std::pow (cfg.wallBeta[(int) WallFace::Front],  (float) im.hits[2])
-                          * std::pow (cfg.wallBeta[(int) WallFace::Back],   (float) im.hits[3])
-                          * std::pow (cfg.wallBeta[(int) WallFace::Floor],  (float) hitsZ0)
-                          * std::pow (cfg.wallBeta[(int) WallFace::Ceiling], (float) hitsZH)
+                            std::pow (cfg.wallBeta[(int) WallFace::Left]
+                                      * materialBetaScale ((FaceMaterial) cfg.faceMaterial[0]), (float) im.hits[0])
+                          * std::pow (cfg.wallBeta[(int) WallFace::Right]
+                                      * materialBetaScale ((FaceMaterial) cfg.faceMaterial[1]), (float) im.hits[1])
+                          * std::pow (cfg.wallBeta[(int) WallFace::Front]
+                                      * materialBetaScale ((FaceMaterial) cfg.faceMaterial[2]), (float) im.hits[2])
+                          * std::pow (cfg.wallBeta[(int) WallFace::Back]
+                                      * materialBetaScale ((FaceMaterial) cfg.faceMaterial[3]), (float) im.hits[3])
+                          * std::pow (cfg.wallBeta[(int) WallFace::Floor]
+                                      * materialBetaScale ((FaceMaterial) cfg.faceMaterial[4]), (float) hitsZ0)
+                          * std::pow (cfg.wallBeta[(int) WallFace::Ceiling]
+                                      * materialBetaScale ((FaceMaterial) cfg.faceMaterial[5]), (float) hitsZH)
                           * std::pow (ceilScat, (float) hitsZH);
 
                         IsmTap tap;
@@ -307,12 +317,18 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                                 planGeo::warpImageXY (cfg.planShape, cfg.lx, cfg.ly,
                                                       cfg.lis.x, cfg.lis.y, ix, iy);
 
-                            const float betaProd = std::pow (cfg.wallBeta[(int) WallFace::Left],     (float) hitsX0)
-                                                 * std::pow (cfg.wallBeta[(int) WallFace::Right],    (float) hitsXL)
-                                                 * std::pow (cfg.wallBeta[(int) WallFace::Front],    (float) hitsY0)
-                                                 * std::pow (cfg.wallBeta[(int) WallFace::Back],     (float) hitsYW)
-                                                 * std::pow (cfg.wallBeta[(int) WallFace::Floor],    (float) hitsZ0)
-                                                 * std::pow (cfg.wallBeta[(int) WallFace::Ceiling],  (float) hitsZH)
+                            const float betaProd = std::pow (cfg.wallBeta[(int) WallFace::Left]
+                                                             * materialBetaScale ((FaceMaterial) cfg.faceMaterial[0]), (float) hitsX0)
+                                                 * std::pow (cfg.wallBeta[(int) WallFace::Right]
+                                                             * materialBetaScale ((FaceMaterial) cfg.faceMaterial[1]), (float) hitsXL)
+                                                 * std::pow (cfg.wallBeta[(int) WallFace::Front]
+                                                             * materialBetaScale ((FaceMaterial) cfg.faceMaterial[2]), (float) hitsY0)
+                                                 * std::pow (cfg.wallBeta[(int) WallFace::Back]
+                                                             * materialBetaScale ((FaceMaterial) cfg.faceMaterial[3]), (float) hitsYW)
+                                                 * std::pow (cfg.wallBeta[(int) WallFace::Floor]
+                                                             * materialBetaScale ((FaceMaterial) cfg.faceMaterial[4]), (float) hitsZ0)
+                                                 * std::pow (cfg.wallBeta[(int) WallFace::Ceiling]
+                                                             * materialBetaScale ((FaceMaterial) cfg.faceMaterial[5]), (float) hitsZH)
                                                  * std::pow (ceilScat, (float) hitsZH);
 
                             IsmTap tap;
@@ -363,8 +379,32 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
         }
     }
 
+    // D′: meter last-order + s(f) on post-makeup / pre-fade taps, then
+    // strip scattered energy from the specular ER (scatter=0 is identity).
+    const float sMean = scatterMean (cfg.scatter);
+    const float spec = specularKeep (cfg.scatter);
+    const float ePreScatter = energy;
+    float lastOrderE = 0.0f;
+    float scatteredE = 0.0f;
+    int lastOrderN = 0;
+    for (int i = 0; i < nTaps; ++i)
+    {
+        auto& t = scratch[(size_t) i];
+        const float e = t.gainL * t.gainL + t.gainR * t.gainR;
+        if (t.order == N)
+        {
+            lastOrderE += e;
+            ++lastOrderN;
+        }
+        scatteredE += e * sMean;
+        t.gainL *= spec;
+        t.gainR *= spec;
+    }
+    energy *= spec * spec;
+    (void) ePreScatter;
+
     // Early→late split stays in 50–80 ms. Pick tMix from discrete EDR
-    // (remaining tap energy), then apply a 16 ms equal-power fade.
+    // (remaining tap energy), then apply a D3 18–28 ms equal-power fade.
     constexpr float kBin = 0.004f;
     constexpr int kBins = 32; // 0–128 ms
     float binE[kBins] {};
@@ -393,8 +433,7 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     }
     tMix = clampf (tMix, 0.050f, 0.080f);
 
-    const float roomMean = (cfg.lx + cfg.ly + cfg.lz) * (1.0f / 3.0f);
-    const float fade = clampf (0.018f + 0.008f * (roomMean - 4.333f) / 10.0f, 0.018f, 0.028f);
+    const float fade = fadeSecondsFromRoom (cfg.lx, cfg.ly, cfg.lz);
     const float fade0 = tMix - 0.5f * fade;
     const float fade1 = tMix + 0.5f * fade;
     float bandEnergy = 0.0f;
@@ -414,6 +453,8 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
             continue;
         if (const int hoaOrder = hoaOrderOf (cfg.immersive); hoaOrder >= 1)
         {
+            // E: each Valid+Visible (or shoe-box) image → ACN+SN3D by arrival dir.
+            // Stereo stays isolated (hoaOrder==0, spkGain remain 0).
             float hoa[kMaxHoaChannels] {};
             encodeHoaAcnSn3d (hoaOrder, tap.dirX, tap.dirY, tap.dirZ, hoa);
             const int nHoa = hoaChannelCount (cfg.immersive);
@@ -451,6 +492,13 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     out.lateHandoffSeconds = fade0;
     out.handoffBandEnergy = bandEnergy;
     out.lateHandoffGain = handoffGainFromEdr (tMix, bandEnergy, cfg.rt60);
+    out.fadeSeconds = fade;
+    out.lastOrderEnergy = lastOrderE;
+    out.scatteredEnergy = scatteredE;
+    out.injectEnergy = lastOrderE * kLastOrderLeak + scatteredE;
+    out.injectScale = injectScaleFromMeters (cfg.scatter, lastOrderE, scatteredE, ePreScatter);
+    out.lastOrderCount = lastOrderN;
+    out.hoaOrder = hoaOrderOf (cfg.immersive);
     fillCeilingMeta (out, scratch.data(), nTaps);
     return out;
 }
@@ -643,6 +691,38 @@ float ImageSourceEngine::publishedHandoffBandEnergy() const noexcept
 {
     const int idx = publishedIndex_.load (std::memory_order_acquire);
     return banks_[idx].handoffBandEnergy;
+}
+
+float ImageSourceEngine::publishedInjectScale() const noexcept
+{
+    const int idx = publishedIndex_.load (std::memory_order_acquire);
+    const float s = banks_[idx].injectScale;
+    return s > 1.0e-8f ? s : kEarlyFdnInject;
+}
+
+float ImageSourceEngine::publishedLastOrderEnergy() const noexcept
+{
+    const int idx = publishedIndex_.load (std::memory_order_acquire);
+    return banks_[idx].lastOrderEnergy;
+}
+
+float ImageSourceEngine::publishedScatteredEnergy() const noexcept
+{
+    const int idx = publishedIndex_.load (std::memory_order_acquire);
+    return banks_[idx].scatteredEnergy;
+}
+
+float ImageSourceEngine::publishedInjectEnergy() const noexcept
+{
+    const int idx = publishedIndex_.load (std::memory_order_acquire);
+    return banks_[idx].injectEnergy;
+}
+
+float ImageSourceEngine::publishedFadeSeconds() const noexcept
+{
+    const int idx = publishedIndex_.load (std::memory_order_acquire);
+    const float s = banks_[idx].fadeSeconds;
+    return s > 1.0e-6f ? s : 0.018f;
 }
 
 } // namespace fr

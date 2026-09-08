@@ -59,8 +59,9 @@ private:
     Knob dryWet_, rt60_, mix_, lateWidth_, modulation_;
     Meter srcZ_, lisZ_;
 
-    // Always constructed so v7e Plan / Elevation stay compiled. Hidden only when
-    // FRR_LISTENING_DEBUG_UI is ON (listening-debug knobs). Official default is OFF.
+    // Product Plan / Elevation / wall-β (H). Always constructed so v7e stays
+    // compiled. Hidden only when FRR_LISTENING_DEBUG_UI is ON. Official default OFF.
+    // DSP does not read this flag — UI show/hide cannot change a render checksum.
     RoomPlanPanel planPanel_;
     juce::ComboBox shapeBox_, sizeBox_, ceilBox_;
     juce::Label shapeLab_, sizeLab_, ceilLab_;

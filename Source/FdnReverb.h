@@ -20,6 +20,8 @@ struct FdnConfig
     float modulation = 0.0f;     // 0 off (integer taps) … 1 ~5-sample LFO + light diffusion
     float lateWidth = 1.0f;      // 1 = decode as prepared; >1 more Side / bed spread / HOA Y
     float ceilingColor = 0.0f;   // 0 flat … ~0.08 dome; fades out if HF already dark
+    float t60HiRatio = 1.0f;     // G: T60(f) high-band vs RT60. 1 = identity. Not ceilingColor.
+    float t60LoRatio = 1.0f;     // G: low-band T60 ratio. 1 = identity.
 };
 
 /** Jot FDN late reverb: 16 delay lines + unitary Hadamard feedback. */

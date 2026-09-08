@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "FanWrapPresets.h"
+#include "Materials.h"
 #include "PlanGeometry.h"
 #include "RoomSizePresets.h"
 
@@ -14,12 +15,15 @@ namespace
         IDs::wallBetaL, IDs::wallBetaR, IDs::wallBetaF, IDs::wallBetaB,
         IDs::wallBetaFloor, IDs::wallBetaCeil, IDs::airAbsorption,
         IDs::planShape, IDs::ceilingType,
-        IDs::ceilingFocus, IDs::ceilingAim
+        IDs::ceilingFocus, IDs::ceilingAim,
+        IDs::scatter,
+        IDs::matL, IDs::matR, IDs::matF, IDs::matB, IDs::matFloor, IDs::matCeil
     };
 
     constexpr const char* kLateIds[] = {
         IDs::rt60, IDs::hfDamping, IDs::preDelay,
-        IDs::modulation, IDs::lateWidth
+        IDs::modulation, IDs::lateWidth,
+        IDs::t60Lo, IDs::t60Hi
     };
 
     bool isInList (const juce::String& id, const char* const* list, int n)
@@ -95,6 +99,13 @@ fr::IsmConfig FullReflectionReverbProcessor::currentIsmConfig() const
                                                    juce::roundToInt (readParam (IDs::ceilingType)));
     c.ceilingFocus = readParam (IDs::ceilingFocus);
     c.ceilingAim = readParam (IDs::ceilingAim);
+    c.scatter = readParam (IDs::scatter);
+    c.faceMaterial[0] = juce::roundToInt (readParam (IDs::matL));
+    c.faceMaterial[1] = juce::roundToInt (readParam (IDs::matR));
+    c.faceMaterial[2] = juce::roundToInt (readParam (IDs::matF));
+    c.faceMaterial[3] = juce::roundToInt (readParam (IDs::matB));
+    c.faceMaterial[4] = juce::roundToInt (readParam (IDs::matFloor));
+    c.faceMaterial[5] = juce::roundToInt (readParam (IDs::matCeil));
     return c;
 }
 
@@ -112,6 +123,17 @@ fr::FdnConfig FullReflectionReverbProcessor::currentFdnConfig (float handoffSec,
     c.roomMean = (readParam (IDs::roomWidth) + readParam (IDs::roomDepth) + readParam (IDs::roomHeight)) / 3.0f;
     c.ceilingColor = fr::ceilingFdnColor ((fr::CeilingType) juce::jlimit (
         0, fr::kNumCeilingTypes - 1, juce::roundToInt (readParam (IDs::ceilingType))));
+    fr::FaceMaterial mats[(int) fr::WallFace::Count] = {
+        fr::clampFaceMaterial (juce::roundToInt (readParam (IDs::matL))),
+        fr::clampFaceMaterial (juce::roundToInt (readParam (IDs::matR))),
+        fr::clampFaceMaterial (juce::roundToInt (readParam (IDs::matF))),
+        fr::clampFaceMaterial (juce::roundToInt (readParam (IDs::matB))),
+        fr::clampFaceMaterial (juce::roundToInt (readParam (IDs::matFloor))),
+        fr::clampFaceMaterial (juce::roundToInt (readParam (IDs::matCeil)))
+    };
+    // G: T60(f) = host tilt × mean face material. Neutral+1 = identity. Not Focus/Aim.
+    c.t60HiRatio = readParam (IDs::t60Hi) * fr::meanMaterialT60Hi (mats);
+    c.t60LoRatio = readParam (IDs::t60Lo) * fr::meanMaterialT60Lo (mats);
     return c;
 }
 
@@ -656,12 +678,15 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
 
         ism_.processSpeakers (inScratch_.data(), earlyPtr, nSpk, m);
 
+        // D′: named 0.16 provenance × live fdnInject. Audio thread reads the commit snapshot.
+        const float inj = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
+
         if (mimoIn)
         {
             // Scheme I: dry HOA + faded early HOA, all ACN, then MIMO encode.
             for (int i = 0; i < m; ++i)
                 for (int acn = 0; acn < nSpk; ++acn)
-                    hoaIn_[(size_t) acn][(size_t) i] += 0.16f * earlyN_[(size_t) acn][(size_t) i];
+                    hoaIn_[(size_t) acn][(size_t) i] += inj * earlyN_[(size_t) acn][(size_t) i];
             const float* inPtr[fr::kMaxHoaChannels];
             for (int c = 0; c < nSpk; ++c)
                 inPtr[c] = hoaIn_[(size_t) c].data();
@@ -673,7 +698,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             {
                 if (fr::isAmbisonicKind (immersiveKind_))
                 {
-                    inScratch_[(size_t) i] += 0.16f * earlyN_[0][(size_t) i];
+                    inScratch_[(size_t) i] += inj * earlyN_[0][(size_t) i];
                 }
                 else
                 {
@@ -686,7 +711,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
                         e += earlyN_[(size_t) c][(size_t) i];
                         ++k;
                     }
-                    inScratch_[(size_t) i] += 0.16f * (k > 0 ? e / (float) k : 0.0f);
+                    inScratch_[(size_t) i] += inj * (k > 0 ? e / (float) k : 0.0f);
                 }
             }
             fdn_.processSurround (inScratch_.data(), latePtr, nSpk, m);
@@ -766,8 +791,9 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
             inScratch_[(size_t) i] = 0.5f * (inL[done + i] + inR[done + i]);
 
         ism_.process (inScratch_.data(), earlyL_.data(), earlyR_.data(), m);
+        const float inj = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
         for (int i = 0; i < m; ++i)
-            inScratch_[(size_t) i] += 0.16f * 0.5f * (earlyL_[(size_t) i] + earlyR_[(size_t) i]);
+            inScratch_[(size_t) i] += inj * 0.5f * (earlyL_[(size_t) i] + earlyR_[(size_t) i]);
         fdn_.process (inScratch_.data(), lateL_.data(), lateR_.data(), m);
 
         for (int i = 0; i < m; ++i)

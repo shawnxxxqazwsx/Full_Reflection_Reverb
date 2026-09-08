@@ -204,15 +204,15 @@ Default layout is still **stereo in / stereo out**. The shipped stereo `process(
 | Ambisonic FOA (`ambisonic(1)`) | **Usable** | ACN / SN3D B-format. Early: image dir → W Y Z X (ISM still from W). Late: **Scheme I MIMO** — all 4 ACN in → 16-line FDN → FOA out. Stereo-in→FOA-out still uses the mono-in surround decode |
 | Ambisonic HOA2 / HOA3 (`ambisonic(2)` / `ambisonic(3)`) | **Usable** | 9 / 16 ch ACN/SN3D. **Scheme I MIMO:** full-order in → 16-line Hadamard FDN → HOA out (encode/decode on a sphere). ISM early still from W, then all early ACN fade into the MIMO send (D3). Cap 3OA. Distinguished from 9.1.6 by channel types |
 
-**Host limitations:** Logic / Pro Tools / Nuendo / Reaper can ask for 9.1.6 if the session bed matches. Auro 13.1 needs a host that will instantiate the 14-channel typed set (Nuendo / some Pyramix / Reaper custom). FOA/HOA need a host that instantiates JUCE `ambisonic(n)`. Many hosts (Live, GarageBand, this repo’s Linux Standalone) stay stereo and never call the surround path. VST3 must be scanned after a rebuild. No object/binaural/4th-order render.
+**Host limitations:** Logic / Pro Tools / Nuendo / Reaper can ask for 9.1.6 if the session bed matches. Auro 13.1 needs a host that will instantiate the 14-channel typed set (Nuendo / some Pyramix / Reaper custom). FOA/HOA need a host that instantiates JUCE `ambisonic(n)`. Many hosts (Live, GarageBand, this repo’s Linux Standalone) stay stereo and never call the surround path. VST3 must be scanned after a rebuild. No object / 4th-order render. Optional **binaural monitor** (`binauralMonitor`, default OFF) is a helper decode — it does not write the main bus.
 
-Host IDs: `planShape` and `ceilingType` are **geometry-dirty** (rebuild ISM taps; FDN tank is not reset — H1). Room-mean FDN length retune is queued and applied at the next `process()` / `processSurround()` block start (H2). Face β IDs are editor-visible.
+Host IDs: `planShape` and `ceilingType` are **geometry-dirty** (rebuild ISM taps; FDN tank is not reset — H1). Room-mean FDN length retune is queued and applied at the next `process()` / `processSurround()` block start (H2). Face β IDs are editor-visible. `scatter` is geometry-dirty (s(f) specular/diffuse split). `fdnInject` is live (default 1 = the documented 0.16 early feed). `matL…matCeil` / `t60Lo` / `t60Hi` are materials / T60(f) — distinct from `ceilingColor` / Focus / Aim. Neutral + 1.0 = identity.
 
 **Late — Jot FDN**
 
 - 16 delay lines, **Hadamard** unitary feedback. FOA/HOA-in uses the same tank as **Scheme I MIMO** (ACN+SN3D encode → lines → decode). Stereo and speaker beds stay on the isolated `process()` / mono-in `processSurround()` paths. **Late Width** widens stereo Side, spreads a speaker bed (LFE stays quiet), and raises HOA Y.
 - \(g_i = 10^{-3 m_i / (T_{60} f_s)}\) plus one-pole HF damping.
-- Input pre-delay + **50–80 ms** early→late handoff. `tMix` is the first 4 ms EDR bin in that window whose remaining ISM energy drops to ≤45% of the total (else 80 ms). 18 ms equal-power cosine fade starting at `fade0 = tMix − 9 ms`. FDN gain compresses high-β makeup and boosts short RT60 so the join does not hole out. The six shortest FDN lines stay near 45–55 ms even in large rooms so onset can still meet the fade.
+- Input pre-delay + **50–80 ms** early→late handoff. `tMix` is the first 4 ms EDR bin in that window whose remaining ISM energy drops to ≤45% of the total (else 80 ms). **D3** equal-power cosine fade is **18–28 ms** by `roomMean` (`fade0 = tMix − fade/2`). Parallel ER∥FDN: `fdnIn = dry + kEarlyFdnInject * early` with **`kEarlyFdnInject = 0.16`** (historical early feed; last-order IS already rides that bus). `scatter` (default 0) splits s(f) specular/diffuse — scattered + last-order leftover are metered on the commit snapshot and fold into `injectScale` when scatter>0. Conservation vs the fade allows ε (`handoffGainFromEdr` already compresses bandEnergy; FDN `inputScale_ = 0.50 * handoffGain`). FDN gain compresses high-β makeup and boosts short RT60 so the join does not hole out. The six shortest FDN lines stay near 45–55 ms even in large rooms so onset can still meet the fade. Export/debug: ER-only, FDN-only (pre/post fade), Full broadband Schroeder EDC (`EdcExport.h`).
 
 ### Sweeping echo
 
@@ -308,10 +308,12 @@ Source/
   RoomPlanComponent.*        Top-down plan, S/L + W/D
   ElevationComponent.*       Ceiling glyph + H brace (right dock)
   RoomPlanPanel.*            Shape / Size / Ceiling + plan + elevation
-  SpeakerLayout.h            9.1.6 / Auro 13.1 / FOA / HOA encode, VBAP, FDN decode
+  SpeakerLayout.h            9.1.6 / Auro 13.1 / FOA / HOA encode, VBAP, FDN decode, HOA→stereo
+  Materials.h                Per-face finish / T60(f) (Neutral = identity)
+  EdcExport.h                ER / FDN / Full Schroeder EDC helpers
   PluginProcessor.h/.cpp     Stereo default + 9.1.6 / Auro / FOA / HOA2 / HOA3
-  PluginEditor.h/.cpp        v7e Plan (official); listening-debug knobs if FRR_LISTENING_DEBUG_UI=ON
-Tests/IsmSanityCheck.cpp     Allen–Berkley + FDN / β / air / handoff / E2 / E3 / HOA smoke
+  PluginEditor.h/.cpp        Product Plan / Elevation / wall-β; listening-debug if FRR_LISTENING_DEBUG_UI=ON
+Tests/IsmSanityCheck.cpp     Allen–Berkley + FDN / β / air / handoff / E2 / E3 / HOA / D′ EDC / materials
 ```
 
 ### Licence

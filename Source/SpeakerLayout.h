@@ -519,6 +519,32 @@ inline void fillFdnDecodeAuro131 (float* w /* 14 * 16 */) noexcept
     }
 }
 
+/** Host HOA (ACN/SN3D) → stereo. W+X mid, Y side. Z discarded. Not a main-bus write. */
+inline void hoaDownmixStereo (int order, const float* hoa, float& L, float& R) noexcept
+{
+    L = R = 0.0f;
+    if (hoa == nullptr)
+        return;
+    const float w = hoa[0];
+    const float y = order >= 1 ? hoa[1] : 0.0f;
+    const float x = order >= 1 ? hoa[3] : 0.0f;
+    const float mid = 0.70710678f * w + 0.35f * x;
+    const float side = 0.50f * y;
+    L = mid + side;
+    R = mid - side;
+}
+
+/** Optional binaural monitor (default OFF). ILD from Y. Not convolution; not the main bus. */
+inline void hoaBinauralMonitor (int order, const float* hoa, float& L, float& R) noexcept
+{
+    hoaDownmixStereo (order, hoa, L, R);
+    if (order < 1 || hoa == nullptr)
+        return;
+    const float ild = clampf (1.0f + 0.35f * hoa[1], 0.65f, 1.35f);
+    L *= ild;
+    R *= (2.0f - ild);
+}
+
 inline float downmixWeight (SpkRole role) noexcept
 {
     switch (role)

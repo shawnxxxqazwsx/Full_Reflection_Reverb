@@ -192,6 +192,10 @@ void RoomPlanPanel::paint (juce::Graphics& g)
     g.setColour (PlanLook::gold);
     g.setFont (PlanLook::font (13.0f, true));
     g.drawFittedText ("ROOM PLAN", { 14, 8, 160, 20 }, juce::Justification::centredLeft, 1);
+    g.setColour (PlanLook::muted);
+    g.setFont (PlanLook::font (9.5f));
+    g.drawFittedText ("Plan  ·  Elevation  ·  wall-β",
+                      { 170, 10, 240, 16 }, juce::Justification::centredLeft, 1);
 
     g.setColour (PlanLook::muted);
     g.setFont (PlanLook::font (10.5f));
