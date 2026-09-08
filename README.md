@@ -65,7 +65,7 @@ cmake --build build --config Release -j$(sysctl -n hw.ncpu)
 # 产物（路径随 CMake/JUCE 略有差异）
 # VST3: build/FullReflectionReverb_artefacts/Release/VST3/Full Reflection Reverb.vst3
 # AU:   build/FullReflectionReverb_artefacts/Release/AU/Full Reflection Reverb.component
-# 宿主显示名：全反射混响
+# Host display name: Full Reflection Reverb
 ```
 
 安装到系统插件目录（宿主才能扫描到）：
@@ -100,7 +100,7 @@ cmake --build build-tests -j
 
 1. 把 `.vst3` / `.component` 拷到上面的目录。  
 2. 重启 DAW（Logic、Live、Reaper、GarageBand 等）。  
-3. 在效果器列表里找 **全反射混响** / Full Reflection Reverb（分类 Reverb）。  
+3. 在效果器列表里找 **Full Reflection Reverb**（分类 Reverb；文档里仍可用中文名「全反射混响」）。  
 4. 插在立体声轨上。AU 若看不到：`killall -9 AudioComponentRegistrar` 后再开宿主；必要时用 `auval -v aufx FrRv FlRf` 校验。  
 5. 本仓库在 Linux 上可编 VST3 做冒烟；**AU / 通用二进制 / 公证签名只能在 Mac 完成**。可选 ad-hoc：  
    `codesign --force --deep --sign - ".../Full Reflection Reverb.vst3"`
@@ -113,7 +113,7 @@ cmake --build build-tests -j
 | Source / Listener XYZ | 2, 1.5, 1.6 / 4.5, 2.8, 1.6 m | 声源与听者；房间缩小后会钳回墙内 5 cm |
 | ISM order N | 3 | 2–5 |
 | **Size**（ROOM PLAN） | Studio Live ★ | 12 个鞋盒 + 8 个 Fan/Wrap 工厂预设，只写房间/坐标/β/RT60（Fan/Wrap 另设平面/天花绘制） |
-| Plan Shape / Ceiling Type | Shoe-box / Flat | Shape 会重建早期：鞋盒/走廊走精确格点；扇形/椭圆/马蹄是折线墙镜像（近似）。天花仍只绘制 |
+| Plan Shape / Ceiling Type | Shoe-box / Flat | Shape 会重建早期：鞋盒/走廊精确格点；Fan/Ellipse/Horseshoe/Vineyard/L/Polygon 为折线墙镜像（近似）。天花进 Z 格 + 轻度 FDN 染色 |
 | Wall β | 0.98 | 近镜面反射；六面默认跟它走 |
 | Wall Beta Left/Right/Front/Back/Floor/Ceiling | 0.98 | 每墙相对 trim（ROOM PLAN → Per-wall β；宿主可自动化） |
 | Air Absorption | 0.0012 /m | ISM 路径空气吸收强度（隐藏参数） |
@@ -127,9 +127,9 @@ cmake --build build-tests -j
 
 宿主自动化列表与插件 GUI 内的控件文字均为 **英文**（Room Width、ISM Order、Dry/Wet…），避免 VST3/AU 及部分 Mac 字体把中文显示成乱码。文档里仍可用中文产品名「全反射混响」。
 
-**Size 预设**（只改 `roomWidth/Depth/Height`、`src/lis XYZ`、`wallBeta`、`rt60`；鞋盒行另把 Shape 设为 Shoe-box/Corridor、天花 Flat。Fan/Wrap 行再写 `planShape` / `ceilingType`）。**不改** `ismOrder`、`randomizeIsm`（建议保持 On）、`earlyLateMix`、`dryWet`、`preDelay`、`hfDamping`、`outputGain`、`bypass`。近镜面组标 ★。`planShape` 会脏几何：Fan / Ellipse / Horseshoe 用折线墙镜像（C1，不是轮廓缩放）；Vineyard / L / Polygon 仍是包围盒 + 诚实 tooltip。天花曲线仍不进 DSP。
+**Size 预设**（只改 `roomWidth/Depth/Height`、`src/lis XYZ`、`wallBeta`、`rt60`；鞋盒行另把 Shape 设为 Shoe-box/Corridor、天花 Flat。Fan/Wrap 行再写 `planShape` / `ceilingType`）。**不改** `ismOrder`、`randomizeIsm`（建议保持 On）、`earlyLateMix`、`dryWet`、`preDelay`、`hfDamping`、`outputGain`、`bypass`。近镜面组标 ★。`planShape` 会脏几何：Fan / Ellipse / Horseshoe / Vineyard / L / Polygon 用折线墙镜像（C1/E3，不是轮廓缩放）；鞋盒/走廊仍是精确格点。凹槽外的声源会钳回折线内，不会静默变回鞋盒。天花曲线进 DSP（E2：有效 Lz + scatter + 轻度 FDN 色，不抬 `airAbsorption`）。
 
-**Fan/Wrap Size**（包围盒仍是房间尺寸；Fan / Ellipse 已有早期近似，Vineyard 仍是鞋盒格点）：
+**Fan/Wrap Size**（包围盒仍是房间尺寸；所列 Shape 均有对应早期近似）：
 
 | 菜单 | Shape | Ceiling | W×D×H | β | RT60 |
 |------|-------|---------|-------|---|------|
@@ -159,7 +159,7 @@ cmake --build build-tests -j
 
 `wallBeta` 仍是编辑器上的总控：每面 \(\beta_i = \texttt{wallBeta}\times(\texttt{wallBetaFace}_i/0.98)\)。六面默认 0.98 时，拉 Wall Beta 等于六面一起变。
 
-**试听（Mac Standalone / 宿主）：** Dry/Wet 约 30–40%，Early/Late 0.42，Randomize ISM 开。军鼓/拍手 + 粉红噪声扫频。Vocal Booth / Control Room 听 50 ms 附近不要空、不要轰；Studio Live ★ 听后期 Mid 仍在；Bathroom-ish ★ 开关 Randomize 对比扫频回声；Cathedral-ish ★ 听 70–80 ms 接缝不要金属、高频不要炸。拉低 Wall β 应让后期早期变稀；声源拉远应变暗而不是发糊。同一 W×D×H 下把 Shape 切到 Fan Hall / Ellipse / Horseshoe，早期时延和方向应能听出变化（近似，不是光学级）；Vineyard / L-Shape 仍是包围盒。
+**试听（Mac Standalone / 宿主）：** Dry/Wet 约 30–40%，Early/Late 0.42，Randomize ISM 开。军鼓/拍手 + 粉红噪声扫频。Vocal Booth / Control Room 听 50 ms 附近不要空、不要轰；Studio Live ★ 听后期 Mid 仍在；Bathroom-ish ★ 开关 Randomize 对比扫频回声；Cathedral-ish ★ 听 70–80 ms 接缝不要金属、高频不要炸。拉低 Wall β 应让后期早期变稀；声源拉远应变暗而不是发糊。同一 W×D×H 下把 Shape 切到 Fan Hall / Ellipse / Horseshoe / Vineyard / L-Shape / Polygon，早期时延和方向应能听出变化（近似，不是光学级）。Corridor 必须仍对齐鞋盒。天花 Flat vs Dome：穹顶镜像略晚/略弱，尾略暗，HF 保持 0.35 不应双倍发闷。
 
 实时线程：`processBlock` 不分配内存。ISM 抽头在消息线程重建，经双缓冲 + 代数握手再交给音频线程。
 
@@ -188,9 +188,9 @@ The hybrid split is intentional:
 - Frequency-dependent air: per-path one-pole (farther → darker, cutoff kept in 2.2–14 kHz) plus a mild LF \(\exp(-0.2\alpha r)\). `airAbsorption` (default 0.0012 /m) is host-automatable and hidden from the editor. \(\alpha=0\) bypasses the poles so Habets gains stay exact.
 - Stereo: ±8.75 cm ear offset (ITD + 1/r ILD). Source/listener are clamped 5 cm inside the box when the room shrinks.
 - Anti sweeping-echo: **non-cubic default 6×4×3 m** and **Randomized ISM** (deterministic position/delay jitter), toggle **default ON**.
-- Factory **Size** combo (ROOM PLAN): 12 shoe-box + 8 Fan/Wrap rows. Writes room / positions / `wallBeta` / `rt60`. Fan/Wrap also set `planShape` / `ceilingType`. **Geometry Phase 2 / C1:** Fan Hall / Ellipse / Horseshoe use piecewise-linear wall images in XY (plus shoe-box floor/ceiling). Shoe-box / corridor stay on the exact Allen–Berkley lattice. Vineyard / L-Shape / Polygon stay bbox + honest tooltip. Ceiling stays visual-only. Not optical-grade.
+- Factory **Size** combo (ROOM PLAN): 12 shoe-box + 8 Fan/Wrap rows. Writes room / positions / `wallBeta` / `rt60`. Fan/Wrap also set `planShape` / `ceilingType`. **C1 / E3:** Fan / Ellipse / Horseshoe / Vineyard / L-Shape / Polygon use piecewise-linear wall images in XY (plus shoe-box floor/ceiling). Shoe-box / corridor stay on the exact Allen–Berkley lattice. Src/lis outside a plan (but inside the bbox) are clamped in — never a silent shoe-box fallback. **E2:** ceiling type stretches the Z lattice and adds mild FDN colour (not extra `airAbsorption`). Not optical-grade.
 
-### Immersive buses (9.1.6 + Auro 13.1 + FOA)
+### Immersive buses (9.1.6 + Auro 13.1 + FOA / HOA)
 
 Default layout is still **stereo in / stereo out**. The shipped stereo `process()` path (ISM L/R ears + Mid/Side FDN) is unchanged.
 
@@ -202,11 +202,11 @@ Default layout is still **stereo in / stereo out**. The shipped stereo `process(
 | ITU 9.1.6 | Usable | Same engine; host channels remapped by type (`leftSurround`/`leftCentre` aliases) |
 | Auro-3D 13.1 | **Usable** | 7.1 + 5 height (30°) + VOG. Typed 14-channel set (`topFrontCentre`, `topMiddle`). Not 7.1.6 |
 | Ambisonic FOA (`ambisonic(1)`) | **Usable** | ACN / SN3D B-format. Early: image dir → W Y Z X. Late: FDN lines encoded on a sphere. FOA in uses **W** as the tank send |
-| Ambisonic HOA | Not yet | After FOA |
+| Ambisonic HOA2 / HOA3 (`ambisonic(2)` / `ambisonic(3)`) | **Usable** | 9 / 16 ch ACN/SN3D. Same W-only input. Distinguished from 9.1.6 by channel types. No 4th-order / binaural decode |
 
-**Host limitations:** Logic / Pro Tools / Nuendo / Reaper can ask for 9.1.6 if the session bed matches. Auro 13.1 needs a host that will instantiate the 14-channel typed set (Nuendo / some Pyramix / Reaper custom). FOA needs a host that instantiates JUCE `ambisonic(1)` (Reaper Ambisonics, Nuendo, Ardour, some IEM/SPARTA chains). Many hosts (Live, GarageBand, this repo’s Linux Standalone) stay stereo and never call the surround/FOA path. VST3 must be scanned after a rebuild. No object/binaural/HOA render.
+**Host limitations:** Logic / Pro Tools / Nuendo / Reaper can ask for 9.1.6 if the session bed matches. Auro 13.1 needs a host that will instantiate the 14-channel typed set (Nuendo / some Pyramix / Reaper custom). FOA/HOA need a host that instantiates JUCE `ambisonic(n)`. Many hosts (Live, GarageBand, this repo’s Linux Standalone) stay stereo and never call the surround path. VST3 must be scanned after a rebuild. No object/binaural/4th-order render.
 
-Host IDs: `planShape` is **geometry-dirty** (rebuilds taps). Face β IDs are editor-visible. `ceilingType` stays drawing-only.
+Host IDs: `planShape` and `ceilingType` are **geometry-dirty** (rebuild ISM taps; FDN tank is not reset). Face β IDs are editor-visible.
 
 **Late — Jot FDN**
 
@@ -230,9 +230,9 @@ Load **Full Reflection Reverb** (Standalone or VST3/AU). Dry/Wet ~30–40%, Earl
 | Bathroom-ish ★ | High β, small box — Randomize On should kill the sweep; Off to hear the zing |
 | Cathedral-ish ★ | Long tail, no metallic seam at 70–80 ms, not brittle HF |
 | Corridor | Flutter risk if Randomize Off; On keeps it usable |
-| Fan Intimate ★ / Ellipse Court ★ | Shape vs Shoe-box: early pattern should move (approx, not optical). Vineyard stays bbox |
+| Fan Intimate ★ / Ellipse Court ★ / Vineyard Studio ★ | Shape vs Shoe-box: early pattern should move (approx, not optical) |
 
-Also: drop **Wall Beta** on Studio Live — later ISM should thin out. Move source farther from listener — HF should darken, not get muddy. Late field must stay Mid-hot if you solo Mid/Side. Switch Shape to **Fan Hall / Ellipse / Horseshoe** on the same W×D×H — early hits should change delay and direction; **Vineyard / L-Shape** should not.
+Also: drop **Wall Beta** on Studio Live — later ISM should thin out. Move source farther from listener — HF should darken, not get muddy. Late field must stay Mid-hot if you solo Mid/Side. Switch Shape to **Fan / Ellipse / Horseshoe / Vineyard / L-Shape / Polygon** on the same W×D×H — early hits should change. Corridor must still match shoe-box. Ceiling **Flat vs Dome**: dome images a bit later/weaker; tail slightly darker at the same HF 0.35.
 
 ### macOS VST3 / AU build
 
@@ -280,7 +280,7 @@ cmake --build build-tests -j
 
 1. Copy VST3 / AU into `~/Library/Audio/Plug-Ins/VST3` and `.../Components`.  
 2. Restart the DAW; scan plugins if needed.  
-3. Insert **全反射混响** on a stereo track (Reverb category).  
+3. Insert **Full Reflection Reverb** on a stereo track (Reverb category).  
 4. AU validation: `auval -v aufx FrRv FlRf`.
 
 ### Parameters
@@ -304,14 +304,14 @@ Source/
   RoomSizePresets.h          12 factory Size rooms (data + apply helper)
   FanWrapPresets.h           8 Fan/Wrap bounding-box Size rows
   PlanTypes.h / PlanLook.h   Shape / ceiling enums + Fan Hall craft (STRICT-ORIGINAL)
-  PlanGeometry.h             Fan / ellipse / horseshoe ER warp (message thread)
+  PlanGeometry.h             Piecewise wall-image ER (Fan…Polygon) + plan clamp
   RoomPlanComponent.*        Top-down plan, S/L + W/D
   ElevationComponent.*       Ceiling glyph + H brace (right dock)
   RoomPlanPanel.*            Shape / Size / Ceiling + plan + elevation
-  SpeakerLayout.h            9.1.6 / Auro 13.1 / FOA encode, VBAP, FDN decode
-  PluginProcessor.h/.cpp     Stereo default + 9.1.6 / Auro 13.1 / FOA
-  PluginEditor.h/.cpp        v2.3-strict-r3 chrome
-Tests/IsmSanityCheck.cpp     Tap times vs closed-form Allen–Berkley + FDN / β / air / handoff / Size smoke
+  SpeakerLayout.h            9.1.6 / Auro 13.1 / FOA / HOA encode, VBAP, FDN decode
+  PluginProcessor.h/.cpp     Stereo default + 9.1.6 / Auro / FOA / HOA2 / HOA3
+  PluginEditor.h/.cpp        v7e Plan (official); listening-debug knobs if FRR_LISTENING_DEBUG_UI=ON
+Tests/IsmSanityCheck.cpp     Allen–Berkley + FDN / β / air / handoff / E2 / E3 / HOA smoke
 ```
 
 ### Licence

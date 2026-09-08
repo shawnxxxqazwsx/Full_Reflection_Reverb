@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.1 — E2 ceiling DSP, E3 polygon ER, HOA, review fixes
+
+- **E2:** Flat / Barrel / Dome / Wide Barrel affect ISM Z lattice + mild FDN colour. Does not raise `airAbsorption`; colour fades when user HF / room extra is already dark
+- **E3:** Vineyard / L-Shape / Polygon use piecewise wall-image ER (8-pt wrap / 6-pt L / 8-gon). Shoe-box / corridor stay exact
+- **E1:** HOA2 (`ambisonic(2)`, 9 ch) and HOA3 (`ambisonic(3)`, 16 ch) ACN/SN3D. FOA / stereo / 9.1.6 / Auro unchanged
+- **H1:** Geometry rebuild (Src / Shape / Ceiling) no longer `reset()`s the FDN tank
+- **H2:** FDN length retune is queued and applied at `process()` block start (no audio-thread data race)
+- **H3:** Src/lis inside the bbox but outside a plan are clamped in; no silent shoe-box fallback
+- **H4:** `getName()` is `Full Reflection Reverb` (ASCII)
+- **H5:** `FRR_LISTENING_DEBUG_UI` defaults **OFF**; `macos-build.sh` ships the v7e Plan
+- Official listening-debug knob UI is opt-in (`-DFRR_LISTENING_DEBUG_UI=ON`)
+
 ## 1.2.0 — v2.3-strict-r3 editor + Immersive 9.1.6 + Geometry Phase 2
 
 ### Geometry Phase 2 / C1 — piecewise-linear wall images
@@ -7,8 +19,8 @@
 - `planShape` is now geometry-dirty. Rebuild stays on the message thread; `processBlock` still allocates nothing
 - **Fan Hall / Ellipse / Horseshoe:** 2D piecewise-linear wall image sources (visibility-traced sequences) + shoe-box floor/ceiling. Replaces the a2622b2 listener→image XY scale. Approximation — not optical TIR
 - **Shoe-box / Corridor:** exact existing lattice (bit-identical times)
-- **Vineyard / L-Shape / Polygon:** bbox ER + honest tooltip (mesh later)
-- Ceiling type stays drawing-only
+- **Vineyard / L-Shape / Polygon:** piecewise wall images as of 1.2.1 (were bbox in the first 1.2.0 cut)
+- Ceiling type is DSP as of 1.2.1 (was drawing-only in the first 1.2.0 cut)
 - Tests: distinguishable vs shoe-box **and** vs the old scale warp; Habets / shoe-box regressions unchanged
 
 ### Per-wall β (C2)
@@ -33,7 +45,7 @@ UI Phase 1 (drawing + presets), immersive buses, and Geometry Phase 2. Stereo li
 - Plan two-color: gold walls / Stage / S / handles; teal guides + L. Non-Fan guides are sparse grid / axes / polyline. Fan concentric arcs stay on Fan Hall; vineyard / horseshoe use their own bowl arcs
 - Shared `PlanLook` for every PlanShape at Fan Hall craft (fillets / cubics / double wall). Ceiling enum is visual. Not polished-v2/v3
 - 8 Fan/Wrap Size rows write existing room IDs plus `planShape` / `ceilingType`
-- Honest English tooltips: Fan / Ellipse / Horseshoe name the ER approximation; Vineyard / L / Polygon stay bbox; ceiling stays visual
+- Honest English tooltips: Fan / Ellipse / Horseshoe / Vineyard / L / Polygon name the ER approximation; ceiling names vault DSP
 
 ### Immersive — 9.1.6 (usable)
 
@@ -41,7 +53,7 @@ UI Phase 1 (drawing + presets), immersive buses, and Geometry Phase 2. Stereo li
 - Hosts may select Atmos `create9point1point6` or ITU `create9point1point6ITU` (mono/stereo in allowed)
 - Early: image direction → 4-speaker VBAP (no LFE). Late: 16 FDN lines decoded across the bed + quiet LFE
 - **Auro-3D 13.1 (usable):** 7.1 bed + HL/HR/HLs/HRs/HC + VOG. JUCE has no named factory — the plug-in advertises a 14-channel typed set (`topFrontCentre` + `topMiddle`). Stereo `process()` unchanged
-- **Ambisonic FOA (usable):** ACN / SN3D `ambisonic(1)`. Early images encoded from room direction (X front, Y left, Z up). Late: 16 FDN lines as spherical virtual sources → FOA. HOA not in this milestone. Stereo `process()` unchanged
+- **Ambisonic FOA / HOA (usable):** ACN / SN3D `ambisonic(1|2|3)`. Early images encoded from room direction. Late: 16 FDN lines as spherical virtual sources. HOA in uses **W** only. Stereo `process()` unchanged
 
 ### Tests
 

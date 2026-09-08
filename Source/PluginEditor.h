@@ -59,8 +59,8 @@ private:
     Knob dryWet_, rt60_, mix_, lateWidth_, modulation_;
     Meter srcZ_, lisZ_;
 
-    // Always constructed so v7e Plan / Elevation stay compiled. Hidden when
-    // FRR_LISTENING_DEBUG_UI is on. Re-enable: cmake -DFRR_LISTENING_DEBUG_UI=OFF
+    // Always constructed so v7e Plan / Elevation stay compiled. Hidden only when
+    // FRR_LISTENING_DEBUG_UI is ON (listening-debug knobs). Official default is OFF.
     RoomPlanPanel planPanel_;
     juce::ComboBox shapeBox_, sizeBox_, ceilBox_;
     juce::Label shapeLab_, sizeLab_, ceilLab_;

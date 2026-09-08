@@ -67,7 +67,7 @@ inline const char* ceilingTypeLabel (CeilingType c) noexcept
 }
 
 inline constexpr const char* kPlanPreviewTooltip =
-    "Plan preview — early reflections still use shoe-box (bbox) bounds.";
+    "Plan preview — unknown shape falls back to shoe-box bounds.";
 
 /** Honest English tooltip — approximations are named; never optical-grade TIR. */
 inline const char* planHonestyTooltip (PlanShape s) noexcept

@@ -769,7 +769,14 @@ void FullReflectionReverbProcessor::setStateInformation (const void* data, int s
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
+        {
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
+            geometryDirty_.store (true, std::memory_order_release);
+            lateDirty_.store (true, std::memory_order_release);
+            fdnRoomMean_ = -1.0f;
+            if (sampleRate_ > 0.0)
+                triggerAsyncUpdate();
+        }
 }
 
 juce::AudioProcessorEditor* FullReflectionReverbProcessor::createEditor()
