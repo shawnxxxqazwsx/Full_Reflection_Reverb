@@ -2,12 +2,16 @@
 
 ## 1.2.1 — E2 ceiling DSP, E3 polygon ER, HOA, review fixes, Scheme I
 
-- **D′:** Named `kEarlyFdnInject = 0.16` (historical early→FDN feed; scale stays 0.16). RAZR/Ewert split: \(E_\mathrm{spec}=(1-s)E\) on ER, \(E_\mathrm{diff}=sE\) through a 4-stage allpass smear → FDN. Last-order remaining spec+diff also feed the tank when \(s>0\). `scatter` default 0 (near-old peaks/EDC); two-tier wall/ceiling. No FDN makeup as fake scatter. D3 18–28 ms kept. ER∥FDN; H1/H2. Export: ER-only, FDN-only pre/post fade, Full Schroeder EDC. Accept: no EDC step; s↑ sparser ER + earlier FDN; inject on/off delta; no click changing s.
-- **H:** Product Plan / Elevation / per-wall β / `scatter` entry on ROOM PLAN. `FRR_LISTENING_DEBUG_UI` and `FRR_DEV_DEBUG_UI` default OFF (H5). Focus / EDC dump / materials stay debug/host-only. DSP-frozen: same-preset checksum identical with UI show/hide. No T60/wet/order default retune. IDs not renamed.
-- **E:** Each Valid+Visible (and shoe-box) image encodes ACN+SN3D by arrival direction; order follows the host; stereo `process()` stays isolated.
+Release snapshot at **`65e5da9`**. Default bus **stereo**. Early = ISM; late = FDN. Official editor = Plan / Elevation / per-wall β / scatter. Listening-debug **OFF**.
+
+**Not in this release:** Scheme L, diffraction portals, convolution on the main path, >3OA, object beds. Ceiling Focus / materials / EDC dump are host or test-only — not product chrome.
+
+- **D′:** Named `kEarlyFdnInject = 0.16` (historical early→FDN feed; scale stays 0.16). **Power-complementary** RAZR/Ewert split: \(E_\mathrm{spec}=(1-s)E\) on ER (\(\sqrt{1-s}\) on the spec bus), \(E_\mathrm{diff}=sE\) (\(\sqrt{s}\)) through a 4-stage allpass smear → FDN. Last-order remaining spec+diff also feed the tank when \(s>0\). `scatter` default 0 (near-old peaks/EDC); two-tier wall/ceiling. **No FDN makeup as fake scatter.** D3 18–28 ms kept. ER∥FDN; H1/H2. Export: ER-only, FDN-only pre/post fade, Full Schroeder EDC. Accept: no EDC step in the D3 handoff band (0.829 dB); s↑ sparser ER + earlier FDN; inject on/off delta; no click changing s.
+- **H:** Product Plan / Elevation (right dock) / per-wall β / `scatter` entry on ROOM PLAN. `FRR_LISTENING_DEBUG_UI` and `FRR_DEV_DEBUG_UI` default OFF (H5). Focus / EDC dump / materials stay debug/host-only. DSP-frozen: same-preset checksum identical with UI show/hide. No T60/wet/order default retune. IDs not renamed.
+- **E:** Each Valid+Visible (and shoe-box) image encodes **AmbiX ACN+SN3D** by arrival direction; order follows the host; stereo `process()` stays isolated.
 - **F:** HOA host downmix table (`hoaDownmixStereo`) + optional `binauralMonitor` (default OFF). Off does not change the main-bus hash.
 - **G:** Per-face materials + `t60Lo` / `t60Hi`. Neutral + 1.0 is identity. Distinct from `ceilingColor` / Ceiling Focus / Aim.
-- **M11 / Scheme I:** HOA/FOA late is a MIMO FDN (ACN/SN3D encode → 16 Hadamard lines → decode). All current-order input channels feed the tank; W-only eat is gone. Early ISM remains a point source from W, then all early ACN fade into the MIMO send (D3 handoff). Stereo / 9.1.6 / Auro keep the mono-in surround path. VST3 cap 3OA.
+- **M11 / Scheme I:** HOA/FOA late is a MIMO FDN (**AmbiX ACN+SN3D** encode → 16 Hadamard lines → decode). All current-order input channels feed the tank; W-only eat is gone. Early ISM remains a point source from W, then all early ACN fade into the MIMO send (D3 handoff). Stereo / 9.1.6 Atmos+ITU / Auro 13.1 keep the mono-in surround path. **VST3 cap 3OA.**
 
 - **E2:** Flat / Barrel / Dome / Wide Barrel affect ISM Z lattice + mild FDN colour. Does not raise `airAbsorption`; colour fades when user HF / room extra is already dark
 - **C:** Barron-style early efficiency constrains barrel/dome stacked gain: overhead arrivals are reduced vs lateral. ER-only — FDN colour is not a concave-mirror. Coordinates with wall β / airAbsorption / D4 (does not raise them)
@@ -64,7 +68,7 @@ UI Phase 1 (drawing + presets), immersive buses, and Geometry Phase 2. Stereo li
 - Hosts may select Atmos `create9point1point6` or ITU `create9point1point6ITU` (mono/stereo in allowed)
 - Early: image direction → 4-speaker VBAP (no LFE). Late: 16 FDN lines decoded across the bed + quiet LFE
 - **Auro-3D 13.1 (usable):** 7.1 bed + HL/HR/HLs/HRs/HC + VOG. JUCE has no named factory — the plug-in advertises a 14-channel typed set (`topFrontCentre` + `topMiddle`). Stereo `process()` unchanged
-- **Ambisonic FOA / HOA (usable):** ACN / SN3D `ambisonic(1|2|3)`. Early images encoded from room direction. Late: 16 FDN lines as spherical virtual sources. HOA in uses **W** only. Stereo `process()` unchanged
+- **Ambisonic FOA / HOA (usable):** AmbiX ACN / SN3D `ambisonic(1|2|3)`. Early images encoded from room direction. Late: 16 FDN lines as spherical virtual sources. *(1.2.0 first cut used W-only HOA-in; **1.2.1 Scheme I MIMO** feeds all current-order ACN.)* Stereo `process()` unchanged. VST3 ≤ 3OA.
 
 ### Tests
 

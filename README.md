@@ -1,10 +1,12 @@
 # 全反射混响 / Full Reflection Reverb
 
-Real-time stereo **VST3 + AU** plugin for macOS: early **Allen–Berkley shoe-box Image Source Method (ISM)** + late **Jot FDN**.
+Real-time **VST3 + AU** plugin for macOS. **Early** = Allen–Berkley **ISM**. **Late** = Jot **FDN**. Default bus is **stereo**; hosts may also open 9.1.6 (Atmos + ITU), Auro 13.1, or AmbiX FOA / HOA2 / HOA3 (ACN+SN3D, VST3 ≤ 3OA, Scheme I MIMO).
 
 Acoustic **“full reflection”** here means *near-specular* room walls (reflection coefficient **β → 1**) in a rectangular shoe-box. It is **not** optical total internal reflection (TIR), and the plugin is not named or modelled as such.
 
 Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lattice is not periodic in a single delay — the usual source of “sweeping echo” / flutter.
+
+**Not in this release:** Scheme L, diffraction portals, a convolution main path, >3OA, object beds. Official editor is Plan / Elevation / per-wall β / scatter. Listening-debug defaults **OFF**.
 
 ---
 
@@ -12,7 +14,9 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
 
 ### 这是什么
 
-「全反射混响」是一个面向 Mac 的立体声效果器（JUCE，VST3 / AU）。早期反射用 **Allen–Berkley 镜像声源法** 在鞋盒房间里算几何反射；后期混响用 **Jot 反馈延迟网络（FDN）** 接上衰减与高频阻尼。墙面默认 β ≈ 0.98（接近全反射，但仍有损耗），**不是**把整段混响都做成超高阶 ISM，也 **不是** 只用无损 FDN 冒充房间。
+「全反射混响」是一个面向 Mac 的效果器（JUCE，VST3 / AU）。**早期**用 **Allen–Berkley 镜像声源法（ISM）** 算几何反射；**后期**用 **Jot 反馈延迟网络（FDN）**。默认总线是**立体声**；宿主也可以开 9.1.6（Atmos / ITU）、Auro 13.1，或 AmbiX FOA / HOA2 / HOA3（ACN+SN3D，Scheme I MIMO，VST3 ≤ 3OA）。墙面默认 β ≈ 0.98（接近全反射，但仍有损耗），**不是**把整段混响都做成超高阶 ISM，也 **不是** 只用无损 FDN 冒充房间。
+
+本版**没有**：Scheme L、衍射 portal、卷积主路径、3OA 以上。官方界面是 Plan / Elevation / 每墙 β / Scatter。听音调试默认 **关**。
 
 ### 理论要点
 
@@ -24,16 +28,17 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
    = \bigl((1-2p)x_s + 2l L_x,\; (1-2q)y_s + 2m L_y,\; (1-2r)z_s + 2n L_z\bigr)
    \]
 
-   各墙命中次数为 \(|l-p|,|l|,|m-q|,|m|,|n-r|,|n|\)，阶数 \(N\) 为其和（默认 3，范围 2–5）。幅度按 **Habets 每墙连乘**：\(A = \beta_L^{n_{x0}}\beta_R^{n_{xL}}\beta_F^{n_{y0}}\beta_B^{n_{yW}}\beta_{\mathrm{fl}}^{n_{z0}}\beta_{\mathrm{c}}^{n_{zH}} / (4\pi r)\)，延迟 \(r/c\)（\(c \approx 343\,\mathrm{m/s}\)）。分数延迟为 **3 阶 Lagrange**。空气吸收改为路径相关一阶低通（远路径更暗），另留很轻的低频 \(\mathrm{e}^{-0.2\alpha r}\)；\(\alpha=0\) 时滤波器旁路，Habets 幅度不变。立体声：听者左右耳偏移（ITD / ILD）。早后期在约 **50–80 ms** 用 16 ms 等功率交叉，交接增益按窗口内 ISM 能量与 \(10^{-3t/T_{60}}\) 混合（EDR）；FDN 最短线从目标 onset 里扣掉，避免空一段。
+   各墙命中次数为 \(|l-p|,|l|,|m-q|,|m|,|n-r|,|n|\)，阶数 \(N\) 为其和（默认 3，范围 2–5）。幅度按 **Habets 每墙连乘**：\(A = \beta_L^{n_{x0}}\beta_R^{n_{xL}}\beta_F^{n_{y0}}\beta_B^{n_{yW}}\beta_{\mathrm{fl}}^{n_{z0}}\beta_{\mathrm{c}}^{n_{zH}} / (4\pi r)\)，延迟 \(r/c\)（\(c \approx 343\,\mathrm{m/s}\)）。分数延迟为 **3 阶 Lagrange**。空气吸收改为路径相关一阶低通（远路径更暗），另留很轻的低频 \(\mathrm{e}^{-0.2\alpha r}\)；\(\alpha=0\) 时滤波器旁路，Habets 幅度不变。立体声：听者左右耳偏移（ITD / ILD）。早→晚窗口约 **50–80 ms**，**D3** 等功率余弦淡化 **18–28 ms**。交接增益按窗口内 ISM 能量与 \(10^{-3t/T_{60}}\) 混合（EDR）；FDN 最短线从目标 onset 里扣掉，避免空一段。D′：功率互补 \(E_\mathrm{spec}=(1-s)E\) 留在早期，\(E_\mathrm{diff}=sE\) 经短 allpass 送进 FDN（inject 0.16，不用 FDN makeup 冒充散射）。
 
 2. **后期 · Jot FDN**  
    16 条延迟线，**Hadamard** 酉反馈。逐线增益  
-   \(g_i = 10^{-3 m_i / (T_{60} f_s)}\)，并加一阶高频阻尼。FDN 输入带预延迟 + 与早期最大/能量相关的交接时间，避免早期几何与后期尾巴抢能量。
+   \(g_i = 10^{-3 m_i / (T_{60} f_s)}\)，并加一阶高频阻尼。FDN 输入带预延迟 + 与早期最大/能量相关的交接时间，避免早期几何与后期尾巴抢能量。立体声走独立 `process()`；9.1.6 / Auro 为扬声器床解码；FOA/HOA 后期为 **Scheme I MIMO**（AmbiX ACN+SN3D，VST3 ≤ 3OA）。
 
 3. **不要这样理解本插件**  
    - 不是纯高阶 ISM 当整段混响  
    - 不是无损 FDN 单独冒充「全反射房间」  
-   - 不是光学全内反射（TIR）
+   - 不是光学全内反射（TIR）  
+   - 没有 Scheme L、没有衍射 portal、没有卷积主路径
 
 ### 扫频回声（sweeping echo）
 
@@ -172,13 +177,14 @@ cmake --build build-tests -j
 
 ### What it is
 
-**全反射混响 / Full Reflection Reverb** is a Mac-ready stereo effect (JUCE 8, **VST3 + AU**). Early field: **Allen–Berkley image sources** in a shoe-box room. Late field: **Jot feedback delay network**. “Full reflection” means **near-specular walls (β → 1)**, not optical TIR.
+**全反射混响 / Full Reflection Reverb** is a Mac-ready effect (JUCE 8, **VST3 + AU**). **Early** field: **Allen–Berkley image sources**. **Late** field: **Jot feedback delay network**. Default I/O is stereo; immersive buses are optional (see below). “Full reflection” means **near-specular walls (β → 1)**, not optical TIR.
 
 The hybrid split is intentional:
 
 - High-order ISM is **not** used as the entire reverb (cost + sweeping-echo).
 - A lossless FDN is **not** used alone as a “full reflection room”.
 - Naming and physics stay in **room acoustics**, not geometric optics.
+- **Not shipped:** Scheme L, diffraction portals, a convolution main path, >3OA.
 
 ### DSP
 
@@ -204,8 +210,8 @@ Default layout is still **stereo in / stereo out**. The shipped stereo `process(
 | Atmos 9.1.6 (`create9point1point6`) | **Usable** | Early images VBAP to bed/height (no LFE); FDN lines decoded across 16 speakers, quiet LFE |
 | ITU 9.1.6 | Usable | Same engine; host channels remapped by type (`leftSurround`/`leftCentre` aliases) |
 | Auro-3D 13.1 | **Usable** | 7.1 + 5 height (30°) + VOG. Typed 14-channel set (`topFrontCentre`, `topMiddle`). Not 7.1.6 |
-| Ambisonic FOA (`ambisonic(1)`) | **Usable** | ACN / SN3D B-format. Early: image dir → W Y Z X (ISM still from W). Late: **Scheme I MIMO** — all 4 ACN in → 16-line FDN → FOA out. Stereo-in→FOA-out still uses the mono-in surround decode |
-| Ambisonic HOA2 / HOA3 (`ambisonic(2)` / `ambisonic(3)`) | **Usable** | 9 / 16 ch ACN/SN3D. **Scheme I MIMO:** full-order in → 16-line Hadamard FDN → HOA out (encode/decode on a sphere). ISM early still from W, then all early ACN fade into the MIMO send (D3). Cap 3OA. Distinguished from 9.1.6 by channel types |
+| Ambisonic FOA (`ambisonic(1)`) | **Usable** | **AmbiX ACN+SN3D**. Early: image dir → W Y Z X (ISM still from W). Late: **Scheme I MIMO** — all 4 ACN in → 16-line FDN → FOA out. Stereo-in→FOA-out still uses the mono-in surround decode |
+| Ambisonic HOA2 / HOA3 (`ambisonic(2)` / `ambisonic(3)`) | **Usable** | 9 / 16 ch **AmbiX ACN+SN3D**. **Scheme I MIMO:** full-order in → 16-line Hadamard FDN → HOA out. ISM early still from W, then all early ACN fade into the MIMO send (D3). **VST3 ≤ 3OA.** Distinguished from 9.1.6 by channel types |
 
 **Host limitations:** Logic / Pro Tools / Nuendo / Reaper can ask for 9.1.6 if the session bed matches. Auro 13.1 needs a host that will instantiate the 14-channel typed set (Nuendo / some Pyramix / Reaper custom). FOA/HOA need a host that instantiates JUCE `ambisonic(n)`. Many hosts (Live, GarageBand, this repo’s Linux Standalone) stay stereo and never call the surround path. VST3 must be scanned after a rebuild. No object / 4th-order render. Optional **binaural monitor** (`binauralMonitor`, default OFF) is a helper decode — it does not write the main bus.
 
@@ -215,7 +221,7 @@ Host IDs: `planShape` and `ceilingType` are **geometry-dirty** (rebuild ISM taps
 
 - 16 delay lines, **Hadamard** unitary feedback. FOA/HOA-in uses the same tank as **Scheme I MIMO** (ACN+SN3D encode → lines → decode). Stereo and speaker beds stay on the isolated `process()` / mono-in `processSurround()` paths. **Late Width** widens stereo Side, spreads a speaker bed (LFE stays quiet), and raises HOA Y.
 - \(g_i = 10^{-3 m_i / (T_{60} f_s)}\) plus one-pole HF damping.
-- Input pre-delay + **50–80 ms** early→late handoff. `tMix` is the first 4 ms EDR bin in that window whose remaining ISM energy drops to ≤45% of the total (else 80 ms). **D3** equal-power cosine fade is **18–28 ms** by `roomMean` (`fade0 = tMix − fade/2`). Parallel ER∥FDN: `fdnIn = dry + kEarlyFdnInject * (ER_spec + smeared_diff + last_spec)` with **`kEarlyFdnInject = 0.16`** (historical early feed; scale stays 0.16 — no FDN makeup as fake scatter). D′ split: \(E_\mathrm{spec}=(1-s)E\) on the ER branch, \(E_\mathrm{diff}=sE\) through a short 4-stage allpass smear into the tank. Last-order remaining spec+diff also feed FDN when \(s>0\) (not ER-only). \(s=0\) is the old bus. Two-tier: ceiling arrivals scatter a bit more than walls. `scatter` ≠ Focus ≠ `ceilingColor`. Conservation vs the fade allows ε (`handoffGainFromEdr` already compresses bandEnergy; FDN `inputScale_ = 0.50 * handoffGain`). FDN gain compresses high-β makeup and boosts short RT60 so the join does not hole out. The six shortest FDN lines stay near 45–55 ms even in large rooms so onset can still meet the fade. Export/debug: ER-only, FDN-only (pre/post fade), Full broadband Schroeder EDC (`EdcExport.h`).
+- Input pre-delay + **50–80 ms** early→late handoff. `tMix` is the first 4 ms EDR bin in that window whose remaining ISM energy drops to ≤45% of the total (else 80 ms). **D3** equal-power cosine fade is **18–28 ms** by `roomMean` (`fade0 = tMix − fade/2`). Parallel ER∥FDN: `fdnIn = dry + kEarlyFdnInject * (ER_spec + smeared_diff + last_spec)` with **`kEarlyFdnInject = 0.16`** (historical early feed; scale stays 0.16 — **no FDN makeup as fake scatter**). D′ is a **power-complementary** split (\(\sqrt{1-s}\) / \(\sqrt{s}\) on the buses): \(E_\mathrm{spec}=(1-s)E\) on the ER branch, \(E_\mathrm{diff}=sE\) through a short 4-stage allpass smear into the tank. Last-order remaining spec+diff also feed FDN when \(s>0\) (not ER-only). \(s=0\) is the old bus. Two-tier: ceiling arrivals scatter a bit more than walls. `scatter` ≠ Focus ≠ `ceilingColor`. Schroeder EDC must have **no step** in the D3 handoff band. Conservation vs the fade allows ε (`handoffGainFromEdr` already compresses bandEnergy; FDN `inputScale_ = 0.50 * handoffGain`). FDN gain compresses high-β makeup and boosts short RT60 so the join does not hole out. The six shortest FDN lines stay near 45–55 ms even in large rooms so onset can still meet the fade. Export/debug: ER-only, FDN-only (pre/post fade), Full broadband Schroeder EDC (`EdcExport.h`).
 
 ### Sweeping echo
 
