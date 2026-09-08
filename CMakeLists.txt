@@ -14,7 +14,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(FULLREFLECTION_BUILD_TESTS "Build console ISM/FDN sanity checks" ON)
 option(FULLREFLECTION_BUILD_PLUGIN "Fetch JUCE and build VST3/AU/Standalone" ON)
-option(FRR_LISTENING_DEBUG_UI "Temporary knob panel; set OFF to restore v7e Plan" ON)
+option(FRR_LISTENING_DEBUG_UI "Temporary knob panel; official builds leave this OFF (v7e Plan)" OFF)
 
 set(FR_DSP_SOURCES
     Source/ImageSourceEngine.cpp
