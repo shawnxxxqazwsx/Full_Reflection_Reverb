@@ -194,6 +194,9 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
 
     add (order_,    IDs::ismOrder,     "ISM Order", 0);
     add (beta_,     IDs::wallBeta,     "Wall Beta", 3);
+    add (scatter_,  IDs::scatter,      "Scatter", 2);
+    add (focus_,    IDs::ceilingFocus, "Ceiling Focus", 2);
+    add (aim_,      IDs::ceilingAim,   "Ceiling Aim", 2);
     add (roomW_,    IDs::roomWidth,    "Width", 2);
     add (roomD_,    IDs::roomDepth,    "Depth", 2);
     add (roomH_,    IDs::roomHeight,   "Height", 2);
@@ -212,18 +215,16 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
     add (lateWidth_,   IDs::lateWidth,    "Late Width", 2);
     add (modulation_,  IDs::modulation,   "Modulation", 2);
 
-    srcZ_.setup (proc_, IDs::srcZ, "Src Z", look_, false);
-    lisZ_.setup (proc_, IDs::lisZ, "Lis Z", look_, true);
-
     order_.slider.setTooltip ("ISM image order (2–5). Shoe-box early field.");
-    beta_.slider.setTooltip ("Global wall reflection — scales all six Per-wall β faces.");
+    beta_.slider.setTooltip ("Global wall reflection — scales all six face trims.");
+    scatter_.slider.setTooltip ("s(f) specular/diffuse. 0 = old ER path. Not Ceiling Focus.");
+    focus_.slider.setTooltip ("ER-only concave focus (dome > barrel). Never enters the FDN.");
+    aim_.slider.setTooltip ("Ceiling Aim: lateral ↔ overhead. ER only.");
 
     addAndMakeVisible (planPanel_);
-    // H: official default keeps Plan / Elevation / wall-β / scatter reachable.
-    // Listening-debug knobs hide that canvas. DSP does not read this flag.
+    planPanel_.setVisible (fr::kProductPlanUi);
 
 #if FRR_LISTENING_DEBUG_UI
-    planPanel_.setVisible (false);
     srcZ_.slider.setVisible (false);
     srcZ_.title.setVisible (false);
     lisZ_.slider.setVisible (false);
@@ -246,6 +247,14 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
     addAndMakeVisible (ceilBox_);
     setupSizeMenu();
 #else
+    scatter_.slider.setVisible (false);
+    scatter_.title.setVisible (false);
+    focus_.slider.setVisible (false);
+    focus_.title.setVisible (false);
+    aim_.slider.setVisible (false);
+    aim_.title.setVisible (false);
+    srcZ_.setup (proc_, IDs::srcZ, "Src Z", look_, false);
+    lisZ_.setup (proc_, IDs::lisZ, "Lis Z", look_, true);
     roomW_.slider.setVisible (false);
     roomW_.title.setVisible (false);
     roomD_.slider.setVisible (false);
@@ -369,7 +378,12 @@ void FullReflectionReverbEditor::resized()
 
     place (order_,  { 30,  86, 148, 100 });
     place (beta_,   { 30, 186, 148, 100 });
+#if FRR_LISTENING_DEBUG_UI
+    place (scatter_, { 30, 286, 148, 100 });
     randomize_.setBounds (30, 394, 148, 28);
+#else
+    randomize_.setBounds (30, 394, 148, 28);
+#endif
 
 #if FRR_LISTENING_DEBUG_UI
     shapeLab_.setBounds (220, 86, 48, 22);
@@ -402,7 +416,13 @@ void FullReflectionReverbEditor::resized()
     place (hfDamp_,   { 934, 186, 140, 100 });
     place (outGain_,  { 934, 286, 140, 100 });
 
+#if FRR_LISTENING_DEBUG_UI
+    place (focus_,      { 32,  496, 120, 128 });
+    place (aim_,        { 160, 496, 120, 128 });
     place (dryWet_,     { 300, 496, 128, 128 });
+#else
+    place (dryWet_,     { 300, 496, 128, 128 });
+#endif
     place (rt60_,       { 438, 496, 128, 128 });
     place (mix_,        { 576, 496, 128, 128 });
     place (lateWidth_,  { 714, 496, 128, 128 });

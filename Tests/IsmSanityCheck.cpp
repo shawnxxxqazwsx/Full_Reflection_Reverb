@@ -2324,15 +2324,15 @@ int main()
                     && ismSnap.publishedFadeSeconds() >= 0.0175f,
                     "audio thread reads inject / last-order / fade from the commit snapshot");
 
-        // H: product Plan UI (debug OFF). DSP checksum identical across two renders.
-        expectTrue (fr::kProductPlanUi && ! fr::kListeningDebugUi && ! fr::kDevDebugUi,
-                    "official build: Plan/Elevation/wall-β/scatter on; listening+dev debug OFF");
-        expectTrue (fr::isProductControlId ("scatter") && fr::isProductControlId ("wallBetaCeil")
-                    && fr::isProductControlId ("planShape"),
-                    "scatter / per-wall β / Plan IDs stay product-visible");
-        expectTrue (fr::isDebugOnlyControlId ("ceilingFocus") && fr::isDebugOnlyControlId ("fdnInject")
-                    && ! fr::isProductControlId ("ceilingFocus"),
-                    "Focus / EDC-adjacent host IDs stay debug-only");
+        // H: ship is knobs-only (Plan compiled, hidden). DSP checksum identical.
+        expectTrue (fr::kListeningDebugUi && ! fr::kProductPlanUi && ! fr::kDevDebugUi,
+                    "official ship: knobs-only; Plan hidden; listening ON; dev OFF");
+        expectTrue (fr::isProductControlId ("scatter") && fr::isProductControlId ("wallBeta")
+                    && fr::isProductControlId ("planShape") && fr::isProductControlId ("ceilingFocus"),
+                    "scatter / Shape / Focus IDs stay bound on the knobs-only editor");
+        expectTrue (fr::isDebugOnlyControlId ("fdnInject") && fr::isDebugOnlyControlId ("airAbsorption")
+                    && ! fr::isProductControlId ("fdnInject"),
+                    "FDN inject / air / materials stay host-only");
         bool overlap = false;
         for (int i = 0; i < fr::kNumDebugOnlyControls; ++i)
             if (fr::isProductControlId (fr::kDebugOnlyControlIds[i]))

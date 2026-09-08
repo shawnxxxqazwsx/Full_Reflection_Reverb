@@ -52,15 +52,16 @@ private:
     FullReflectionReverbProcessor& proc_;
     Look look_;
 
-    Knob order_, beta_, roomW_, roomD_, roomH_;
+    Knob order_, beta_, scatter_, focus_, aim_;
+    Knob roomW_, roomD_, roomH_;
     Knob srcX_, srcY_, srcZKnob_;
     Knob lisX_, lisY_, lisZKnob_;
     Knob preDelay_, hfDamp_, outGain_;
     Knob dryWet_, rt60_, mix_, lateWidth_, modulation_;
     Meter srcZ_, lisZ_;
 
-    // Product Plan / Elevation / wall-β (H). Always constructed so v7e stays
-    // compiled. Hidden only when FRR_LISTENING_DEBUG_UI is ON. Official default OFF.
+    // v7e Plan / Elevation always constructed so the path stays compiled.
+    // Ship (FRR_LISTENING_DEBUG_UI ON): hidden. OFF restores the canvas.
     // DSP does not read this flag — UI show/hide cannot change a render checksum.
     RoomPlanPanel planPanel_;
     juce::ComboBox shapeBox_, sizeBox_, ceilBox_;

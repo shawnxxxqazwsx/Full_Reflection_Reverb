@@ -1,16 +1,18 @@
 #pragma once
 
-// Product Plan / Elevation / wall-β / scatter is the official editor
-// (FRR_LISTENING_DEBUG_UI OFF). Listening-debug knobs replace the Plan canvas
-// when ON. Dev debug (path counts, EDC dump, Focus metadata) is a separate
-// compile flag. DSP never reads either flag — same preset checksum must match
+// Temporary ship: knobs-only listening editor (FRR_LISTENING_DEBUG_UI ON).
+// Plan / Elevation stays compiled (RoomPlanPanel always constructed) and
+// returns when the flag is OFF. Flag meaning is unchanged from H5:
+//   ON  = knobs, Plan hidden
+//   OFF = Plan / Elevation / per-wall β
+// Dev debug (path counts, EDC dump) is a separate flag, still OFF.
+// DSP never reads either flag — same preset checksum must match
 // with Plan shown or hidden.
-// Official / macos-build default: both OFF (H5).
-//   cmake ... -DFRR_LISTENING_DEBUG_UI=ON
+//   cmake ... -DFRR_LISTENING_DEBUG_UI=OFF   # bring Plan back
 //   cmake ... -DFRR_DEV_DEBUG_UI=ON
 
 #ifndef FRR_LISTENING_DEBUG_UI
-#define FRR_LISTENING_DEBUG_UI 0
+#define FRR_LISTENING_DEBUG_UI 1
 #endif
 
 #ifndef FRR_DEV_DEBUG_UI

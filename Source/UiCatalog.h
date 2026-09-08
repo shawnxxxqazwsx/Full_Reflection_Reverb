@@ -7,7 +7,8 @@
 
 namespace fr {
 
-/** Official editor (FRR_LISTENING_DEBUG_UI=OFF): Plan / Elevation / wall-β / scatter. */
+/** Ship knobs-only (FRR_LISTENING_DEBUG_UI ON). Plan IDs stay listed so
+    -DFRR_LISTENING_DEBUG_UI=OFF can restore the canvas without renaming. */
 inline constexpr const char* kProductControlIds[] = {
     "roomWidth", "roomDepth", "roomHeight",
     "srcX", "srcY", "srcZ", "lisX", "lisY", "lisZ",
@@ -18,12 +19,11 @@ inline constexpr const char* kProductControlIds[] = {
     "hfDamping", "modulation", "lateWidth",
     "randomizeIsm", "bypass", "outputGain",
     "planShape", "ceilingType",
-    "scatter"
+    "scatter", "ceilingFocus", "ceilingAim"
 };
 
-/** Host / compile-flag debug — not default product chrome. */
+/** Host-only — no main-window control on the knobs-only ship. */
 inline constexpr const char* kDebugOnlyControlIds[] = {
-    "ceilingFocus", "ceilingAim",
     "fdnInject", "binauralMonitor",
     "t60Lo", "t60Hi",
     "matL", "matR", "matF", "matB", "matFloor", "matCeil",
