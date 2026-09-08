@@ -5,6 +5,7 @@
 - **M11 / Scheme I:** HOA/FOA late is a MIMO FDN (ACN/SN3D encode → 16 Hadamard lines → decode). All current-order input channels feed the tank; W-only eat is gone. Early ISM remains a point source from W, then all early ACN fade into the MIMO send (D3 handoff). Stereo / 9.1.6 / Auro keep the mono-in surround path. VST3 cap 3OA.
 
 - **E2:** Flat / Barrel / Dome / Wide Barrel affect ISM Z lattice + mild FDN colour. Does not raise `airAbsorption`; colour fades when user HF / room extra is already dark
+- **C:** Barron-style early efficiency constrains barrel/dome stacked gain: overhead arrivals are reduced vs lateral. ER-only — FDN colour is not a concave-mirror. Coordinates with wall β / airAbsorption / D4 (does not raise them)
 - **E3:** Vineyard / L-Shape / Polygon use piecewise wall-image ER (8-pt wrap / 6-pt L / 8-gon). Shoe-box / corridor stay exact
 - **B:** Polygon visibility uses Borish first-hit occlusion; last hop cannot cut a notch. Outside-plan clamp prefers the nearest alcove wall (not the room centre). L-arm / polygon rim ER are distinguishable without clamp-only. Shoe-box / corridor stay exact
 - **E1:** HOA2 (`ambisonic(2)`, 9 ch) and HOA3 (`ambisonic(3)`, 16 ch) ACN/SN3D. FOA / stereo / 9.1.6 / Auro unchanged

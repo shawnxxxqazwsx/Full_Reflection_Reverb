@@ -84,6 +84,9 @@ void fillTapFromImage (IsmTap& tap, const IsmConfig& cfg,
         tap.dirY = dy / dn;
         tap.dirZ = dz / dn;
     }
+    const float see = ceilingEarlyEfficiency (cfg.ceilingType, tap.dirX, tap.dirY, tap.dirZ);
+    tap.gainL *= see;
+    tap.gainR *= see;
 }
 
 } // namespace

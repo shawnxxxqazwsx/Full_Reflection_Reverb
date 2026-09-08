@@ -1508,6 +1508,13 @@ int main()
         expectTrue (fr::ceilingFdnColor (fr::CeilingType::flat) == 0.0f
                     && fr::ceilingFdnColor (fr::CeilingType::dome) > fr::ceilingFdnColor (fr::CeilingType::barrel),
                     "FDN ceiling colour is 0 on flat and strongest on dome");
+        expectTrue (std::abs (fr::ceilingEarlyEfficiency (fr::CeilingType::flat, 0.f, 0.f, 1.f) - 1.0f) < 1.0e-6f,
+                    "flat SEE leaves overhead gain unchanged");
+        const float seeDomeUp = fr::ceilingEarlyEfficiency (fr::CeilingType::dome, 0.f, 0.f, 1.f);
+        const float seeBarUp  = fr::ceilingEarlyEfficiency (fr::CeilingType::barrel, 0.f, 0.f, 1.f);
+        const float seeDomeLat = fr::ceilingEarlyEfficiency (fr::CeilingType::dome, 1.f, 0.f, 0.f);
+        expectTrue (seeDomeUp < seeBarUp && seeBarUp < 1.0f && seeDomeUp < seeDomeLat,
+                    "SEE constrains dome overhead more than barrel or lateral");
 
         fr::IsmConfig flat = cfg;
         flat.includeDirect = false;
@@ -1547,6 +1554,32 @@ int main()
         expectTrue (f.count > 4 && d.count > 4 && b.count > 4, "vault ISM still builds taps");
         expectTrue (meanD > meanF + 0.00015f || eD < 0.97f * eF,
                     "dome ceiling ER is later and/or weaker than flat");
+
+        // C: Barron SEE — overhead energy drops more than lateral vs flat (not stacked FDN).
+        auto splitOH = [] (const fr::IsmBuildResult& r, float& eOver, float& eLat)
+        {
+            eOver = 0.f;
+            eLat = 0.f;
+            for (int i = 0; i < r.count; ++i)
+            {
+                const auto& tap = r.taps[(size_t) i];
+                const float e = tap.gainL * tap.gainL + tap.gainR * tap.gainR;
+                if (std::abs (tap.dirZ) > 0.55f)
+                    eOver += e;
+                else if (std::abs (tap.dirX) > 0.45f && std::abs (tap.dirZ) < 0.40f)
+                    eLat += e;
+            }
+        };
+        float oF = 0, lF = 0, oD = 0, lD = 0;
+        splitOH (f, oF, lF);
+        splitOH (d, oD, lD);
+        const float rOver = oF > 1.0e-12f ? oD / oF : 1.f;
+        const float rLat  = lF > 1.0e-12f ? lD / lF : 1.f;
+        std::printf ("  ceiling SEE  overhead ratio=%.3f  lateral ratio=%.3f\n", rOver, rLat);
+        expectTrue (oF > 0.f && lF > 0.f && rOver < rLat + 0.02f && rOver < 0.92f,
+                    "dome SEE cuts overhead more than lateral vs flat");
+        expectTrue (fr::ceilingFdnColor (fr::CeilingType::dome) <= 0.080f + 1.0e-6f,
+                    "SEE does not raise FDN vault colour (no concave-mirror tank)");
 
         fr::IsmConfig st = flat;
         st.ceilingType = fr::CeilingType::dome;

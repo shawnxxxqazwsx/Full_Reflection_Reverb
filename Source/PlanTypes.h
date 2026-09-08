@@ -141,6 +141,26 @@ inline float ceilingScatter (CeilingType t) noexcept
     }
 }
 
+/** Barron-style early efficiency: overhead arrivals are less useful than
+    lateral ones. Constrains stacked vault gain (scatter × 1/r × makeup).
+    Flat returns 1. Does not change airAbsorption or FDN geometry. */
+inline float ceilingEarlyEfficiency (CeilingType t, float dirX, float dirY, float dirZ) noexcept
+{
+    (void) dirY;
+    float vault = 0.0f;
+    switch (t)
+    {
+        case CeilingType::barrel:     vault = 0.22f; break;
+        case CeilingType::wideBarrel: vault = 0.14f; break;
+        case CeilingType::dome:       vault = 0.34f; break;
+        default:                      return 1.0f;
+    }
+    const float elev2 = dirZ * dirZ;
+    const float lat2  = dirX * dirX;
+    const float s = 1.0f - vault * elev2 * (1.0f - 0.35f * lat2);
+    return s < 0.45f ? 0.45f : (s > 1.0f ? 1.0f : s);
+}
+
 /** Mild FDN HF add (0–0.08). Combined with D4 so user HF / large rooms do not double-muffle. */
 inline float ceilingFdnColor (CeilingType t) noexcept
 {
@@ -158,11 +178,11 @@ inline const char* ceilingHonestyTooltip (CeilingType t) noexcept
     switch (t)
     {
         case CeilingType::barrel:
-            return "Barrel vault — ceiling images use a taller Z lattice + light scatter (approx).";
+            return "Barrel vault — taller Z lattice + light scatter; overhead ER is SEE-constrained (approx).";
         case CeilingType::wideBarrel:
-            return "Wide barrel — shallower vault than Barrel; ceiling images stretch less.";
+            return "Wide barrel — shallower vault than Barrel; ceiling images stretch less; mild SEE.";
         case CeilingType::dome:
-            return "Dome — tallest vault + most ceiling scatter (approx, not a spherical mesh).";
+            return "Dome — tallest vault + most ceiling scatter; overhead ER is SEE-constrained (not a spherical mesh).";
         case CeilingType::flat:
         default:
             return "Flat — exact shoe-box ceiling / floor image lattice.";
