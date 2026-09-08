@@ -823,6 +823,16 @@ int main()
                 ++live;
         }
         expectTrue (lateSum > 0.0f && live >= 8, "FDN surround decode lights most of the 16 speakers");
+
+        const auto itu = fr::layoutFor (fr::ImmersiveLayout::itu916);
+        expectTrue (itu.kind == fr::ImmersiveLayout::itu916 && itu.count == 16,
+                    "ITU 9.1.6 is a distinct 16-slot layout");
+        expectTrue (itu.lfeIndex == 3, "ITU 9.1.6 keeps LFE at index 3");
+        expectTrue (std::abs (itu.spk[8].azDeg - 15.0f) < 0.5f
+                    && std::abs (itu.spk[6].azDeg - 110.0f) < 0.5f,
+                    "ITU bed uses Lc/Ls angles, not Atmos wide/rear");
+        expectTrue (std::abs (fr::makeAtmos916().spk[8].azDeg - 60.0f) < 0.5f,
+                    "Atmos 9.1.6 wides stay at ±60°");
     }
 
     // Auro-3D 13.1 smoke. Stereo process() is still the default path.

@@ -112,6 +112,39 @@ inline SpeakerLayout makeAtmos916() noexcept
     return L;
 }
 
+/** ITU 9.1.6 bed + height, matching JUCE create9point1point6ITU() types.
+    Same 16-slot role order as Atmos so fillFdnDecode916 stays shared:
+    L R C LFE Lss Rss Lsr Rsr Lw Rw Tfl Tfr Tsl Tsr Trl Trr.
+    ITU has leftSurround / leftCentre instead of rear / wide — host map falls back. */
+inline SpeakerLayout makeItu916() noexcept
+{
+    SpeakerLayout L;
+    L.kind = ImmersiveLayout::itu916;
+    const SpeakerDef defs[] = {
+        { SpkRole::L,    30.0f,  0.0f, false },
+        { SpkRole::R,   -30.0f,  0.0f, false },
+        { SpkRole::C,     0.0f,  0.0f, false },
+        { SpkRole::LFE,   0.0f,  0.0f, true  },
+        { SpkRole::Lss,  90.0f,  0.0f, false },
+        { SpkRole::Rss, -90.0f,  0.0f, false },
+        { SpkRole::Lsr, 110.0f,  0.0f, false }, // ITU leftSurround (not Atmos rear)
+        { SpkRole::Rsr,-110.0f,  0.0f, false },
+        { SpkRole::Lw,   15.0f,  0.0f, false }, // ITU leftCentre
+        { SpkRole::Rw,  -15.0f,  0.0f, false },
+        { SpkRole::Tfl,  45.0f, 45.0f, false },
+        { SpkRole::Tfr, -45.0f, 45.0f, false },
+        { SpkRole::Tsl,  90.0f, 45.0f, false },
+        { SpkRole::Tsr, -90.0f, 45.0f, false },
+        { SpkRole::Trl, 135.0f, 45.0f, false },
+        { SpkRole::Trr,-135.0f, 45.0f, false }
+    };
+    L.count = (int) (sizeof (defs) / sizeof (defs[0]));
+    for (int i = 0; i < L.count; ++i)
+        L.spk[i] = defs[i];
+    finalizeLayout (L);
+    return L;
+}
+
 /** Auro-3D 13.1: 7.1 bed + HL/HR/HLs/HRs/HC + VOG. Height layer at 30°, VOG at 90°. */
 inline SpeakerLayout makeAuro131() noexcept
 {
@@ -144,9 +177,9 @@ inline SpeakerLayout layoutFor (ImmersiveLayout kind) noexcept
 {
     switch (kind)
     {
-        case ImmersiveLayout::atmos916:
-        case ImmersiveLayout::itu916:  return makeAtmos916();
-        case ImmersiveLayout::auro131: return makeAuro131();
+        case ImmersiveLayout::atmos916: return makeAtmos916();
+        case ImmersiveLayout::itu916:   return makeItu916();
+        case ImmersiveLayout::auro131:  return makeAuro131();
         case ImmersiveLayout::foa:
         case ImmersiveLayout::stereo:
         default:                       return {};

@@ -314,6 +314,10 @@ namespace
                     idx = channelIndexOf (set, CT::leftSurround);
                 else if (layout.spk[i].role == fr::SpkRole::Rss)
                     idx = channelIndexOf (set, CT::rightSurround);
+                else if (layout.spk[i].role == fr::SpkRole::Lsr)
+                    idx = channelIndexOf (set, CT::leftSurround);
+                else if (layout.spk[i].role == fr::SpkRole::Rsr)
+                    idx = channelIndexOf (set, CT::rightSurround);
                 else if (layout.spk[i].role == fr::SpkRole::Lw)
                     idx = channelIndexOf (set, CT::leftCentre);
                 else if (layout.spk[i].role == fr::SpkRole::Rw)
@@ -363,7 +367,9 @@ namespace
 
     fr::ImmersiveLayout immersiveOf (const juce::AudioChannelSet& out)
     {
-        if (isNineOneSix (out))
+        if (out == juce::AudioChannelSet::create9point1point6ITU())
+            return fr::ImmersiveLayout::itu916;
+        if (out == juce::AudioChannelSet::create9point1point6() || isNineOneSix (out))
             return fr::ImmersiveLayout::atmos916;
         if (isAuro131 (out))
             return fr::ImmersiveLayout::auro131;
