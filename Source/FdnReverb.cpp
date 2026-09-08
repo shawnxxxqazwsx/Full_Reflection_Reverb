@@ -119,6 +119,7 @@ void FdnReverb::setConfig (const FdnConfig& cfg) noexcept
     cfg_.roomMean = clampf (cfg.roomMean, 1.5f, 24.0f);
     cfg_.modulation = clampf (cfg.modulation, 0.0f, 1.0f);
     cfg_.lateWidth = clampf (cfg.lateWidth, 0.50f, 1.60f);
+    cfg_.ceilingColor = clampf (cfg.ceilingColor, 0.0f, 0.12f);
     // Lengths stay put here so RT60/HF/predelay can update on the audio thread.
     updateGains();
 }
@@ -146,7 +147,13 @@ void FdnReverb::updateGains() noexcept
     // fades that extra out so airAbsorption + HF do not double-muffle.
     const float extra = clampf (0.20f * std::log10 (std::max (cfg_.roomMean, 4.333f) / 4.333f),
                                 0.0f, 0.26f);
-    const float hf = clampf (cfg_.hfDamping + extra * (1.0f - 0.65f * cfg_.hfDamping), 0.0f, 1.0f);
+    // Vault colour is extra scatter, not more airAbsorption. It fades when the
+    // user HF slider or D4 room extra is already dark.
+    const float ceilExtra = cfg_.ceilingColor
+                            * (1.0f - 0.70f * cfg_.hfDamping)
+                            * (1.0f - 0.55f * extra / 0.26f);
+    const float hf = clampf (cfg_.hfDamping + extra * (1.0f - 0.65f * cfg_.hfDamping) + ceilExtra,
+                             0.0f, 1.0f);
     const float lp = clampf (0.80f * hf, 0.0f, 0.92f);
 
     for (int i = 0; i < kLines; ++i)

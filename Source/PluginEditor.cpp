@@ -229,14 +229,19 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
 
     shapeLab_.setText ("Shape", juce::dontSendNotification);
     sizeLab_.setText ("Size", juce::dontSendNotification);
+    ceilLab_.setText ("Ceiling", juce::dontSendNotification);
     shapeLab_.setJustificationType (juce::Justification::centredLeft);
     sizeLab_.setJustificationType (juce::Justification::centredLeft);
+    ceilLab_.setJustificationType (juce::Justification::centredLeft);
     shapeLab_.setLookAndFeel (&look_);
     sizeLab_.setLookAndFeel (&look_);
+    ceilLab_.setLookAndFeel (&look_);
     addAndMakeVisible (shapeLab_);
     addAndMakeVisible (sizeLab_);
+    addAndMakeVisible (ceilLab_);
     addAndMakeVisible (shapeBox_);
     addAndMakeVisible (sizeBox_);
+    addAndMakeVisible (ceilBox_);
     setupSizeMenu();
 #else
     roomW_.slider.setVisible (false);
@@ -257,8 +262,10 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
     lisZKnob_.title.setVisible (false);
     shapeBox_.setVisible (false);
     sizeBox_.setVisible (false);
+    ceilBox_.setVisible (false);
     shapeLab_.setVisible (false);
     sizeLab_.setVisible (false);
+    ceilLab_.setVisible (false);
     addAndMakeVisible (srcZ_.slider);
     addAndMakeVisible (srcZ_.title);
     addAndMakeVisible (lisZ_.slider);
@@ -287,6 +294,15 @@ void FullReflectionReverbEditor::setupSizeMenu()
         shapeBox_.addItem (fr::kPlanShapeLabels[i], i + 1);
     shapeAt_ = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
         proc_.apvts, IDs::planShape, shapeBox_);
+
+    ceilBox_.setLookAndFeel (&look_);
+    ceilBox_.setJustificationType (juce::Justification::centredLeft);
+    ceilBox_.clear (juce::dontSendNotification);
+    for (int i = 0; i < fr::kNumCeilingTypes; ++i)
+        ceilBox_.addItem (fr::kCeilingTypeLabels[i], i + 1);
+    ceilAt_ = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        proc_.apvts, IDs::ceilingType, ceilBox_);
+    ceilBox_.setTooltip (fr::ceilingHonestyTooltip (fr::CeilingType::flat));
 
     sizeBox_.clear (juce::dontSendNotification);
     sizeBox_.setTextWhenNothingSelected ("Size");
@@ -354,10 +370,12 @@ void FullReflectionReverbEditor::resized()
     randomize_.setBounds (30, 394, 148, 28);
 
 #if FRR_LISTENING_DEBUG_UI
-    shapeLab_.setBounds (220, 86, 52, 22);
-    shapeBox_.setBounds (274, 86, 200, 22);
-    sizeLab_.setBounds  (490, 86, 44, 22);
-    sizeBox_.setBounds  (536, 86, 220, 22);
+    shapeLab_.setBounds (220, 86, 48, 22);
+    shapeBox_.setBounds (268, 86, 148, 22);
+    sizeLab_.setBounds  (428, 86, 36, 22);
+    sizeBox_.setBounds  (464, 86, 168, 22);
+    ceilLab_.setBounds  (644, 86, 56, 22);
+    ceilBox_.setBounds  (700, 86, 148, 22);
 
     const int cellW = 220, cellH = 100, x0 = 220, y0 = 122, gap = 10;
     place (roomW_,    { x0,                 y0,            cellW, cellH });

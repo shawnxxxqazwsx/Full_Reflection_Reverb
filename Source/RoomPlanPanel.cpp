@@ -27,7 +27,7 @@ RoomPlanPanel::RoomPlanPanel (FullReflectionReverbProcessor& p)
     for (int i = 0; i < fr::kNumCeilingTypes; ++i)
         ceilBox_.addItem (fr::kCeilingTypeLabels[i], i + 1);
     styleBox (ceilBox_);
-    ceilBox_.setTooltip (fr::kCeilingHonestyTooltip);
+    ceilBox_.setTooltip (fr::ceilingHonestyTooltip (fr::CeilingType::flat));
 
     wallAdv_.setToggleState (true, juce::dontSendNotification);
     wallAdv_.setTooltip ("Face trims around 0.98. Global Wall Beta still scales all six.");
@@ -106,7 +106,7 @@ int RoomPlanPanel::currentCeilingIndex() const
 void RoomPlanPanel::refreshHonestyTooltips()
 {
     shapeBox_.setTooltip (fr::planHonestyTooltip ((fr::PlanShape) currentShapeIndex()));
-    ceilBox_.setTooltip (fr::kCeilingHonestyTooltip);
+    ceilBox_.setTooltip (fr::ceilingHonestyTooltip ((fr::CeilingType) currentCeilingIndex()));
 }
 
 void RoomPlanPanel::applySizeMenu (int comboId)

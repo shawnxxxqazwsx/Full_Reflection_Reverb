@@ -1123,6 +1123,77 @@ int main()
         expectTrue (sE > 0.0f, "stereo process() still has early energy after FOA tables");
     }
 
+    // E2: vaulted ceiling DSP. Flat keeps Allen–Berkley Z; dome/barrel stretch + scatter.
+    {
+        expectTrue (std::abs (fr::ceilingEffectiveLz (fr::CeilingType::flat, 3.0f) - 3.0f) < 1.0e-6f,
+                    "flat ceiling keeps the shoe-box Lz");
+        expectTrue (fr::ceilingApexRise (fr::CeilingType::dome, 3.0f)
+                    > fr::ceilingApexRise (fr::CeilingType::barrel, 3.0f)
+                    && fr::ceilingEffectiveLz (fr::CeilingType::barrel, 3.0f) > 3.0f
+                    && fr::ceilingEffectiveLz (fr::CeilingType::dome, 3.0f) > 3.0f,
+                    "dome apex is taller than barrel; both vaults raise effective Lz");
+        expectTrue (fr::ceilingScatter (fr::CeilingType::dome) < fr::ceilingScatter (fr::CeilingType::barrel)
+                    && fr::ceilingScatter (fr::CeilingType::flat) == 1.0f,
+                    "dome scatters more than barrel; flat scatter is 1");
+        expectTrue (fr::ceilingFdnColor (fr::CeilingType::flat) == 0.0f
+                    && fr::ceilingFdnColor (fr::CeilingType::dome) > fr::ceilingFdnColor (fr::CeilingType::barrel),
+                    "FDN ceiling colour is 0 on flat and strongest on dome");
+
+        fr::IsmConfig flat = cfg;
+        flat.includeDirect = false;
+        flat.randomize = false;
+        flat.airAbsorption = 0.0f;
+        flat.applyMakeup = false;
+        flat.ceilingType = fr::CeilingType::flat;
+        const auto f = fr::ImageSourceEngine::buildTaps (flat);
+
+        fr::IsmConfig dome = flat;
+        dome.ceilingType = fr::CeilingType::dome;
+        const auto d = fr::ImageSourceEngine::buildTaps (dome);
+
+        fr::IsmConfig barrel = flat;
+        barrel.ceilingType = fr::CeilingType::barrel;
+        const auto b = fr::ImageSourceEngine::buildTaps (barrel);
+
+        float eF = 0, eD = 0, tF = 0, tD = 0;
+        for (int i = 0; i < f.count; ++i)
+        {
+            const float e = f.taps[(size_t) i].gainL * f.taps[(size_t) i].gainL
+                          + f.taps[(size_t) i].gainR * f.taps[(size_t) i].gainR;
+            eF += e;
+            tF += e * f.taps[(size_t) i].delaySeconds;
+        }
+        for (int i = 0; i < d.count; ++i)
+        {
+            const float e = d.taps[(size_t) i].gainL * d.taps[(size_t) i].gainL
+                          + d.taps[(size_t) i].gainR * d.taps[(size_t) i].gainR;
+            eD += e;
+            tD += e * d.taps[(size_t) i].delaySeconds;
+        }
+        const float meanF = eF > 1.0e-12f ? tF / eF : 0.f;
+        const float meanD = eD > 1.0e-12f ? tD / eD : 0.f;
+        std::printf ("  ceiling ER  flat mean=%.3f ms  dome mean=%.3f ms  Eflat=%.3e  Edome=%.3e\n",
+                     meanF * 1000.f, meanD * 1000.f, eF, eD);
+        expectTrue (f.count > 4 && d.count > 4 && b.count > 4, "vault ISM still builds taps");
+        expectTrue (meanD > meanF + 0.00015f || eD < 0.97f * eF,
+                    "dome ceiling ER is later and/or weaker than flat");
+
+        fr::IsmConfig st = flat;
+        st.ceilingType = fr::CeilingType::dome;
+        st.immersive = fr::ImmersiveLayout::stereo;
+        const auto stB = fr::ImageSourceEngine::buildTaps (st);
+        fr::ImageSourceEngine ism;
+        ism.prepare (48000.0, 1.0f);
+        ism.publish (stB);
+        std::vector<float> eL (512, 0.f), eR (512, 0.f), xin (512, 0.f);
+        xin[0] = 1.0f;
+        ism.process (xin.data(), eL.data(), eR.data(), 512);
+        float sE = 0.f;
+        for (int i = 0; i < 512; ++i)
+            sE += eL[(size_t) i] * eL[(size_t) i] + eR[(size_t) i] * eR[(size_t) i];
+        expectTrue (sE > 0.0f, "stereo process() still has early energy under a dome");
+    }
+
     // Geometry Phase 2: fan / ellipse / horseshoe warp ER; shoe-box path stays exact.
     {
         fr::IsmConfig base = cfg;

@@ -38,7 +38,7 @@ namespace IDs
     inline constexpr const char* bypass        = "bypass";
     inline constexpr const char* outputGain    = "outputGain";
     // planShape is geometry-dirty (Fan / Ellipse / Horseshoe piecewise wall ISM).
-    // ceilingType stays drawing-only — do not add it to the dirty list.
+    // ceilingType is geometry-dirty (vault Z lattice + scatter) and also late (FDN colour).
     inline constexpr const char* planShape     = "planShape";
     inline constexpr const char* ceilingType   = "ceilingType";
 }

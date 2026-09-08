@@ -115,6 +115,9 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     cfg.src = clampInside (cfg.src, cfg.lx, cfg.ly, cfg.lz, margin);
     cfg.lis = clampInside (cfg.lis, cfg.lx, cfg.ly, cfg.lz, margin);
 
+    const float lzUse = ceilingEffectiveLz (cfg.ceilingType, cfg.lz);
+    const float ceilScat = ceilingScatter (cfg.ceilingType);
+
     const float halfEar = 0.5f * clampf (cfg.earSeparation, 0.0f, 0.40f);
     float earLx = clampf (cfg.lis.x - halfEar, margin, cfg.lx - margin);
     float earRx = clampf (cfg.lis.x + halfEar, margin, cfg.lx - margin);
@@ -164,7 +167,7 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
 
                         float ix = im.x;
                         float iy = im.y;
-                        float iz = (1 - 2 * r) * cfg.src.z + 2.0f * (float) n * cfg.lz;
+                        float iz = (1 - 2 * r) * cfg.src.z + 2.0f * (float) n * lzUse;
                         if (cfg.randomize)
                         {
                             const uint32_t h = hash6 (im.order, im.hits[0], im.hits[1],
@@ -180,7 +183,8 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                           * std::pow (cfg.wallBeta[(int) WallFace::Front],  (float) im.hits[2])
                           * std::pow (cfg.wallBeta[(int) WallFace::Back],   (float) im.hits[3])
                           * std::pow (cfg.wallBeta[(int) WallFace::Floor],  (float) hitsZ0)
-                          * std::pow (cfg.wallBeta[(int) WallFace::Ceiling],(float) hitsZH);
+                          * std::pow (cfg.wallBeta[(int) WallFace::Ceiling], (float) hitsZH)
+                          * std::pow (ceilScat, (float) hitsZH);
 
                         IsmTap tap;
                         fillTapFromImage (tap, cfg, ix, iy, iz, earLx, earRx,
@@ -220,7 +224,7 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
 
                             float ix = (1 - 2 * p) * cfg.src.x + 2.0f * (float) l * cfg.lx;
                             float iy = (1 - 2 * q) * cfg.src.y + 2.0f * (float) m * cfg.ly;
-                            float iz = (1 - 2 * r) * cfg.src.z + 2.0f * (float) n * cfg.lz;
+                            float iz = (1 - 2 * r) * cfg.src.z + 2.0f * (float) n * lzUse;
 
                             // De Sena RIM: jitter image *position* by ~0.08 m once per geometry.
                             if (cfg.randomize)
@@ -241,7 +245,8 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                                                  * std::pow (cfg.wallBeta[(int) WallFace::Front],    (float) hitsY0)
                                                  * std::pow (cfg.wallBeta[(int) WallFace::Back],     (float) hitsYW)
                                                  * std::pow (cfg.wallBeta[(int) WallFace::Floor],    (float) hitsZ0)
-                                                 * std::pow (cfg.wallBeta[(int) WallFace::Ceiling],  (float) hitsZH);
+                                                 * std::pow (cfg.wallBeta[(int) WallFace::Ceiling],  (float) hitsZH)
+                                                 * std::pow (ceilScat, (float) hitsZH);
 
                             IsmTap tap;
                             fillTapFromImage (tap, cfg, ix, iy, iz, earLx, earRx,

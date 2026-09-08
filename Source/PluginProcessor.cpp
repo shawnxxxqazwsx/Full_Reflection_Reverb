@@ -12,7 +12,7 @@ namespace
         IDs::ismOrder, IDs::wallBeta, IDs::randomizeIsm,
         IDs::wallBetaL, IDs::wallBetaR, IDs::wallBetaF, IDs::wallBetaB,
         IDs::wallBetaFloor, IDs::wallBetaCeil, IDs::airAbsorption,
-        IDs::planShape
+        IDs::planShape, IDs::ceilingType
     };
 
     constexpr const char* kLateIds[] = {
@@ -89,6 +89,8 @@ fr::IsmConfig FullReflectionReverbProcessor::currentIsmConfig() const
     c.immersive = immersiveKind_;
     c.planShape = (fr::PlanShape) juce::jlimit (0, fr::kNumPlanShapes - 1,
                                                juce::roundToInt (readParam (IDs::planShape)));
+    c.ceilingType = (fr::CeilingType) juce::jlimit (0, fr::kNumCeilingTypes - 1,
+                                                   juce::roundToInt (readParam (IDs::ceilingType)));
     return c;
 }
 
@@ -104,6 +106,8 @@ fr::FdnConfig FullReflectionReverbProcessor::currentFdnConfig (float handoffSec,
     c.handoffSeconds = handoffSec;
     c.handoffGain = handoffGain;
     c.roomMean = (readParam (IDs::roomWidth) + readParam (IDs::roomDepth) + readParam (IDs::roomHeight)) / 3.0f;
+    c.ceilingColor = fr::ceilingFdnColor ((fr::CeilingType) juce::jlimit (
+        0, fr::kNumCeilingTypes - 1, juce::roundToInt (readParam (IDs::ceilingType))));
     return c;
 }
 

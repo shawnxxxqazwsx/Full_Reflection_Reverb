@@ -4,7 +4,7 @@ ElevationComponent::ElevationComponent (FullReflectionReverbProcessor& p)
     : proc_ (p)
 {
     setRepaintsOnMouseActivity (true);
-    setTooltip (fr::kCeilingHonestyTooltip);
+    setTooltip (fr::ceilingHonestyTooltip (fr::CeilingType::flat));
     listened_.addArray ({
         IDs::roomWidth, IDs::roomHeight, IDs::ceilingType,
         IDs::srcX, IDs::srcZ, IDs::lisX, IDs::lisZ
@@ -146,7 +146,8 @@ void ElevationComponent::paint (juce::Graphics& g)
 
 juce::String ElevationComponent::getTooltip()
 {
-    return fr::kCeilingHonestyTooltip;
+    return fr::ceilingHonestyTooltip ((fr::CeilingType) juce::jlimit (
+        0, fr::kNumCeilingTypes - 1, juce::roundToInt (read (IDs::ceilingType))));
 }
 
 void ElevationComponent::mouseDown (const juce::MouseEvent& e)
