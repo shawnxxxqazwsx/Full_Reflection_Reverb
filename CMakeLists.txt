@@ -14,6 +14,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(FULLREFLECTION_BUILD_TESTS "Build console ISM/FDN sanity checks" ON)
 option(FULLREFLECTION_BUILD_PLUGIN "Fetch JUCE and build VST3/AU/Standalone" ON)
+option(FRR_LISTENING_DEBUG_UI "Temporary knob panel; set OFF to restore v7e Plan" ON)
 
 set(FR_DSP_SOURCES
     Source/ImageSourceEngine.cpp
@@ -100,6 +101,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
             Source/ImageSourceEngine.h
             Source/FdnReverb.h
             Source/DspCommon.h
+            Source/UiMode.h
     )
 
     target_include_directories(FullReflectionReverb PRIVATE Source)
@@ -110,6 +112,8 @@ if(FULLREFLECTION_BUILD_PLUGIN)
             JUCE_USE_CURL=0
             JUCE_VST3_CAN_REPLACE_VST2=0
             JUCE_REPORT_APP_USAGE=0
+        PRIVATE
+            FRR_LISTENING_DEBUG_UI=$<BOOL:${FRR_LISTENING_DEBUG_UI}>
     )
 
     target_link_libraries(FullReflectionReverb

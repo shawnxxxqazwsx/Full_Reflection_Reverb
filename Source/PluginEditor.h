@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "RoomPlanPanel.h"
+#include "UiMode.h"
 
 class FullReflectionReverbEditor final : public juce::AudioProcessorEditor
 {
@@ -51,18 +52,28 @@ private:
     FullReflectionReverbProcessor& proc_;
     Look look_;
 
-    Knob order_, beta_, roomH_;
+    Knob order_, beta_, roomW_, roomD_, roomH_;
+    Knob srcX_, srcY_, srcZKnob_;
+    Knob lisX_, lisY_, lisZKnob_;
     Knob preDelay_, hfDamp_, outGain_;
     Knob dryWet_, rt60_, mix_;
     Meter srcZ_, lisZ_;
 
+    // Always constructed so v7e Plan / Elevation stay compiled. Hidden when
+    // FRR_LISTENING_DEBUG_UI is on. Re-enable: cmake -DFRR_LISTENING_DEBUG_UI=OFF
     RoomPlanPanel planPanel_;
+    juce::ComboBox shapeBox_, sizeBox_;
+    juce::Label shapeLab_, sizeLab_;
     juce::TooltipWindow tips_ { this, 450 };
 
     juce::ToggleButton randomize_ { "Randomize ISM" };
     juce::ToggleButton bypass_ { "Bypass" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> randomizeAt_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAt_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAt_;
+
+    void setupSizeMenu();
+    void applySizeMenu (int comboId);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FullReflectionReverbEditor)
 };

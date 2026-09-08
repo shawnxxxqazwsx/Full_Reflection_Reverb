@@ -1,5 +1,8 @@
 #include "PluginEditor.h"
+#include "FanWrapPresets.h"
 #include "PlanLook.h"
+#include "RoomSizePresets.h"
+#include "UiMode.h"
 
 namespace
 {
@@ -189,7 +192,15 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
 
     add (order_,    IDs::ismOrder,     "ISM Order", 0);
     add (beta_,     IDs::wallBeta,     "Wall Beta", 3);
-    add (roomH_,    IDs::roomHeight,   "Room Height", 2);
+    add (roomW_,    IDs::roomWidth,    "Width", 2);
+    add (roomD_,    IDs::roomDepth,    "Depth", 2);
+    add (roomH_,    IDs::roomHeight,   "Height", 2);
+    add (srcX_,     IDs::srcX,         "Src X", 2);
+    add (srcY_,     IDs::srcY,         "Src Y", 2);
+    add (srcZKnob_, IDs::srcZ,         "Src Z", 2);
+    add (lisX_,     IDs::lisX,         "Lis X", 2);
+    add (lisY_,     IDs::lisY,         "Lis Y", 2);
+    add (lisZKnob_, IDs::lisZ,         "Lis Z", 2);
     add (preDelay_, IDs::preDelay,     "Pre-Delay", 1);
     add (hfDamp_,   IDs::hfDamping,    "HF Damping", 2);
     add (outGain_,  IDs::outputGain,   "Output Gain", 1);
@@ -199,16 +210,57 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
 
     srcZ_.setup (proc_, IDs::srcZ, "Src Z", look_, false);
     lisZ_.setup (proc_, IDs::lisZ, "Lis Z", look_, true);
-    addAndMakeVisible (srcZ_.slider);
-    addAndMakeVisible (srcZ_.title);
-    addAndMakeVisible (lisZ_.slider);
-    addAndMakeVisible (lisZ_.title);
 
-    roomH_.slider.setTooltip ("Room Height — linked to Elevation H.");
     order_.slider.setTooltip ("ISM image order (2–5). Shoe-box early field.");
     beta_.slider.setTooltip ("Global wall reflection — scales all six Per-wall β faces.");
 
     addAndMakeVisible (planPanel_);
+
+#if FRR_LISTENING_DEBUG_UI
+    planPanel_.setVisible (false);
+    srcZ_.slider.setVisible (false);
+    srcZ_.title.setVisible (false);
+    lisZ_.slider.setVisible (false);
+    lisZ_.title.setVisible (false);
+
+    shapeLab_.setText ("Shape", juce::dontSendNotification);
+    sizeLab_.setText ("Size", juce::dontSendNotification);
+    shapeLab_.setJustificationType (juce::Justification::centredLeft);
+    sizeLab_.setJustificationType (juce::Justification::centredLeft);
+    shapeLab_.setLookAndFeel (&look_);
+    sizeLab_.setLookAndFeel (&look_);
+    addAndMakeVisible (shapeLab_);
+    addAndMakeVisible (sizeLab_);
+    addAndMakeVisible (shapeBox_);
+    addAndMakeVisible (sizeBox_);
+    setupSizeMenu();
+#else
+    roomW_.slider.setVisible (false);
+    roomW_.title.setVisible (false);
+    roomD_.slider.setVisible (false);
+    roomD_.title.setVisible (false);
+    srcX_.slider.setVisible (false);
+    srcX_.title.setVisible (false);
+    srcY_.slider.setVisible (false);
+    srcY_.title.setVisible (false);
+    srcZKnob_.slider.setVisible (false);
+    srcZKnob_.title.setVisible (false);
+    lisX_.slider.setVisible (false);
+    lisX_.title.setVisible (false);
+    lisY_.slider.setVisible (false);
+    lisY_.title.setVisible (false);
+    lisZKnob_.slider.setVisible (false);
+    lisZKnob_.title.setVisible (false);
+    shapeBox_.setVisible (false);
+    sizeBox_.setVisible (false);
+    shapeLab_.setVisible (false);
+    sizeLab_.setVisible (false);
+    addAndMakeVisible (srcZ_.slider);
+    addAndMakeVisible (srcZ_.title);
+    addAndMakeVisible (lisZ_.slider);
+    addAndMakeVisible (lisZ_.title);
+    roomH_.slider.setTooltip ("Room Height — linked to Elevation H.");
+#endif
 
     randomize_.setLookAndFeel (&look_);
     bypass_.setLookAndFeel (&look_);
@@ -218,6 +270,40 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
         proc_.apvts, IDs::randomizeIsm, randomize_);
     bypassAt_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         proc_.apvts, IDs::bypass, bypass_);
+}
+
+void FullReflectionReverbEditor::setupSizeMenu()
+{
+    shapeBox_.setLookAndFeel (&look_);
+    sizeBox_.setLookAndFeel (&look_);
+    shapeBox_.setJustificationType (juce::Justification::centredLeft);
+    sizeBox_.setJustificationType (juce::Justification::centredLeft);
+    shapeBox_.clear (juce::dontSendNotification);
+    for (int i = 0; i < fr::kNumPlanShapes; ++i)
+        shapeBox_.addItem (fr::kPlanShapeLabels[i], i + 1);
+    shapeAt_ = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        proc_.apvts, IDs::planShape, shapeBox_);
+
+    sizeBox_.clear (juce::dontSendNotification);
+    sizeBox_.setTextWhenNothingSelected ("Size");
+    for (int i = 0; i < fr::kNumRoomSizePresets; ++i)
+        sizeBox_.addItem (fr::kRoomSizePresets[i].displayName, i + 1);
+    sizeBox_.addSeparator();
+    for (int i = 0; i < fr::kNumFanWrapPresets; ++i)
+        sizeBox_.addItem (fr::kFanWrapPresets[i].displayName, fr::kNumRoomSizePresets + i + 1);
+    sizeBox_.onChange = [this] { applySizeMenu (sizeBox_.getSelectedId()); };
+    const int studio = fr::indexOfRoomSizePreset ("studioLive");
+    sizeBox_.setSelectedId (studio >= 0 ? studio + 1 : 4, juce::dontSendNotification);
+}
+
+void FullReflectionReverbEditor::applySizeMenu (int comboId)
+{
+    if (comboId < 1)
+        return;
+    if (comboId <= fr::kNumRoomSizePresets)
+        proc_.applyRoomSizePreset (comboId - 1);
+    else
+        proc_.applyFanWrapPreset (comboId - fr::kNumRoomSizePresets - 1);
 }
 
 void FullReflectionReverbEditor::paint (juce::Graphics& g)
@@ -236,13 +322,16 @@ void FullReflectionReverbEditor::paint (juce::Graphics& g)
                       { 18, 10, 520, 28 }, juce::Justification::centredLeft, 1);
 
     paintRegion (g, { 16,  56, 176, 400 }, "EARLY");
-    paintRegion (g, { 924, 56, 160, 400 }, "LATE");
-    paintRegion (g, { 16, 468, 1068, 168 }, "MIX");
-
+#if FRR_LISTENING_DEBUG_UI
+    paintRegion (g, { 200, 56, 716, 400 }, "ROOM");
+#else
     g.setColour (kMuted);
     g.setFont (uiFont (10.0f));
     g.drawFittedText ("H  ↔  Elevation",
                       { 26, 402, 156, 16 }, juce::Justification::centred, 1);
+#endif
+    paintRegion (g, { 924, 56, 160, 400 }, "LATE");
+    paintRegion (g, { 16, 468, 1068, 168 }, "MIX");
 }
 
 void FullReflectionReverbEditor::resized()
@@ -258,19 +347,36 @@ void FullReflectionReverbEditor::resized()
 
     place (order_,  { 30,  86, 148, 100 });
     place (beta_,   { 30, 186, 148, 100 });
-    place (roomH_,  { 30, 286, 148, 100 });
     randomize_.setBounds (30, 394, 148, 28);
 
+#if FRR_LISTENING_DEBUG_UI
+    shapeLab_.setBounds (220, 86, 52, 22);
+    shapeBox_.setBounds (274, 86, 200, 22);
+    sizeLab_.setBounds  (490, 86, 44, 22);
+    sizeBox_.setBounds  (536, 86, 220, 22);
+
+    const int cellW = 220, cellH = 100, x0 = 220, y0 = 122, gap = 10;
+    place (roomW_,    { x0,                 y0,            cellW, cellH });
+    place (roomD_,    { x0 + cellW + gap,   y0,            cellW, cellH });
+    place (roomH_,    { x0 + 2 * (cellW + gap), y0,        cellW, cellH });
+    place (srcX_,     { x0,                 y0 + cellH + 8, cellW, cellH });
+    place (srcY_,     { x0 + cellW + gap,   y0 + cellH + 8, cellW, cellH });
+    place (srcZKnob_, { x0 + 2 * (cellW + gap), y0 + cellH + 8, cellW, cellH });
+    place (lisX_,     { x0,                 y0 + 2 * (cellH + 8), cellW, cellH });
+    place (lisY_,     { x0 + cellW + gap,   y0 + 2 * (cellH + 8), cellW, cellH });
+    place (lisZKnob_, { x0 + 2 * (cellW + gap), y0 + 2 * (cellH + 8), cellW, cellH });
+#else
+    place (roomH_, { 30, 286, 148, 100 });
     planPanel_.setBounds (200, 56, 716, 400);
-
-    place (preDelay_, { 934, 86,  140, 100 });
-    place (hfDamp_,   { 934, 186, 140, 100 });
-    place (outGain_,  { 934, 286, 140, 100 });
-
     srcZ_.title.setBounds  (32, 500, 52, 18);
     srcZ_.slider.setBounds (86, 498, 200, 22);
     lisZ_.title.setBounds  (32, 528, 52, 18);
     lisZ_.slider.setBounds (86, 526, 200, 22);
+#endif
+
+    place (preDelay_, { 934, 86,  140, 100 });
+    place (hfDamp_,   { 934, 186, 140, 100 });
+    place (outGain_,  { 934, 286, 140, 100 });
 
     place (dryWet_, { 360, 496, 140, 128 });
     place (rt60_,   { 520, 496, 140, 128 });
