@@ -655,8 +655,10 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
 
         if (mimoIn)
         {
+            // Scheme I: dry HOA + faded early HOA, all ACN, then MIMO encode.
             for (int i = 0; i < m; ++i)
-                hoaIn_[0][(size_t) i] += 0.16f * earlyN_[0][(size_t) i];
+                for (int acn = 0; acn < nSpk; ++acn)
+                    hoaIn_[(size_t) acn][(size_t) i] += 0.16f * earlyN_[(size_t) acn][(size_t) i];
             const float* inPtr[fr::kMaxHoaChannels];
             for (int c = 0; c < nSpk; ++c)
                 inPtr[c] = hoaIn_[(size_t) c].data();

@@ -1400,6 +1400,45 @@ int main()
             for (int c = 0; c < 16; ++c)
                 diff += std::abs (eFromW[c] - eFromX[c]);
             expectTrue (diff > 1.0e-6f, "HOA3 W vs X late fields differ");
+
+            // Scheme I + D3: early-shaped Y on top of W changes the late field.
+            {
+                fr::FdnReverb fdnA;
+                fdnA.prepare (48000.0);
+                fr::FdnConfig ac;
+                ac.sampleRate = 48000.0f;
+                ac.rt60 = 1.2f;
+                ac.handoffSeconds = 0.020f;
+                ac.predelaySeconds = 0.0f;
+                ac.handoffGain = 0.3f;
+                fdnA.setConfig (ac);
+                fdnA.setSurroundDecode (dec3, 16);
+                fdnA.setSurroundEncode (enc, 16);
+                std::array<std::vector<float>, 16> inCh {}, outCh {};
+                const float* inP[16];
+                float* outP[16];
+                for (int c = 0; c < 16; ++c)
+                {
+                    inCh[(size_t) c].assign ((size_t) kN, 0.0f);
+                    outCh[(size_t) c].assign ((size_t) kN, 0.0f);
+                    inP[c] = inCh[(size_t) c].data();
+                    outP[c] = outCh[(size_t) c].data();
+                }
+                inCh[0][0] = 1.0f;
+                inCh[1][0] = 0.16f;
+                fdnA.processSurroundMimo (inP, 16, outP, 16, kN);
+                float eY = 0.0f, eAll = 0.0f;
+                for (int c = 0; c < 16; ++c)
+                    for (int i = 0; i < kN; ++i)
+                    {
+                        const float s = outCh[(size_t) c][(size_t) i];
+                        eAll += s * s;
+                        if (c == 1)
+                            eY += s * s;
+                    }
+                expectTrue (eAll > 1.0e-8f && eY > 0.0f,
+                            "Scheme I early-Y feed reaches HOA late Y");
+            }
         }
 
         fr::IsmConfig foaKeep = cfg;

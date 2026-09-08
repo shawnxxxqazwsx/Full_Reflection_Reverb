@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.2.1 — E2 ceiling DSP, E3 polygon ER, HOA, review fixes
+## 1.2.1 — E2 ceiling DSP, E3 polygon ER, HOA, review fixes, Scheme I
+
+- **M11 / Scheme I:** HOA/FOA late is a MIMO FDN (ACN/SN3D encode → 16 Hadamard lines → decode). All current-order input channels feed the tank; W-only eat is gone. Early ISM remains a point source from W, then all early ACN fade into the MIMO send (D3 handoff). Stereo / 9.1.6 / Auro keep the mono-in surround path. VST3 cap 3OA.
 
 - **E2:** Flat / Barrel / Dome / Wide Barrel affect ISM Z lattice + mild FDN colour. Does not raise `airAbsorption`; colour fades when user HF / room extra is already dark
 - **E3:** Vineyard / L-Shape / Polygon use piecewise wall-image ER (8-pt wrap / 6-pt L / 8-gon). Shoe-box / corridor stay exact

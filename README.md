@@ -202,7 +202,7 @@ Default layout is still **stereo in / stereo out**. The shipped stereo `process(
 | ITU 9.1.6 | Usable | Same engine; host channels remapped by type (`leftSurround`/`leftCentre` aliases) |
 | Auro-3D 13.1 | **Usable** | 7.1 + 5 height (30°) + VOG. Typed 14-channel set (`topFrontCentre`, `topMiddle`). Not 7.1.6 |
 | Ambisonic FOA (`ambisonic(1)`) | **Usable** | ACN / SN3D B-format. Early: image dir → W Y Z X. Late: FDN lines encoded on a sphere. FOA in uses **W** as the tank send |
-| Ambisonic HOA2 / HOA3 (`ambisonic(2)` / `ambisonic(3)`) | **Usable** | 9 / 16 ch ACN/SN3D. Same W-only input. Distinguished from 9.1.6 by channel types. No 4th-order / binaural decode |
+| Ambisonic HOA2 / HOA3 (`ambisonic(2)` / `ambisonic(3)`) | **Usable** | 9 / 16 ch ACN/SN3D. **Scheme I MIMO:** full-order in → 16-line FDN → HOA out. ISM early still from W. Cap 3OA. Distinguished from 9.1.6 by channel types |
 
 **Host limitations:** Logic / Pro Tools / Nuendo / Reaper can ask for 9.1.6 if the session bed matches. Auro 13.1 needs a host that will instantiate the 14-channel typed set (Nuendo / some Pyramix / Reaper custom). FOA/HOA need a host that instantiates JUCE `ambisonic(n)`. Many hosts (Live, GarageBand, this repo’s Linux Standalone) stay stereo and never call the surround path. VST3 must be scanned after a rebuild. No object/binaural/4th-order render.
 

@@ -40,10 +40,12 @@ public:
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
     /** Late energy per speaker. Stereo process() is unchanged. nOut ≤ 16. */
     void setSurroundDecode (const float* weights /* nOut * kLines */, int nOut) noexcept;
-    /** Scheme I MIMO: HOA ACN → lines. weights[ch * kLines + line], nIn ≤ 16. */
+    /** Scheme I MIMO input: HOA ACN → lines. weights[ch * kLines + line], nIn ≤ 16. */
     void setSurroundEncode (const float* weights /* nIn * kLines */, int nIn) noexcept;
     void processSurround (const float* in, float* const* out, int nOut, int numSamples) noexcept;
-    /** HOA-in → HOA-out. Shared D3 handoff predelay, then per-line SN3D inject. */
+    /** Scheme I: HOA-in → 16-line Hadamard FDN → HOA-out (ACN/SN3D).
+        Shared D3 handoff predelay on every ACN; H1/H2 queue applies at block start.
+        Stereo process() and speaker-bed processSurround() are unchanged. */
     void processSurroundMimo (const float* const* in, int nIn,
                               float* const* out, int nOut, int numSamples) noexcept;
 
