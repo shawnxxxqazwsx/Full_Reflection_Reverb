@@ -29,10 +29,30 @@ RoomPlanPanel::RoomPlanPanel (FullReflectionReverbProcessor& p)
     styleBox (ceilBox_);
     ceilBox_.setTooltip (fr::ceilingHonestyTooltip (fr::CeilingType::flat));
 
+    scatterLab_.setText ("Scatter", juce::dontSendNotification);
+    scatterLab_.setJustificationType (juce::Justification::centredLeft);
+    scatterLab_.setMinimumHorizontalScale (0.7f);
+    scatter_.setSliderStyle (juce::Slider::LinearHorizontal);
+    scatter_.setTextBoxStyle (juce::Slider::TextBoxRight, false, 40, 14);
+    scatter_.setNumDecimalPlacesToDisplay (2);
+    scatter_.setName (IDs::scatter);
+    scatter_.setTooltip ("s(f) specular/diffuse. 0 = old ER path. Not Ceiling Focus.");
+    addAndMakeVisible (scatterLab_);
+    addAndMakeVisible (scatter_);
+    scatterAt_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+        proc_.apvts, IDs::scatter, scatter_);
+
     wallAdv_.setToggleState (true, juce::dontSendNotification);
     wallAdv_.setTooltip ("Face trims around 0.98. Global Wall Beta still scales all six.");
     wallAdv_.onClick = [this] { layoutWallBetaControls(); };
     addAndMakeVisible (wallAdv_);
+
+#if FRR_DEV_DEBUG_UI
+    devDebugLab_.setText ("Dev: Focus / EDC dump stay host-only — not a product control.",
+                          juce::dontSendNotification);
+    devDebugLab_.setMinimumHorizontalScale (0.6f);
+    addAndMakeVisible (devDebugLab_);
+#endif
 
     auto setupFace = [this] (juce::Slider& s, juce::Label& lab, const char* id,
                              const juce::String& name,
@@ -194,8 +214,8 @@ void RoomPlanPanel::paint (juce::Graphics& g)
     g.drawFittedText ("ROOM PLAN", { 14, 8, 160, 20 }, juce::Justification::centredLeft, 1);
     g.setColour (PlanLook::muted);
     g.setFont (PlanLook::font (9.5f));
-    g.drawFittedText ("Plan  ·  Elevation  ·  wall-β",
-                      { 170, 10, 240, 16 }, juce::Justification::centredLeft, 1);
+    g.drawFittedText ("Plan  ·  Elevation  ·  wall-β  ·  scatter",
+                      { 170, 10, 360, 16 }, juce::Justification::centredLeft, 1);
 
     g.setColour (PlanLook::muted);
     g.setFont (PlanLook::font (10.5f));
@@ -232,13 +252,15 @@ void RoomPlanPanel::resized()
     shapeBox_.setBounds (70, 34, 128, 22);
     sizeBox_.setBounds  (70, 64, 128, 22);
     ceilBox_.setBounds  (70, 94, 128, 22);
-    wallAdv_.setBounds (14, 122, 168, 20);
+    scatterLab_.setBounds (14, 122, 52, 20);
+    scatter_.setBounds (66, 122, 116, 20);
+    wallAdv_.setBounds (14, 146, 168, 20);
 
     const bool on = wallAdv_.getToggleState();
     if (on)
     {
         const int xLab = 14, xS = 52, rowH = 22;
-        int y = 146;
+        int y = 170;
         auto row = [&] (juce::Label& lab, juce::Slider& s)
         {
             lab.setBounds (xLab, y, 36, rowH);
@@ -252,6 +274,10 @@ void RoomPlanPanel::resized()
         row (wallFlLab_, wallFl_);
         row (wallCLab_, wallC_);
     }
+
+#if FRR_DEV_DEBUG_UI
+    devDebugLab_.setBounds (14, getHeight() - 40, 180, 16);
+#endif
 
     auto body = getLocalBounds().reduced (8, 8);
     body.removeFromTop (28);

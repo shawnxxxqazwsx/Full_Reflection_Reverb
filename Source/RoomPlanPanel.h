@@ -2,6 +2,7 @@
 
 #include "ElevationComponent.h"
 #include "RoomPlanComponent.h"
+#include "UiMode.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -34,6 +35,12 @@ private:
     juce::ToggleButton wallAdv_ { "Per-wall β" };
     juce::Slider wallL_, wallR_, wallF_, wallB_, wallFl_, wallC_;
     juce::Label wallLLab_, wallRLab_, wallFLab_, wallBLab_, wallFlLab_, wallCLab_;
+    juce::Slider scatter_;
+    juce::Label scatterLab_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> scatterAt_;
+#if FRR_DEV_DEBUG_UI
+    juce::Label devDebugLab_;
+#endif
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAt_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> ceilAt_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> wallLAt_, wallRAt_,

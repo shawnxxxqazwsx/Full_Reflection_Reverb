@@ -8,6 +8,7 @@
 #include "EdcExport.h"
 #include "Materials.h"
 #include "UiMode.h"
+#include "UiCatalog.h"
 
 #include <algorithm>
 #include <array>
@@ -2324,8 +2325,19 @@ int main()
                     "audio thread reads inject / last-order / fade from the commit snapshot");
 
         // H: product Plan UI (debug OFF). DSP checksum identical across two renders.
-        expectTrue (fr::kProductPlanUi && ! fr::kListeningDebugUi,
-                    "official build: Plan/Elevation/wall-β on, listening-debug OFF");
+        expectTrue (fr::kProductPlanUi && ! fr::kListeningDebugUi && ! fr::kDevDebugUi,
+                    "official build: Plan/Elevation/wall-β/scatter on; listening+dev debug OFF");
+        expectTrue (fr::isProductControlId ("scatter") && fr::isProductControlId ("wallBetaCeil")
+                    && fr::isProductControlId ("planShape"),
+                    "scatter / per-wall β / Plan IDs stay product-visible");
+        expectTrue (fr::isDebugOnlyControlId ("ceilingFocus") && fr::isDebugOnlyControlId ("fdnInject")
+                    && ! fr::isProductControlId ("ceilingFocus"),
+                    "Focus / EDC-adjacent host IDs stay debug-only");
+        bool overlap = false;
+        for (int i = 0; i < fr::kNumDebugOnlyControls; ++i)
+            if (fr::isProductControlId (fr::kDebugOnlyControlIds[i]))
+                overlap = true;
+        expectTrue (! overlap, "product and debug-only ID catalogs do not overlap");
         const uint32_t h1 = fr::bufferChecksum (fullOn.fullL.data(), kNe)
                             ^ fr::bufferChecksum (fullOn.fullR.data(), kNe);
         fr::ParallelRender fullUi;

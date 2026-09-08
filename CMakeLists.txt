@@ -15,6 +15,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 option(FULLREFLECTION_BUILD_TESTS "Build console ISM/FDN sanity checks" ON)
 option(FULLREFLECTION_BUILD_PLUGIN "Fetch JUCE and build VST3/AU/Standalone" ON)
 option(FRR_LISTENING_DEBUG_UI "Temporary knob panel; official builds leave this OFF (v7e Plan)" OFF)
+option(FRR_DEV_DEBUG_UI "Hidden dev page (image counts / EDC / Focus metadata); ship OFF" OFF)
 
 set(FR_DSP_SOURCES
     Source/ImageSourceEngine.cpp
@@ -31,7 +32,7 @@ if(FULLREFLECTION_BUILD_TESTS)
     )
     target_include_directories(IsmSanityCheck PRIVATE Source)
     target_compile_features(IsmSanityCheck PRIVATE cxx_std_17)
-    target_compile_definitions(IsmSanityCheck PRIVATE FRR_LISTENING_DEBUG_UI=0)
+    target_compile_definitions(IsmSanityCheck PRIVATE FRR_LISTENING_DEBUG_UI=0 FRR_DEV_DEBUG_UI=0)
 
     enable_testing()
     add_test(NAME IsmSanityCheck COMMAND IsmSanityCheck)
@@ -106,6 +107,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
             Source/Materials.h
             Source/ScatterSmear.h
             Source/UiMode.h
+            Source/UiCatalog.h
     )
 
     target_include_directories(FullReflectionReverb PRIVATE Source)
@@ -118,6 +120,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
             JUCE_REPORT_APP_USAGE=0
         PRIVATE
             FRR_LISTENING_DEBUG_UI=$<BOOL:${FRR_LISTENING_DEBUG_UI}>
+            FRR_DEV_DEBUG_UI=$<BOOL:${FRR_DEV_DEBUG_UI}>
     )
 
     target_link_libraries(FullReflectionReverb

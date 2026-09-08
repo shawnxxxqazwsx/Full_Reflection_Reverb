@@ -116,7 +116,8 @@ cmake --build build-tests -j
 | Plan Shape / Ceiling Type | Shoe-box / Flat | Shape 会重建早期：鞋盒/走廊精确格点；Fan/Ellipse/Horseshoe/Vineyard/L/Polygon 为折线墙镜像（近似）。天花进 Z 格 + 轻度 FDN 染色 |
 | Wall β | 0.98 | 近镜面反射；六面默认跟它走 |
 | Wall Beta Left/Right/Front/Back/Floor/Ceiling | 0.98 | 每墙相对 trim（ROOM PLAN → Per-wall β；宿主可自动化） |
-| Air Absorption | 0.0012 /m | ISM 路径空气吸收强度（隐藏参数） |
+| Scatter | 0 | 产品入口（ROOM PLAN）。0 = 旧镜面 ER。不是 Ceiling Focus |
+| Air Absorption | 0.0012 /m | ISM 路径空气吸收强度（隐藏 / 调试参数） |
 | RT60 | 2.5 s | 后期 FDN 混响时间 |
 | Early/Late mix | 0.42 | 0 = 仅早期，1 = 仅后期 |
 | Dry/Wet | **30%** | 干湿比 |
@@ -124,6 +125,8 @@ cmake --build build-tests -j
 | HF damping | 0.35 | 后期高频阻尼 |
 | Randomize ISM | **ON** | 打破规则格点 |
 | Bypass / Output gain | off / 0 dB | 旁通与输出 |
+
+官方界面显示 **Plan / Elevation / 每墙 β / Scatter**。听音调试旋钮与 Dev（镜像计数、EDC dump、Focus 元数据）默认关闭。EDC dump 不是产品控件。显示或隐藏 UI 不改音频。
 
 宿主自动化列表与插件 GUI 内的控件文字均为 **英文**（Room Width、ISM Order、Dry/Wet…），避免 VST3/AU 及部分 Mac 字体把中文显示成乱码。文档里仍可用中文产品名「全反射混响」。
 
@@ -287,7 +290,21 @@ cmake --build build-tests -j
 
 See the Chinese table above. Defaults: **6×4×3 m** (Size = Studio Live ★), **β = 0.98**, **order 3**, **RT60 = 2.5 s**, **wet = 30%**, **Randomize ISM on**. Room sliders: **W/D 2–24 m**, **H 2–14 m** (booth through 20 m+ halls).
 
-Host-automatable IDs: `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallBetaFloor`, `wallBetaCeil` (also in ROOM PLAN → Per-wall β), plus hidden `airAbsorption`. Size presets do **not** add a parameter ID — they write the existing room / position / `wallBeta` / `rt60` IDs and reset face trims to 0.98.
+Host-automatable IDs: `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallBetaFloor`, `wallBetaCeil` (also in ROOM PLAN → Per-wall β), plus `scatter` on ROOM PLAN. Hidden/debug IDs: `airAbsorption`, `ceilingFocus`, `ceilingAim`, `fdnInject`, `binauralMonitor`, `t60Lo`/`t60Hi`, `matL…matCeil`. Size presets do **not** add a parameter ID — they write the existing room / position / `wallBeta` / `rt60` IDs and reset face trims to 0.98.
+
+### Product vs debug controls (H)
+
+Official ship (`FRR_LISTENING_DEBUG_UI=OFF`, `FRR_DEV_DEBUG_UI=OFF`) shows **Plan**, **Elevation**, **Per-wall β**, and **Scatter**. Listening-debug knobs (W/D/Src/Lis as a grid instead of the canvas) are opt-in only. Dev debug (image counts, EDC dump, Focus metadata) is a compile flag or host automation — **not** default product chrome. Catalog: `Source/UiCatalog.h`.
+
+| Surface | IDs (stable — do not rename) | Default UI |
+|---------|------------------------------|------------|
+| Product ROOM PLAN | `planShape`, `ceilingType`, `wallBetaL…Ceil`, `scatter` | ON |
+| Product EARLY / LATE / MIX | `ismOrder`, `wallBeta`, `roomHeight`, `rt60`, `dryWet`, `earlyLateMix`, … | ON |
+| Listening-debug knobs | same room/src/lis IDs, no new IDs | OFF (`-DFRR_LISTENING_DEBUG_UI=ON`) |
+| Dev / host-only | `ceilingFocus`, `ceilingAim`, `fdnInject`, `binauralMonitor`, materials, `airAbsorption` | OFF |
+| EDC dump | `EdcExport.h` / tests | never a product control |
+
+Showing or hiding the editor does not change audio. Same preset + same settings → identical render checksum (DSP does not read the UI flags).
 
 Host automation lists and the in-plugin GUI are **English-only** (`Room Width`, `ISM Order`, `Dry/Wet`, …) so VST3/AU hosts and default Mac faces do not mojibake CJK. Docs may still use the Chinese product name.
 
@@ -307,12 +324,13 @@ Source/
   PlanGeometry.h             Piecewise wall-image ER (Fan…Polygon) + plan clamp
   RoomPlanComponent.*        Top-down plan, S/L + W/D
   ElevationComponent.*       Ceiling glyph + H brace (right dock)
-  RoomPlanPanel.*            Shape / Size / Ceiling + plan + elevation
+  RoomPlanPanel.*            Shape / Size / Ceiling + plan + elevation + scatter
+  UiMode.h / UiCatalog.h     Product vs listening-debug vs dev-debug catalog
   SpeakerLayout.h            9.1.6 / Auro 13.1 / FOA / HOA encode, VBAP, FDN decode, HOA→stereo
   Materials.h                Per-face finish / T60(f) (Neutral = identity)
-  EdcExport.h                ER / FDN / Full Schroeder EDC helpers
+  EdcExport.h                ER / FDN / Full Schroeder EDC helpers (not product chrome)
   PluginProcessor.h/.cpp     Stereo default + 9.1.6 / Auro / FOA / HOA2 / HOA3
-  PluginEditor.h/.cpp        Product Plan / Elevation / wall-β; listening-debug if FRR_LISTENING_DEBUG_UI=ON
+  PluginEditor.h/.cpp        Product Plan / Elevation / wall-β / scatter; debug flags default OFF
 Tests/IsmSanityCheck.cpp     Allen–Berkley + FDN / β / air / handoff / E2 / E3 / HOA / D′ EDC / materials
 ```
 

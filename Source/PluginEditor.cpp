@@ -219,6 +219,8 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
     beta_.slider.setTooltip ("Global wall reflection — scales all six Per-wall β faces.");
 
     addAndMakeVisible (planPanel_);
+    // H: official default keeps Plan / Elevation / wall-β / scatter reachable.
+    // Listening-debug knobs hide that canvas. DSP does not read this flag.
 
 #if FRR_LISTENING_DEBUG_UI
     planPanel_.setVisible (false);
