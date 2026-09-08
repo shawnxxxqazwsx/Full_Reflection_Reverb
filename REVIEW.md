@@ -1,8 +1,23 @@
 # Full Reflection Reverb — 只读代码审查
 
+**更正：** 本审查分支首版（`0094a37`）停在 `bf5ce19`，并误写「E1 未落地 / 只有 FOA」。**以本文为准：E1 已落地。**
+
 审查对象：PR #1 分支 `cursor/full-reflection-reverb-plugin-774f`  
-HEAD：`063b989`（2026-09-08）  
-范围：`e386d8d`（D3 / D1–D4 基线）→ `6e3b5cc`（E2 天花 DSP）→ `bf5ce19`（E3 vineyard / L / polygon ER）→ `11d6990` + `063b989`（E1 HOA2/HOA3）
+**HEAD：`063b989`**（2026-09-08）
+
+范围（必须覆盖）：
+
+| Commit | 内容 |
+|--------|------|
+| `e386d8d` | D3 / D1–D4 基线 |
+| `6e3b5cc` | **E2** 天花 DSP（Barrel / Wide Barrel / Dome vault ISM + 轻度 FDN colour） |
+| `bf5ce19` | **E3** vineyard / L-shape / polygon 折线墙 ER |
+| `11d6990` | **E1** HOA2/HOA3 ACN/SN3D（ISM tap encode + FDN → `ambisonic(2/3)`；立体声/FOA/9.1.6/Auro 保持原路径） |
+| `063b989` | **E1 测试** 放宽 HOA3 FDN 频带能量门槛以匹配 SN3D target |
+
+审查链（E2→E3→E1）：**`6e3b5cc` → `bf5ce19` → `11d6990` → `063b989`**。
+
+快照锁定 **`063b989`**。其后 `origin` 曾前进到 `3cc815a`（「Stop geometry rebuilds from wiping the FDN tank」）——那是 H1 后续修补，**不在本次范围**；下文 H1 仍按 `063b989` 表述。
 
 本文件只记录问题与建议方向，**不改 DSP / UI**。
 
@@ -10,23 +25,76 @@ HEAD：`063b989`（2026-09-08）
 
 ## 结论
 
-**没有 Critical 问题。** 未发现崩溃路径、确定性炸音、surround 污染立体声 `process()`、或 D1「后期只有 Side」回归。
+**没有 Critical 问题。E1 HOA2/3 已在 `11d6990` / `063b989` 落地，不是「只有 FOA」。**
 
-E2→E3→E1 梯子在代码里已齐：天花进 ISM/FDN、折线墙 ER、HOA2（9 ch）/ HOA3（16 ch，ACN/SN3D）。`nOut > 2` 才进 `processSurround`；E1 用公开 `AudioChannelSet::ambisonic(2/3)`，并先匹配 9.1.6，避免与 HOA3 同为 16 ch 撞车。
+未发现崩溃、确定性炸音、surround 污染立体声 `process()`、或 D1 Side-only 回归。E2/E3 既有 High（FDN reset、凹槽回退等）**未被 E1 回归**。
 
-`IsmSanityCheck` @ `063b989`：**全部通过**。D1 **corr=0.723**，D2 **mod corr=0.684**（与 `e386d8d` 声称一致）。
-
-真正会咬试听 / merge / Mac 打包的仍是：几何脏参数 `reset()` 整个 FDN、E3 凹槽静默回退鞋盒、`getName()` 中文、默认 Listening-debug UI、以及 **README/CHANGELOG 仍写「HOA 未做 / Vineyard 仍是 bbox / 天花只绘制」**（PR #1 body 已更新，仓库文档没有）。
+`IsmSanityCheck` @ `063b989`：**全部通过**。D1 **corr=0.723**，D2 **mod corr=0.684**。
 
 ---
 
-## Critical
+## E1 HOA2/3 — 独立分级（对照 `11d6990` / `063b989`）
+
+### 状态
+
+**已落地。** `ImmersiveLayout::hoa2` / `hoa3`；宿主选 `AudioChannelSet::ambisonic(2)`（9 ch）或 `ambisonic(3)`（16 ch）。无新 APVTS ID。无 4 阶、无双耳、无解码到扬声器。
+
+### 立体声隔离（E1 专项）
+
+`processBlock`（`063b989` `PluginProcessor.cpp`）仍是：
+
+```
+if (nOut > 2) { processSurround(...); return; }
+// 立体声：ISM L/R + Mid/Side FDN
+```
+
+- HOA2（9）/ HOA3（16）走 `processSurround`，**不进入**立体声 `ism_.process` / `fdn_.process`。
+- E1 diff **未改** `nOut==2` 循环、FDN Side 矩阵、modulation==0 整数 tap。
+- FOA 后期仍 `fillFdnDecodeFoa`；HOA2/3 才 `fillFdnDecodeHoa`。
+- 测试：`stereo process() still has early energy after HOA tables`；`FOA taps stay 4-channel after HOA encode`。
+- **结论：E1 未打破立体声 / FOA / 9.1.6 / Auro 隔离。**
+
+### E1 Critical
+
+无。HOA3 与 9.1.6 同为 16 ch 时，`immersiveOf` **先**匹配 `create9point1point6*`；JUCE `getAmbisonicOrder()` 要求集合等于 `ambisonic(N)`，9.1.6 返回 −1。未见 HOA 矩阵写出 16 路以外、或立体声被 HOA 编码污染。
+
+### E1 High
+
+无 E1 独有的 Critical/High DSP 错误。
+
+文档 High 见下方全局 **H6**：README 仍写「Ambisonic HOA | Not yet」——这是文档错误，不是代码未做。
+
+### E1 Medium
+
+- **输入只用 W。** `isAmbisonicBus(in)` 后仅 `ambisonicACN0=1`，Y/Z/X 与 2–3 阶丢弃。PR body 已写。插在完整 HOA 链上时罐送是全向。
+- **`lateWidth` 不作用于 HOA decode**（与 9.1.6/Auro 相同；立体声 contract 未破）。
+- **无 JUCE `AudioChannelSet` 级 HOA3≠9.1.6 测试。** 判别在 `immersiveOf`，`IsmSanityCheck` 只测 encode/decode 表。
+- **`setSurroundDecode` / `hostMap_` 布局切换无锁**（全局 H2 的 surround 面；E1 写入 9×16 或 16×16 矩阵）。
+
+### E1 Low
+
+- `processSpeakers` 对每 tap 循环 `kMaxHoaChannels`（16）；9.1.6 VBAP 只用前 4 槽。
+- `IsmTap.spkIndex/spkGain` 扩到 16，双银行复制更大（消息线程）。
+- `063b989` 将 HOA3 三阶带能量门槛从偏紧改为 `e3 > 0.01`：target 0.07 → 7 路合计 ≈0.034，旧 0.05 会假红。**合理，不是掩盖静音。** 更好是逐 ACN 断言。
+
+### E1 看起来正常
+
+- `encodeHoaAcnSn3d`：ACN/SN3D（W=1，YZX，二阶 √3 与 (3z²−1)/2，三阶 √(5/8)/√(3/8)/√15）。order-1 **逐通道等于** `encodeFoaAcnSn3d`。平面波能量 ~2 / ~3 / ~4。
+- 前→+X、左→+Y、上→+Z 且 ACN6。
+- ACN0–15 **显式列出**（避开 JUCE enum 在 topSide 的空隙）。
+- HOA3 FDN decode 点亮 16 路；HOA2 点亮 9 路；ISM taps 带 W 与 2/3 阶；fanHall+HOA3 仍编码。
+- `FdnReverb` surround 上限 16 = HOA3，装满 `surroundW_`。
+- 早场馈入罐仍是 `0.16 * W`（与 FOA 相同）。
+
+---
+
+## 全局 Critical
 
 无。
 
 ---
 
-## High
+## 全局 High（E2/E3/包装；E1 未回归这些）
 
 ### H1. 任意 geometry-dirty 都会 `reset()` 后期 FDN
 
