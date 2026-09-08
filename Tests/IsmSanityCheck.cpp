@@ -1173,7 +1173,8 @@ int main()
             else e3 += e;
         }
         expectTrue (live3 == 16, "HOA3 FDN decode lights all 16 ACN channels");
-        expectTrue (eW > 0.05f && e1 > 0.05f && e2 > 0.05f && e3 > 0.05f,
+        // Per-channel targets are 0.28 / 0.16 / 0.10 / 0.07 (energy = target²).
+        expectTrue (eW > 0.05f && e1 > 0.02f && e2 > 0.02f && e3 > 0.01f,
                     "HOA3 FDN has energy on W / 1st / 2nd / 3rd");
 
         float dec2[9 * 16];
