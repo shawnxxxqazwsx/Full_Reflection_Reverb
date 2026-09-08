@@ -2330,9 +2330,20 @@ int main()
         expectTrue (fr::isProductControlId ("scatter") && fr::isProductControlId ("wallBeta")
                     && fr::isProductControlId ("planShape") && fr::isProductControlId ("ceilingFocus"),
                     "scatter / Shape / Focus IDs stay bound on the knobs-only editor");
-        expectTrue (fr::isDebugOnlyControlId ("fdnInject") && fr::isDebugOnlyControlId ("airAbsorption")
-                    && ! fr::isProductControlId ("fdnInject"),
-                    "FDN inject / air / materials stay host-only");
+        expectTrue (fr::isProductControlId ("wallBetaL") && fr::isProductControlId ("wallBetaR")
+                    && fr::isProductControlId ("wallBetaF") && fr::isProductControlId ("wallBetaB")
+                    && fr::isProductControlId ("wallBetaFloor") && fr::isProductControlId ("wallBetaCeil")
+                    && fr::isProductControlId ("matL") && fr::isProductControlId ("matR")
+                    && fr::isProductControlId ("matF") && fr::isProductControlId ("matB")
+                    && fr::isProductControlId ("matFloor") && fr::isProductControlId ("matCeil")
+                    && fr::isProductControlId ("t60Lo") && fr::isProductControlId ("t60Hi")
+                    && fr::isProductControlId ("fdnInject") && fr::isProductControlId ("airAbsorption")
+                    && fr::isProductControlId ("binauralMonitor"),
+                    "Advanced / Materials IDs are editor-bound");
+        expectTrue (fr::kNumProductControls == 43 && fr::kNumDebugOnlyControls == 0
+                    && ! fr::isDebugOnlyControlId ("fdnInject")
+                    && ! fr::isDebugOnlyControlId ("airAbsorption"),
+                    "all 43 DSP IDs are product-bound; immersive stays host bus");
         bool overlap = false;
         for (int i = 0; i < fr::kNumDebugOnlyControls; ++i)
             if (fr::isProductControlId (fr::kDebugOnlyControlIds[i]))

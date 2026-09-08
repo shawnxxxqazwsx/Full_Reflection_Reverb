@@ -6,13 +6,14 @@
 // DSP never reads these lists. IDs must stay stable (no rename for layout).
 //
 // Knobs-only ship wiring (FRR_LISTENING_DEBUG_UI ON; no Plan/Elevation):
-//   aligned: roomWidth/Depth/Height, srcX/Y/Z, lisX/Y/Z, ismOrder, wallBeta,
-//            scatter, ceilingFocus, ceilingAim, rt60, earlyLateMix, dryWet,
-//            preDelay, hfDamping, outputGain, lateWidth, modulation,
-//            randomizeIsm, bypass, planShape, ceilingType
+//   aligned (main): room W/D/H, src/lis XYZ, ismOrder, wallBeta, scatter,
+//                   ceilingFocus/Aim, rt60, earlyLateMix, dryWet, preDelay,
+//                   hfDamping, outputGain, lateWidth, modulation,
+//                   randomizeIsm, bypass, planShape, ceilingType
+//   aligned (Advanced / Materials): wallBetaL…Ceil, matL…Ceil, t60Lo/Hi,
+//                   fdnInject, airAbsorption, binauralMonitor
 //   aligned preset: Size combo (no ID; writes room/pos/wallBeta/rt60)
-//   param / no control: wallBetaL…Ceil, matL…Ceil, t60Lo/Hi, fdnInject,
-//                       airAbsorption, binauralMonitor; immersive = host set
+//   host bus only: immersive layout (no fake knob)
 //   has control / no param: none
 //   Plan/Elevation: compiled, setVisible(false)
 
@@ -30,21 +31,18 @@ inline constexpr const char* kProductControlIds[] = {
     "hfDamping", "modulation", "lateWidth",
     "randomizeIsm", "bypass", "outputGain",
     "planShape", "ceilingType",
-    "scatter", "ceilingFocus", "ceilingAim"
-};
-
-/** Host-only — no main-window control on the knobs-only ship. */
-inline constexpr const char* kDebugOnlyControlIds[] = {
+    "scatter", "ceilingFocus", "ceilingAim",
     "fdnInject", "binauralMonitor",
     "t60Lo", "t60Hi",
     "matL", "matR", "matF", "matB", "matFloor", "matCeil",
     "airAbsorption"
 };
 
+/** Empty: every DSP ID is editor-bound. Immersive layout is the host bus. */
+inline constexpr const char* kDebugOnlyControlIds[] = { "" };
 inline constexpr int kNumProductControls =
     (int) (sizeof (kProductControlIds) / sizeof (kProductControlIds[0]));
-inline constexpr int kNumDebugOnlyControls =
-    (int) (sizeof (kDebugOnlyControlIds) / sizeof (kDebugOnlyControlIds[0]));
+inline constexpr int kNumDebugOnlyControls = 0;
 
 inline bool isProductControlId (const char* id) noexcept
 {

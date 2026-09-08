@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "FanWrapPresets.h"
+#include "Materials.h"
 #include "PlanLook.h"
 #include "RoomSizePresets.h"
 #include "UiMode.h"
@@ -164,11 +165,11 @@ void FullReflectionReverbEditor::Knob::setup (FullReflectionReverbProcessor& pro
 }
 
 void FullReflectionReverbEditor::Meter::setup (FullReflectionReverbProcessor& proc, const juce::String& id,
-                                               const juce::String& name, Look& lf, bool)
+                                               const juce::String& name, Look& lf, int decimals)
 {
     slider.setSliderStyle (juce::Slider::LinearHorizontal);
     slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 48, 16);
-    slider.setNumDecimalPlacesToDisplay (2);
+    slider.setNumDecimalPlacesToDisplay (decimals);
     slider.setName (id);
     slider.setLookAndFeel (&lf);
     title.setText (name, juce::dontSendNotification);
@@ -253,8 +254,8 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
     focus_.title.setVisible (false);
     aim_.slider.setVisible (false);
     aim_.title.setVisible (false);
-    srcZ_.setup (proc_, IDs::srcZ, "Src Z", look_, false);
-    lisZ_.setup (proc_, IDs::lisZ, "Lis Z", look_, true);
+    srcZ_.setup (proc_, IDs::srcZ, "Src Z", look_, 2);
+    lisZ_.setup (proc_, IDs::lisZ, "Lis Z", look_, 2);
     roomW_.slider.setVisible (false);
     roomW_.title.setVisible (false);
     roomD_.slider.setVisible (false);
@@ -292,6 +293,8 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
         proc_.apvts, IDs::randomizeIsm, randomize_);
     bypassAt_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         proc_.apvts, IDs::bypass, bypass_);
+
+    setupAdvanced();
 }
 
 void FullReflectionReverbEditor::setupSizeMenu()
@@ -337,6 +340,121 @@ void FullReflectionReverbEditor::applySizeMenu (int comboId)
         proc_.applyFanWrapPreset (comboId - fr::kNumRoomSizePresets - 1);
 }
 
+void FullReflectionReverbEditor::setupAdvanced()
+{
+    advanced_.setLookAndFeel (&look_);
+    advanced_.setToggleState (false, juce::dontSendNotification);
+    advanced_.onClick = [this] { applyAdvancedVisibility(); };
+    binaural_.setLookAndFeel (&look_);
+    addAndMakeVisible (advanced_);
+    addAndMakeVisible (binaural_);
+    binauralAt_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        proc_.apvts, IDs::binauralMonitor, binaural_);
+
+    auto meter = [this] (Meter& m, const char* id, const juce::String& name, int decimals = 2)
+    {
+        m.setup (proc_, id, name, look_, decimals);
+        addAndMakeVisible (m.slider);
+        addAndMakeVisible (m.title);
+    };
+    meter (wallL_,  IDs::wallBetaL,     "Beta L", 3);
+    meter (wallR_,  IDs::wallBetaR,     "Beta R", 3);
+    meter (wallF_,  IDs::wallBetaF,     "Beta F", 3);
+    meter (wallB_,  IDs::wallBetaB,     "Beta B", 3);
+    meter (wallFl_, IDs::wallBetaFloor, "Beta Floor", 3);
+    meter (wallC_,  IDs::wallBetaCeil,  "Beta Ceil", 3);
+    meter (t60Lo_,     IDs::t60Lo,         "T60 Lo");
+    meter (t60Hi_,     IDs::t60Hi,         "T60 Hi");
+    meter (fdnInject_, IDs::fdnInject,     "FDN Inject");
+    meter (air_,       IDs::airAbsorption, "Air Absorption", 4);
+
+    auto mat = [this] (juce::ComboBox& b, juce::Label& lab, const char* id,
+                       const juce::String& name,
+                       std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>& at)
+    {
+        lab.setText (name, juce::dontSendNotification);
+        lab.setJustificationType (juce::Justification::centredLeft);
+        lab.setLookAndFeel (&look_);
+        b.setLookAndFeel (&look_);
+        b.setJustificationType (juce::Justification::centredLeft);
+        b.clear (juce::dontSendNotification);
+        for (int i = 0; i < fr::kNumFaceMaterials; ++i)
+            b.addItem (fr::kFaceMaterialLabels[i], i + 1);
+        addAndMakeVisible (lab);
+        addAndMakeVisible (b);
+        at = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+            proc_.apvts, id, b);
+    };
+    mat (matL_,  matLLab_,  IDs::matL,     "Mat L",     matLAt_);
+    mat (matR_,  matRLab_,  IDs::matR,     "Mat R",     matRAt_);
+    mat (matF_,  matFLab_,  IDs::matF,     "Mat F",     matFAt_);
+    mat (matB_,  matBLab_,  IDs::matB,     "Mat B",     matBAt_);
+    mat (matFl_, matFlLab_, IDs::matFloor, "Mat Floor", matFlAt_);
+    mat (matC_,  matCLab_,  IDs::matCeil,  "Mat Ceil", matCAt_);
+
+    wallL_.slider.setTooltip ("Face trim. Effective β = Wall Beta × (this / 0.98).");
+    fdnInject_.slider.setTooltip ("Scales the 0.16 early→FDN feed. 1 = documented inject.");
+    air_.slider.setTooltip ("Per-path air absorption. 0 bypasses the one-poles.");
+    binaural_.setTooltip ("Helper decode. Default OFF. Does not write the main bus.");
+    applyAdvancedVisibility();
+}
+
+void FullReflectionReverbEditor::applyAdvancedVisibility()
+{
+    const bool ship = fr::kListeningDebugUi;
+    advanced_.setVisible (ship);
+    const bool open = ship && advanced_.getToggleState();
+    juce::Component* extra[] = {
+        &wallL_.slider, &wallL_.title, &wallR_.slider, &wallR_.title,
+        &wallF_.slider, &wallF_.title, &wallB_.slider, &wallB_.title,
+        &wallFl_.slider, &wallFl_.title, &wallC_.slider, &wallC_.title,
+        &t60Lo_.slider, &t60Lo_.title, &t60Hi_.slider, &t60Hi_.title,
+        &fdnInject_.slider, &fdnInject_.title, &air_.slider, &air_.title,
+        &matL_, &matR_, &matF_, &matB_, &matFl_, &matC_,
+        &matLLab_, &matRLab_, &matFLab_, &matBLab_, &matFlLab_, &matCLab_,
+        &binaural_
+    };
+    for (auto* c : extra)
+        c->setVisible (open);
+    setSize (1100, open ? 880 : 652);
+}
+
+void FullReflectionReverbEditor::layoutAdvanced()
+{
+    if (! advanced_.isVisible())
+        return;
+    advanced_.setBounds (getWidth() - 360, 10, 228, 28);
+    if (! advanced_.getToggleState())
+        return;
+
+    auto row = [] (Meter& m, juce::Rectangle<int> r)
+    {
+        m.title.setBounds (r.removeFromLeft (72));
+        m.slider.setBounds (r);
+    };
+    int x = 24, y = 656;
+    const int cellW = 168, cellH = 22, gap = 4;
+    Meter* betas[] = { &wallL_, &wallR_, &wallF_, &wallB_, &wallFl_, &wallC_ };
+    for (int i = 0; i < 6; ++i)
+        row (*betas[i], { x + i * (cellW + gap), y, cellW, cellH });
+
+    y = 686;
+    juce::Label* labs[] = { &matLLab_, &matRLab_, &matFLab_, &matBLab_, &matFlLab_, &matCLab_ };
+    juce::ComboBox* mats[] = { &matL_, &matR_, &matF_, &matB_, &matFl_, &matC_ };
+    for (int i = 0; i < 6; ++i)
+    {
+        const int cx = x + i * (cellW + gap);
+        labs[i]->setBounds (cx, y, 72, cellH);
+        mats[i]->setBounds (cx + 72, y, cellW - 72, cellH);
+    }
+
+    y = 718;
+    Meter* extras[] = { &t60Lo_, &t60Hi_, &fdnInject_, &air_ };
+    for (int i = 0; i < 4; ++i)
+        row (*extras[i], { x + i * (cellW + gap), y, cellW, cellH });
+    binaural_.setBounds (x + 4 * (cellW + gap), y, 200, 28);
+}
+
 void FullReflectionReverbEditor::paint (juce::Graphics& g)
 {
     g.fillAll (kBg);
@@ -363,6 +481,8 @@ void FullReflectionReverbEditor::paint (juce::Graphics& g)
 #endif
     paintRegion (g, { 924, 56, 160, 400 }, "LATE");
     paintRegion (g, { 16, 468, 1068, 168 }, "MIX");
+    if (advanced_.isVisible() && advanced_.getToggleState())
+        paintRegion (g, { 16, 644, 1068, 220 }, "ADVANCED / MATERIALS");
 }
 
 void FullReflectionReverbEditor::resized()
@@ -427,6 +547,7 @@ void FullReflectionReverbEditor::resized()
     place (mix_,        { 576, 496, 128, 128 });
     place (lateWidth_,  { 714, 496, 128, 128 });
     place (modulation_, { 852, 496, 128, 128 });
+    layoutAdvanced();
 }
 
 FullReflectionReverbEditor::~FullReflectionReverbEditor()

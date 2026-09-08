@@ -46,7 +46,7 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attach;
 
         void setup (FullReflectionReverbProcessor& proc, const juce::String& id,
-                    const juce::String& name, Look& lf, bool teal);
+                    const juce::String& name, Look& lf, int decimals = 2);
     };
 
     FullReflectionReverbProcessor& proc_;
@@ -70,13 +70,25 @@ private:
 
     juce::ToggleButton randomize_ { "Randomize ISM" };
     juce::ToggleButton bypass_ { "Bypass" };
+    juce::ToggleButton advanced_ { "Advanced / Materials" };
+    juce::ToggleButton binaural_ { "Binaural Monitor" };
+    Meter wallL_, wallR_, wallF_, wallB_, wallFl_, wallC_;
+    Meter t60Lo_, t60Hi_, fdnInject_, air_;
+    juce::ComboBox matL_, matR_, matF_, matB_, matFl_, matC_;
+    juce::Label matLLab_, matRLab_, matFLab_, matBLab_, matFlLab_, matCLab_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> randomizeAt_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAt_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> binauralAt_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAt_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> ceilAt_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> matLAt_, matRAt_,
+        matFAt_, matBAt_, matFlAt_, matCAt_;
 
     void setupSizeMenu();
     void applySizeMenu (int comboId);
+    void setupAdvanced();
+    void applyAdvancedVisibility();
+    void layoutAdvanced();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FullReflectionReverbEditor)
 };
