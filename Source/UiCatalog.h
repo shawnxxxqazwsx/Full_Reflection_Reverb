@@ -4,6 +4,17 @@
 
 // H: product vs listening/dev-debug control catalog.
 // DSP never reads these lists. IDs must stay stable (no rename for layout).
+//
+// Knobs-only ship wiring (FRR_LISTENING_DEBUG_UI ON; no Plan/Elevation):
+//   aligned: roomWidth/Depth/Height, srcX/Y/Z, lisX/Y/Z, ismOrder, wallBeta,
+//            scatter, ceilingFocus, ceilingAim, rt60, earlyLateMix, dryWet,
+//            preDelay, hfDamping, outputGain, lateWidth, modulation,
+//            randomizeIsm, bypass, planShape, ceilingType
+//   aligned preset: Size combo (no ID; writes room/pos/wallBeta/rt60)
+//   param / no control: wallBetaL…Ceil, matL…Ceil, t60Lo/Hi, fdnInject,
+//                       airAbsorption, binauralMonitor; immersive = host set
+//   has control / no param: none
+//   Plan/Elevation: compiled, setVisible(false)
 
 namespace fr {
 

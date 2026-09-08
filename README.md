@@ -6,7 +6,7 @@ Acoustic **“full reflection”** here means *near-specular* room walls (reflec
 
 Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lattice is not periodic in a single delay — the usual source of “sweeping echo” / flutter.
 
-**Not in this release:** Scheme L, diffraction portals, a convolution main path, >3OA, object beds. Official editor is **knobs-only** (no Plan / Elevation). Plan code stays compiled; restore with `-DFRR_LISTENING_DEBUG_UI=OFF`.
+**Not in this release:** Scheme L, diffraction portals, a convolution main path, >3OA, object beds. Official editor is Plan / Elevation / per-wall β / scatter. Listening-debug defaults **OFF**.
 
 ---
 
@@ -16,7 +16,7 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
 
 「全反射混响」是一个面向 Mac 的效果器（JUCE，VST3 / AU）。**早期**用 **Allen–Berkley 镜像声源法（ISM）** 算几何反射；**后期**用 **Jot 反馈延迟网络（FDN）**。默认总线是**立体声**；宿主也可以开 9.1.6（Atmos / ITU）、Auro 13.1，或 AmbiX FOA / HOA2 / HOA3（ACN+SN3D，Scheme I MIMO，VST3 ≤ 3OA）。墙面默认 β ≈ 0.98（接近全反射，但仍有损耗），**不是**把整段混响都做成超高阶 ISM，也 **不是** 只用无损 FDN 冒充房间。
 
-本版**没有**：Scheme L、衍射 portal、卷积主路径、3OA 以上。官方界面是**纯旋钮**（无 Plan / Elevation）。Plan 代码仍编译，`-DFRR_LISTENING_DEBUG_UI=OFF` 可恢复。
+本版**没有**：Scheme L、衍射 portal、卷积主路径、3OA 以上。官方界面是 Plan / Elevation / 每墙 β / Scatter。听音调试默认 **关**。
 
 ### 理论要点
 
@@ -131,7 +131,7 @@ cmake --build build-tests -j
 | Randomize ISM | **ON** | 打破规则格点 |
 | Bypass / Output gain | off / 0 dB | 旁通与输出 |
 
-官方界面是**纯旋钮听音窗**（无 Plan / Elevation）。Shape / Size / Ceiling 为下拉框。Dev（镜像计数、EDC dump）默认关闭。显示或隐藏 UI 不改音频。
+官方界面显示 **Plan / Elevation / 每墙 β / Scatter**。听音调试旋钮与 Dev（镜像计数、EDC dump、Focus 元数据）默认关闭。EDC dump 不是产品控件。显示或隐藏 UI 不改音频。
 
 宿主自动化列表与插件 GUI 内的控件文字均为 **英文**（Room Width、ISM Order、Dry/Wet…），避免 VST3/AU 及部分 Mac 字体把中文显示成乱码。文档里仍可用中文产品名「全反射混响」。
 
@@ -296,31 +296,19 @@ cmake --build build-tests -j
 
 See the Chinese table above. Defaults: **6×4×3 m** (Size = Studio Live ★), **β = 0.98**, **order 3**, **RT60 = 2.5 s**, **wet = 30%**, **Randomize ISM on**. Room sliders: **W/D 2–24 m**, **H 2–14 m** (booth through 20 m+ halls).
 
-Host-automatable IDs: `wallBetaL`…`wallBetaCeil` (no per-wall sliders on the knobs-only ship), `scatter`, `ceilingFocus`, `ceilingAim`. Hidden/host-only: `airAbsorption`, `fdnInject`, `binauralMonitor`, `t60Lo`/`t60Hi`, `matL…matCeil`. Size is **not** a parameter ID — it writes room / position / `wallBeta` / `rt60`.
+Host-automatable IDs: `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallBetaFloor`, `wallBetaCeil` (also in ROOM PLAN → Per-wall β), plus `scatter` on ROOM PLAN. Hidden/debug IDs: `airAbsorption`, `ceilingFocus`, `ceilingAim`, `fdnInject`, `binauralMonitor`, `t60Lo`/`t60Hi`, `matL…matCeil`. Size presets do **not** add a parameter ID — they write the existing room / position / `wallBeta` / `rt60` IDs and reset face trims to 0.98.
 
 ### Product vs debug controls (H)
 
-Temporary ship (`FRR_LISTENING_DEBUG_UI=ON`, `FRR_DEV_DEBUG_UI=OFF`) is **knobs-only**. The Plan / Elevation canvas is constructed then `setVisible(false)` — restore with `-DFRR_LISTENING_DEBUG_UI=OFF`. DSP does not read the flag. Catalog: `Source/UiCatalog.h`.
+Official ship (`FRR_LISTENING_DEBUG_UI=OFF`, `FRR_DEV_DEBUG_UI=OFF`) shows **Plan**, **Elevation**, **Per-wall β**, and **Scatter**. Listening-debug knobs (W/D/Src/Lis as a grid instead of the canvas) are opt-in only. Dev debug (image counts, EDC dump, Focus metadata) is a compile flag or host automation — **not** default product chrome. Catalog: `Source/UiCatalog.h`.
 
-| Control (English) | APVTS ID | Wiring |
-|-------------------|----------|--------|
-| Width / Depth / Height | `roomWidth` `roomDepth` `roomHeight` | aligned |
-| Src X/Y/Z, Lis X/Y/Z | `srcX`…`lisZ` | aligned |
-| ISM Order | `ismOrder` | aligned |
-| Wall Beta | `wallBeta` | aligned |
-| Scatter | `scatter` | aligned |
-| Ceiling Focus / Aim | `ceilingFocus` `ceilingAim` | aligned |
-| RT60, Early/Late, Dry/Wet | `rt60` `earlyLateMix` `dryWet` | aligned |
-| Pre-Delay, HF Damping, Output Gain | `preDelay` `hfDamping` `outputGain` | aligned |
-| Late Width, Modulation | `lateWidth` `modulation` | aligned |
-| Randomize ISM, Bypass | `randomizeIsm` `bypass` | aligned |
-| Shape, Ceiling | `planShape` `ceilingType` | aligned (combos) |
-| Size | *(none — writes existing IDs)* | aligned preset |
-| Per-wall β L…Ceil | `wallBetaL`…`wallBetaCeil` | param / no control |
-| Materials, T60 Lo/Hi | `matL`…`matCeil` `t60Lo` `t60Hi` | param / no control |
-| FDN Inject, Air, Binaural | `fdnInject` `airAbsorption` `binauralMonitor` | param / no control |
-| Immersive layout | *(host channel set)* | no editor control |
-| Plan / Elevation | — | compiled, hidden |
+| Surface | IDs (stable — do not rename) | Default UI |
+|---------|------------------------------|------------|
+| Product ROOM PLAN | `planShape`, `ceilingType`, `wallBetaL…Ceil`, `scatter` | ON |
+| Product EARLY / LATE / MIX | `ismOrder`, `wallBeta`, `roomHeight`, `rt60`, `dryWet`, `earlyLateMix`, … | ON |
+| Listening-debug knobs | same room/src/lis IDs, no new IDs | OFF (`-DFRR_LISTENING_DEBUG_UI=ON`) |
+| Dev / host-only | `ceilingFocus`, `ceilingAim`, `fdnInject`, `binauralMonitor`, materials, `airAbsorption` | OFF |
+| EDC dump | `EdcExport.h` / tests | never a product control |
 
 Showing or hiding the editor does not change audio. Same preset + same settings → identical render checksum (DSP does not read the UI flags).
 
@@ -348,7 +336,7 @@ Source/
   Materials.h                Per-face finish / T60(f) (Neutral = identity)
   EdcExport.h                ER / FDN / Full Schroeder EDC helpers (not product chrome)
   PluginProcessor.h/.cpp     Stereo default + 9.1.6 / Auro / FOA / HOA2 / HOA3
-  PluginEditor.h/.cpp        Knobs-only ship; Plan compiled, hidden (flag OFF restores)
+  PluginEditor.h/.cpp        Product Plan / Elevation / wall-β / scatter; debug flags default OFF
 Tests/IsmSanityCheck.cpp     Allen–Berkley + FDN / β / air / handoff / E2 / E3 / HOA / D′ EDC / materials
 ```
 

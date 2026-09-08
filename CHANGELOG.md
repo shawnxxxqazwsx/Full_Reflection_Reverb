@@ -2,12 +2,12 @@
 
 ## 1.2.1 — E2 ceiling DSP, E3 polygon ER, HOA, review fixes, Scheme I
 
-Release snapshot at **`65e5da9`** (+ docs / knobs-only UI). Default bus **stereo**. Early = ISM; late = FDN. Official editor is **knobs-only** (Plan / Elevation compiled, hidden). Restore Plan with `-DFRR_LISTENING_DEBUG_UI=OFF`.
+Release snapshot at **`65e5da9`**. Default bus **stereo**. Early = ISM; late = FDN. Official editor = Plan / Elevation / per-wall β / scatter. Listening-debug **OFF**.
 
 **Not in this release:** Scheme L, diffraction portals, convolution on the main path, >3OA, object beds. Ceiling Focus / materials / EDC dump are host or test-only — not product chrome.
 
 - **D′:** Named `kEarlyFdnInject = 0.16` (historical early→FDN feed; scale stays 0.16). **Power-complementary** RAZR/Ewert split: \(E_\mathrm{spec}=(1-s)E\) on ER (\(\sqrt{1-s}\) on the spec bus), \(E_\mathrm{diff}=sE\) (\(\sqrt{s}\)) through a 4-stage allpass smear → FDN. Last-order remaining spec+diff also feed the tank when \(s>0\). `scatter` default 0 (near-old peaks/EDC); two-tier wall/ceiling. **No FDN makeup as fake scatter.** D3 18–28 ms kept. ER∥FDN; H1/H2. Export: ER-only, FDN-only pre/post fade, Full Schroeder EDC. Accept: no EDC step in the D3 handoff band (0.829 dB); s↑ sparser ER + earlier FDN; inject on/off delta; no click changing s.
-- **H:** Temporary ship is **knobs-only** (`FRR_LISTENING_DEBUG_UI` default **ON**; macos-build ships knobs). Plan / Elevation / per-wall β stay compiled behind the flag / `setVisible(false)`. Scatter / Ceiling Focus / Aim are bound knobs. `FRR_DEV_DEBUG_UI` stays OFF. DSP-frozen: same-preset checksum identical. IDs not renamed.
+- **H:** Product Plan / Elevation (right dock) / per-wall β / `scatter` entry on ROOM PLAN. `FRR_LISTENING_DEBUG_UI` and `FRR_DEV_DEBUG_UI` default OFF (H5). Focus / EDC dump / materials stay debug/host-only. DSP-frozen: same-preset checksum identical with UI show/hide. No T60/wet/order default retune. IDs not renamed.
 - **E:** Each Valid+Visible (and shoe-box) image encodes **AmbiX ACN+SN3D** by arrival direction; order follows the host; stereo `process()` stays isolated.
 - **F:** HOA host downmix table (`hoaDownmixStereo`) + optional `binauralMonitor` (default OFF). Off does not change the main-bus hash.
 - **G:** Per-face materials + `t60Lo` / `t60Hi`. Neutral + 1.0 is identity. Distinct from `ceilingColor` / Ceiling Focus / Aim.
