@@ -219,8 +219,8 @@ void FullReflectionReverbProcessor::rebuildEarly() noexcept
     }
     else
     {
-        // Src / listener / Shape / Ceiling / β: ISM swap + FDN params only.
-        fdn_.setConfig (fdnCfg);
+        // Src / listener / Shape / Ceiling / β: ISM swap + queued FDN params.
+        fdn_.queueConfig (fdnCfg);
     }
 }
 

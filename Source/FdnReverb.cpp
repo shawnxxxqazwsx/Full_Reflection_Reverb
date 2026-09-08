@@ -76,12 +76,12 @@ void FdnReverb::prepare (double sampleRate)
     updateGains();
 }
 
-void FdnReverb::applyDelayLengths() noexcept
+void FdnReverb::computeDelayLengths (const FdnConfig& cfg, int* out) const noexcept
 {
-    const float fsScale = cfg_.sampleRate / 48000.0f;
-    const float longScale = clampf (cfg_.roomMean / 4.333f, 0.65f, 2.40f);
+    const float fsScale = cfg.sampleRate / 48000.0f;
+    const float longScale = clampf (cfg.roomMean / 4.333f, 0.65f, 2.40f);
     // Keep the shortest lines near ~45–55 ms so large halls can still join at 50–80 ms.
-    const float shortScale = clampf (cfg_.roomMean / 4.333f, 0.65f, 1.15f);
+    const float shortScale = clampf (cfg.roomMean / 4.333f, 0.65f, 1.15f);
 
     for (int i = 0; i < kLines; ++i)
     {
@@ -90,10 +90,16 @@ void FdnReverb::applyDelayLengths() noexcept
         len = std::max (17, len);
         if (allocated_[i] > 0)
             len = std::min (len, allocated_[i]);
-        length_[i] = len;
+        out[i] = len;
+    }
+}
+
+void FdnReverb::applyDelayLengths() noexcept
+{
+    computeDelayLengths (cfg_, length_.data());
+    for (int i = 0; i < kLines; ++i)
         if (length_[i] > 0 && write_[i] >= length_[i])
             write_[i] %= length_[i];
-    }
 }
 
 void FdnReverb::reset() noexcept
@@ -124,20 +130,54 @@ void FdnReverb::setConfig (const FdnConfig& cfg) noexcept
     updateGains();
 }
 
+void FdnReverb::queueUpdate (const FdnConfig& cfg, bool retuneLengths) noexcept
+{
+    const int live = queueIdx_.load (std::memory_order_acquire);
+    const int w = 1 - live;
+    queue_[w].cfg = cfg;
+    queue_[w].retune = retuneLengths;
+    if (retuneLengths)
+        computeDelayLengths (cfg, queue_[w].length);
+    queueIdx_.store (w, std::memory_order_release);
+    queueGen_.fetch_add (1, std::memory_order_release);
+}
+
+void FdnReverb::queueConfig (const FdnConfig& cfg) noexcept
+{
+    queueUpdate (cfg, false);
+}
+
 void FdnReverb::applyRoomScale (const FdnConfig& cfg) noexcept
 {
-    setConfig (cfg);
+    queueUpdate (cfg, true);
+}
 
-    const uint32_t live = publishedGen_.load (std::memory_order_acquire);
-    int spins = 0;
-    while (audioGen_.load (std::memory_order_acquire) != live && spins < 4000)
-        ++spins;
-
-    applyDelayLengths();
-    // Keep tank energy — Src / Shape / Ceiling must not chop the tail.
-    // prepare()/releaseResources() still call reset().
+void FdnReverb::consumeQueuedUpdate() noexcept
+{
+    const uint32_t g = queueGen_.load (std::memory_order_acquire);
+    if (g == appliedQueueGen_)
+        return;
+    const int idx = queueIdx_.load (std::memory_order_acquire);
+    const QueuedUpdate q = queue_[(size_t) idx];
+    // Geometry queue owns room / handoff / ceiling. Late knobs stay with setConfig
+    // (audio thread) so a queued rebuild cannot stomp RT60 mid-block.
+    cfg_.roomMean = clampf (q.cfg.roomMean, 1.5f, 24.0f);
+    cfg_.handoffSeconds = clampf (q.cfg.handoffSeconds, 0.0f, 0.40f);
+    cfg_.handoffGain = clampf (q.cfg.handoffGain, 0.0f, 1.5f);
+    cfg_.ceilingColor = clampf (q.cfg.ceilingColor, 0.0f, 0.12f);
+    if (q.cfg.sampleRate > 1.0f)
+        cfg_.sampleRate = q.cfg.sampleRate;
+    if (q.retune)
+    {
+        for (int i = 0; i < kLines; ++i)
+        {
+            length_[i] = q.length[i];
+            if (length_[i] > 0 && write_[i] >= length_[i])
+                write_[i] %= length_[i];
+        }
+    }
     updateGains();
-    publishedGen_.store (live + 1, std::memory_order_release);
+    appliedQueueGen_ = g;
 }
 
 void FdnReverb::updateGains() noexcept
@@ -169,7 +209,17 @@ void FdnReverb::updateGains() noexcept
 
 float FdnReverb::totalDelaySeconds() const noexcept
 {
+    const uint32_t g = queueGen_.load (std::memory_order_acquire);
+    const int idx = queueIdx_.load (std::memory_order_acquire);
+    const bool pending = (g != appliedQueueGen_) && queue_[(size_t) idx].retune;
     int samples = 0;
+    if (pending)
+    {
+        for (int i = 0; i < kLines; ++i)
+            samples += queue_[(size_t) idx].length[i];
+        const float fs = std::max (1.0f, queue_[(size_t) idx].cfg.sampleRate);
+        return (float) samples / fs;
+    }
     for (int i = 0; i < kLines; ++i)
         samples += length_[i];
     return (float) samples / std::max (1.0f, cfg_.sampleRate);
@@ -180,7 +230,7 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
     if (in == nullptr || outL == nullptr || outR == nullptr || predelay_.empty())
         return;
 
-    audioGen_.store (publishedGen_.load (std::memory_order_acquire), std::memory_order_release);
+    consumeQueuedUpdate();
 
     const float fs = cfg_.sampleRate;
     // Align first late energy with the ISM join: onset = predelay + handoff,
@@ -305,7 +355,7 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
     if (in == nullptr || out == nullptr || nOut <= 0 || predelay_.empty())
         return;
 
-    audioGen_.store (publishedGen_.load (std::memory_order_acquire), std::memory_order_release);
+    consumeQueuedUpdate();
 
     const float fs = cfg_.sampleRate;
     int minLen = length_[0];

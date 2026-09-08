@@ -30,9 +30,13 @@ public:
 
     void prepare (double sampleRate);
     void reset() noexcept;
+    /** Immediate. Call from the audio thread (or from tests before process). */
     void setConfig (const FdnConfig& cfg) noexcept;
-    /** Message-thread: retune delay lengths to roomMean. Does not clear the tank. */
+    /** Message-thread: queue a roomMean length retune. Applied at the next process()
+        block start. Does not clear the tank and does not write length_[] here. */
     void applyRoomScale (const FdnConfig& cfg) noexcept;
+    /** Message-thread: queue handoff / ceiling / RT params without retuning lengths. */
+    void queueConfig (const FdnConfig& cfg) noexcept;
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
     /** Late energy per speaker. Stereo process() is unchanged. nOut ≤ 16. */
     void setSurroundDecode (const float* weights /* nOut * kLines */, int nOut) noexcept;
@@ -44,6 +48,16 @@ public:
 private:
     void updateGains() noexcept;
     void applyDelayLengths() noexcept;
+    void computeDelayLengths (const FdnConfig& cfg, int* out) const noexcept;
+    void queueUpdate (const FdnConfig& cfg, bool retuneLengths) noexcept;
+    void consumeQueuedUpdate() noexcept;
+
+    struct QueuedUpdate
+    {
+        FdnConfig cfg {};
+        int length[kLines] {};
+        bool retune = false;
+    };
 
     FdnConfig cfg_ {};
     std::array<std::vector<float>, kLines> lines_ {};
@@ -65,8 +79,10 @@ private:
 
     float inputScale_ = 0.25f;
 
-    std::atomic<uint32_t> publishedGen_ { 0 };
-    std::atomic<uint32_t> audioGen_ { 0 };
+    QueuedUpdate queue_[2] {};
+    std::atomic<int> queueIdx_ { 0 };
+    std::atomic<uint32_t> queueGen_ { 0 };
+    uint32_t appliedQueueGen_ { 0 };
 };
 
 } // namespace fr
