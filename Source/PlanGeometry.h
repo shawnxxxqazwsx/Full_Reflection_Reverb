@@ -662,6 +662,31 @@ inline bool visibleSegments (const CollectCtx& ctx, const Vec2* hits, int nPts) 
     return true;
 }
 
+/** Straight XY segment hits no plan wall in (0,1). Shoe-box / corridor = open. */
+inline bool planSegmentClear (PlanShape shape, float Lx, float Ly,
+                              float x0, float y0, float x1, float y1) noexcept
+{
+    if (! usesPolygonalIsm (shape))
+        return true;
+    Wall walls[kMaxWalls];
+    const int nWalls = buildPlanWalls (shape, Lx, Ly, walls, kMaxWalls);
+    const float dx = x1 - x0;
+    const float dy = y1 - y0;
+    if (dx * dx + dy * dy < 1.0e-12f)
+        return true;
+    for (int w = 0; w < nWalls; ++w)
+    {
+        float t = 0.f, u = 0.f;
+        if (! raySegFull (x0, y0, dx, dy,
+                          walls[w].a.x, walls[w].a.y, walls[w].b.x, walls[w].b.y, t, u))
+            continue;
+        if (t > kBoundTol && t < 1.f - kBoundTol
+            && u >= -kBoundTol && u <= 1.f + kBoundTol)
+            return false;
+    }
+    return true;
+}
+
 inline float imageScore (const CollectCtx& ctx, int depth) noexcept
 {
     const float dx = ctx.images[depth].x - ctx.lis.x;

@@ -52,6 +52,8 @@ struct IsmConfig
     ImmersiveLayout immersive = ImmersiveLayout::stereo; // stereo process ignores this
     PlanShape planShape = PlanShape::shoeBox; // shoeBox/corridor exact; others piecewise walls
     CeilingType ceilingType = CeilingType::flat; // flat = exact Z lattice; vaults stretch + scatter
+    float ceilingFocus = 0.0f; // 0 none … 1 full type focus (ER only; dome > barrel)
+    float ceilingAim = 0.40f;  // 0 lateral/Barron … 1 overhead; does not feed FDN
     bool legacyPlanWarp = false; // tests only: a2622b2 XY scale instead of C1 walls
 };
 
@@ -90,6 +92,12 @@ struct IsmBuildResult
     bool  clampedToPlan = false;
     int   polyInvalidDropped = 0;
     int   polyOccludedDropped = 0;
+    // C / SEE-Barron ER metadata (geometry commit). Hidden from the official editor.
+    float firstCeilingDelay = 0.0f;   // first |dirZ|>0.45 tap; 0 if none
+    float meanElevation = 0.0f;       // energy-weighted |dirZ|
+    float meanLateralBias = 0.0f;     // energy-weighted |dirX|
+    float earlyOverheadRatio = 0.0f;  // overhead / total early
+    float seeOmegaEff = 0.0f;         // overhead share in the first 15 ms (Ωeff proxy)
 };
 
 /** Allen–Berkley image source engine (early reflections only).

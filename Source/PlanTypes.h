@@ -161,6 +161,42 @@ inline float ceilingEarlyEfficiency (CeilingType t, float dirX, float dirY, floa
     return s < 0.45f ? 0.45f : (s > 1.0f ? 1.0f : s);
 }
 
+/** Concave focus strength. Cylinder (barrel) < sphere (dome). Flat = 0. ER only. */
+inline float ceilingFocusStrength (CeilingType t) noexcept
+{
+    switch (t)
+    {
+        case CeilingType::barrel:     return 0.20f;
+        case CeilingType::wideBarrel: return 0.12f;
+        case CeilingType::dome:       return 0.36f;
+        default:                      return 0.0f;
+    }
+}
+
+/** Combined ER scale: SEE constraint × focus (overhead) × aim (Barron mix).
+    aim 0 = protect lateral; 1 = allow overhead focus. FDN must not use this. */
+inline float ceilingErScale (CeilingType t, float focus, float aim,
+                             float dirX, float dirY, float dirZ) noexcept
+{
+    const float see = ceilingEarlyEfficiency (t, dirX, dirY, dirZ);
+    if (focus <= 1.0e-6f)
+        return see;
+    const float elev2 = dirZ * dirZ;
+    const float lat2  = dirX * dirX;
+    const float foc = 1.0f + focus * ceilingFocusStrength (t) * elev2;
+    const float latKeep = (1.0f - aim) * 0.15f * lat2 * (1.0f - elev2);
+    const float ohTaper = 1.0f - (1.0f - aim) * 0.20f * elev2;
+    float g = see * foc * (1.0f + latKeep) * ohTaper;
+    return g < 0.40f ? 0.40f : (g > 1.85f ? 1.85f : g);
+}
+
+/** ITDG pull-in for focused ceiling arrivals. 0 on flat / focus=0. */
+inline float ceilingFocusDelayShrink (CeilingType t, float focus, float dirZ) noexcept
+{
+    const float s = focus * ceilingFocusStrength (t) * dirZ * dirZ * 0.18f;
+    return s < 0.0f ? 0.0f : (s > 0.12f ? 0.12f : s);
+}
+
 /** Mild FDN HF add (0–0.08). Combined with D4 so user HF / large rooms do not double-muffle. */
 inline float ceilingFdnColor (CeilingType t) noexcept
 {
@@ -178,11 +214,11 @@ inline const char* ceilingHonestyTooltip (CeilingType t) noexcept
     switch (t)
     {
         case CeilingType::barrel:
-            return "Barrel vault — taller Z lattice + light scatter; overhead ER is SEE-constrained (approx).";
+            return "Barrel vault — taller Z lattice + light scatter; Ceiling Focus is a weak cylinder (ER only).";
         case CeilingType::wideBarrel:
-            return "Wide barrel — shallower vault than Barrel; ceiling images stretch less; mild SEE.";
+            return "Wide barrel — shallower vault than Barrel; mild SEE + weaker focus.";
         case CeilingType::dome:
-            return "Dome — tallest vault + most ceiling scatter; overhead ER is SEE-constrained (not a spherical mesh).";
+            return "Dome — tallest vault; Ceiling Focus is a stronger sphere (ER only, not an FDN bowl).";
         case CeilingType::flat:
         default:
             return "Flat — exact shoe-box ceiling / floor image lattice.";

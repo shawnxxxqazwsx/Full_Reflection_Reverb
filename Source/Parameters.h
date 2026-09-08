@@ -41,6 +41,9 @@ namespace IDs
     // ceilingType is geometry-dirty (vault Z lattice + scatter) and also late (FDN colour).
     inline constexpr const char* planShape     = "planShape";
     inline constexpr const char* ceilingType   = "ceilingType";
+    // ER-only concave focus / Barron aim. Hidden from the official editor; host-automatable.
+    inline constexpr const char* ceilingFocus  = "ceilingFocus";
+    inline constexpr const char* ceilingAim    = "ceilingAim";
 }
 
 inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
@@ -118,6 +121,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         ceilings.add (fr::kCeilingTypeLabels[i]);
     p.push_back (std::make_unique<AudioParameterChoice> (
         ParameterID { IDs::ceilingType, 1 }, "Ceiling Type", ceilings, 0));
+    p.push_back (floatParam (IDs::ceilingFocus, "Ceiling Focus", 0.0f, 1.0f, 0.50f, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::ceilingAim,   "Ceiling Aim",   0.0f, 1.0f, 0.40f, "", 1.0f, 2));
 
     return { p.begin(), p.end() };
 }

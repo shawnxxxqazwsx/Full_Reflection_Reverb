@@ -13,7 +13,8 @@ namespace
         IDs::ismOrder, IDs::wallBeta, IDs::randomizeIsm,
         IDs::wallBetaL, IDs::wallBetaR, IDs::wallBetaF, IDs::wallBetaB,
         IDs::wallBetaFloor, IDs::wallBetaCeil, IDs::airAbsorption,
-        IDs::planShape, IDs::ceilingType
+        IDs::planShape, IDs::ceilingType,
+        IDs::ceilingFocus, IDs::ceilingAim
     };
 
     constexpr const char* kLateIds[] = {
@@ -92,6 +93,8 @@ fr::IsmConfig FullReflectionReverbProcessor::currentIsmConfig() const
                                                juce::roundToInt (readParam (IDs::planShape)));
     c.ceilingType = (fr::CeilingType) juce::jlimit (0, fr::kNumCeilingTypes - 1,
                                                    juce::roundToInt (readParam (IDs::ceilingType)));
+    c.ceilingFocus = readParam (IDs::ceilingFocus);
+    c.ceilingAim = readParam (IDs::ceilingAim);
     return c;
 }
 

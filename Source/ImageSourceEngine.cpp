@@ -84,9 +84,54 @@ void fillTapFromImage (IsmTap& tap, const IsmConfig& cfg,
         tap.dirY = dy / dn;
         tap.dirZ = dz / dn;
     }
-    const float see = ceilingEarlyEfficiency (cfg.ceilingType, tap.dirX, tap.dirY, tap.dirZ);
-    tap.gainL *= see;
-    tap.gainR *= see;
+    const float er = ceilingErScale (cfg.ceilingType, cfg.ceilingFocus, cfg.ceilingAim,
+                                    tap.dirX, tap.dirY, tap.dirZ);
+    tap.gainL *= er;
+    tap.gainR *= er;
+    const float shrink = ceilingFocusDelayShrink (cfg.ceilingType, cfg.ceilingFocus, tap.dirZ);
+    if (shrink > 1.0e-6f)
+    {
+        const float keep = 1.0f - shrink;
+        tap.delaySeconds *= keep;
+        packLagrange3 (std::max (1.0f, (rL / c) * fs * keep), tap.delayIntL, tap.hL);
+        packLagrange3 (std::max (1.0f, (rR / c) * fs * keep), tap.delayIntR, tap.hR);
+    }
+}
+
+void fillCeilingMeta (IsmBuildResult& out, const IsmTap* taps, int n) noexcept
+{
+    double eTot = 0, eOver = 0, eLat = 0, eW = 0, eEl = 0, e15 = 0, e15o = 0;
+    float firstCeil = 0.0f;
+    for (int i = 0; i < n; ++i)
+    {
+        const auto& t = taps[i];
+        const double e = (double) t.gainL * t.gainL + (double) t.gainR * t.gainR;
+        eTot += e;
+        const float az = std::abs (t.dirZ);
+        const float ax = std::abs (t.dirX);
+        eW += e * (double) az;
+        eEl += e * (double) ax;
+        if (az > 0.45f)
+        {
+            eOver += e;
+            if (firstCeil <= 0.0f || t.delaySeconds < firstCeil)
+                firstCeil = t.delaySeconds;
+        }
+        else if (ax > 0.45f)
+            eLat += e;
+        if (t.delaySeconds <= 0.015f)
+        {
+            e15 += e;
+            if (az > 0.45f)
+                e15o += e;
+        }
+    }
+    out.firstCeilingDelay = firstCeil;
+    out.meanElevation = eTot > 1.0e-18 ? (float) (eW / eTot) : 0.0f;
+    out.meanLateralBias = eTot > 1.0e-18 ? (float) (eEl / eTot) : 0.0f;
+    out.earlyOverheadRatio = eTot > 1.0e-18 ? (float) (eOver / eTot) : 0.0f;
+    out.seeOmegaEff = e15 > 1.0e-18 ? (float) (e15o / e15) : 0.0f;
+    (void) eLat;
 }
 
 } // namespace
@@ -104,6 +149,8 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     cfg.speedOfSound = clampf (cfg.speedOfSound, 300.0f, 400.0f);
     cfg.sampleRate = clampf (cfg.sampleRate, 22050.0f, 192000.0f);
     cfg.airAbsorption = clampf (cfg.airAbsorption, 0.0f, 0.02f);
+    cfg.ceilingFocus = clampf (cfg.ceilingFocus, 0.0f, 1.0f);
+    cfg.ceilingAim = clampf (cfg.ceilingAim, 0.0f, 1.0f);
     cfg.rt60 = clampf (cfg.rt60, 0.15f, 12.0f);
 
     if (! cfg.perWallExplicit)
@@ -179,6 +226,11 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                         if (order > N)
                             continue;
                         if (order == 0 && ! cfg.includeDirect)
+                            continue;
+                        if (im.order == 0 && (hitsZH > 0 || hitsZ0 > 0)
+                            && ! planGeo::planSegmentClear (cfg.planShape, cfg.lx, cfg.ly,
+                                                            cfg.lis.x, cfg.lis.y,
+                                                            cfg.src.x, cfg.src.y))
                             continue;
 
                         float ix = im.x;
@@ -399,6 +451,7 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     out.lateHandoffSeconds = fade0;
     out.handoffBandEnergy = bandEnergy;
     out.lateHandoffGain = handoffGainFromEdr (tMix, bandEnergy, cfg.rt60);
+    fillCeilingMeta (out, scratch.data(), nTaps);
     return out;
 }
 

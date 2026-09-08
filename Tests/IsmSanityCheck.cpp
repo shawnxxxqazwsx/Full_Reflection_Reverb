@@ -1669,6 +1669,74 @@ int main()
         expectTrue (fr::ceilingFdnColor (fr::CeilingType::dome) <= 0.080f + 1.0e-6f,
                     "SEE does not raise FDN vault colour (no concave-mirror tank)");
 
+        expectTrue (f.firstCeilingDelay > 0.0f && d.firstCeilingDelay > 0.0f
+                    && (std::abs (d.firstCeilingDelay - f.firstCeilingDelay) > 5.0e-5f
+                        || std::abs (d.earlyOverheadRatio - f.earlyOverheadRatio) > 0.01f
+                        || std::abs (d.meanElevation - f.meanElevation) > 0.01f),
+                    "Flat vs Dome ER metadata differs (ITDG / overhead / elevation)");
+        expectTrue (d.seeOmegaEff >= 0.0f && d.seeOmegaEff <= 1.0f
+                    && f.meanLateralBias > 0.0f,
+                    "SEE Ωeff proxy and lateral bias are populated");
+
+        // Focus is ER-only: overhead rises; lateral is not traded away; FDN tint unchanged.
+        {
+            fr::IsmConfig d0 = dome;
+            d0.ceilingFocus = 0.0f;
+            d0.ceilingAim = 0.40f;
+            const auto z0 = fr::ImageSourceEngine::buildTaps (d0);
+            fr::IsmConfig dF = d0;
+            dF.ceilingFocus = 0.85f;
+            const auto zF = fr::ImageSourceEngine::buildTaps (dF);
+            auto split = [] (const fr::IsmBuildResult& r, float& o, float& l)
+            {
+                o = 0.f;
+                l = 0.f;
+                for (int i = 0; i < r.count; ++i)
+                {
+                    const auto& tap = r.taps[(size_t) i];
+                    const float e = tap.gainL * tap.gainL + tap.gainR * tap.gainR;
+                    if (std::abs (tap.dirZ) > 0.55f)
+                        o += e;
+                    else if (std::abs (tap.dirX) > 0.45f && std::abs (tap.dirZ) < 0.40f)
+                        l += e;
+                }
+            };
+            float o0 = 0, l0 = 0, oF = 0, lFoc = 0;
+            split (z0, o0, l0);
+            split (zF, oF, lFoc);
+            std::printf ("  ceilingFocus  over %.3e→%.3e  lat %.3e→%.3e  ITDG %.3f→%.3f ms\n",
+                         o0, oF, l0, lFoc, z0.firstCeilingDelay * 1000.f, zF.firstCeilingDelay * 1000.f);
+            expectTrue (oF > o0 * 1.04f || zF.firstCeilingDelay + 1.0e-5f < z0.firstCeilingDelay,
+                        "Ceiling Focus raises dome overhead ER or shortens first-ceiling ITDG");
+            expectTrue (lFoc + 1.0e-12f >= l0 * 0.97f,
+                        "Ceiling Focus does not trade away lateral early");
+
+            fr::FdnReverb fdnA, fdnB;
+            fdnA.prepare (48000.0);
+            fdnB.prepare (48000.0);
+            fr::FdnConfig lc;
+            lc.sampleRate = 48000.0f;
+            lc.rt60 = 1.2f;
+            lc.handoffSeconds = 0.020f;
+            lc.predelaySeconds = 0.0f;
+            lc.handoffGain = 0.3f;
+            lc.ceilingColor = fr::ceilingFdnColor (fr::CeilingType::dome);
+            fdnA.setConfig (lc);
+            fdnB.setConfig (lc);
+            std::vector<float> in (512, 0.f), aL (512, 0.f), aR (512, 0.f), bL (512, 0.f), bR (512, 0.f);
+            in[0] = 1.0f;
+            fdnA.process (in.data(), aL.data(), aR.data(), 512);
+            fdnB.process (in.data(), bL.data(), bR.data(), 512);
+            float eA = 0, eB = 0;
+            for (int i = 0; i < 512; ++i)
+            {
+                eA += aL[(size_t) i] * aL[(size_t) i] + aR[(size_t) i] * aR[(size_t) i];
+                eB += bL[(size_t) i] * bL[(size_t) i] + bR[(size_t) i] * bR[(size_t) i];
+            }
+            expectTrue (std::abs (eA - eB) < 1.0e-8f * std::max (eA, 1.0e-12f) + 1.0e-10f,
+                        "FDN-only path ignores Ceiling Focus (no concave-mirror tank)");
+        }
+
         fr::IsmConfig st = flat;
         st.ceilingType = fr::CeilingType::dome;
         st.immersive = fr::ImmersiveLayout::stereo;

@@ -6,6 +6,7 @@
 
 - **E2:** Flat / Barrel / Dome / Wide Barrel affect ISM Z lattice + mild FDN colour. Does not raise `airAbsorption`; colour fades when user HF / room extra is already dark
 - **C:** Barron-style early efficiency constrains barrel/dome stacked gain: overhead arrivals are reduced vs lateral. ER-only — FDN colour is not a concave-mirror. Coordinates with wall β / airAbsorption / D4 (does not raise them)
+- **C (SEE/Barron ship):** ER metadata (`firstCeilingDelay`, elevation / lateral bias, overhead ratio, 15 ms Ωeff proxy). Host params `ceilingFocus` (ER concave focus; dome > barrel) and `ceilingAim` (lateral↔overhead). Focus never enters the FDN. Order-0 floor/ceiling images on a polygon also use B’s Visible LOS. Official editor stays hidden (no new chrome)
 - **E3:** Vineyard / L-Shape / Polygon use piecewise wall-image ER (8-pt wrap / 6-pt L / 8-gon). Shoe-box / corridor stay exact
 - **B:** Polygon ISM keeps an image only if **Valid** (backtracked hit ∈ wall segment) **and** **Visible** (physical segments hit no other face). Invalid/occluded are dropped and counted — never a shoe-box retopology. DFS frontier capped at 4096 with 1/r·β energy prune. Shoe-box / corridor stay the exact grid. Clamp (H3) stays explicit for exterior points.
 - **M5:** Late Width now spreads speaker-bed / surround decode (quiet LFE skipped) and widens HOA Y. Stereo `process()` Mid/Side path unchanged
