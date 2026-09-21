@@ -6,7 +6,7 @@ Acoustic **“full reflection”** here means *near-specular* room walls (reflec
 
 Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lattice is not periodic in a single delay — the usual source of “sweeping echo” / flutter.
 
-**Not in this release:** Scheme L, diffraction portals, a convolution main path, >3OA, object beds. Official editor is Plan / Elevation / per-wall β / scatter. Listening-debug defaults **OFF**.
+**Not in this release:** Scheme L, diffraction portals, a convolution main path, >3OA, object beds. Shipped editor is the knobs console (RT60, Dry/Wet, Early/Late, Scatter always visible). Plan / Elevation stays compiled and hidden (`FRR_LISTENING_DEBUG_UI` defaults **ON**).
 
 ---
 
@@ -16,7 +16,7 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
 
 「全反射混响」是一个面向 Mac 的效果器（JUCE，VST3 / AU）。**早期**用 **Allen–Berkley 镜像声源法（ISM）** 算几何反射；**后期**用 **Jot 反馈延迟网络（FDN）**。默认总线是**立体声**；宿主也可以开 9.1.6（Atmos / ITU）、Auro 13.1，或 AmbiX FOA / HOA2 / HOA3（ACN+SN3D，Scheme I MIMO，VST3 ≤ 3OA）。墙面默认 β ≈ 0.98（接近全反射，但仍有损耗），**不是**把整段混响都做成超高阶 ISM，也 **不是** 只用无损 FDN 冒充房间。
 
-本版**没有**：Scheme L、衍射 portal、卷积主路径、3OA 以上。官方界面是 Plan / Elevation / 每墙 β / Scatter。听音调试默认 **关**。
+本版**没有**：Scheme L、衍射 portal、卷积主路径、3OA 以上。出厂界面是旋钮台（RT60、Dry/Wet、Early/Late、Scatter 常驻）。Plan / Elevation 仍编译，默认隐藏（`FRR_LISTENING_DEBUG_UI` 默认 **开**）。
 
 ### 理论要点
 
@@ -120,17 +120,19 @@ cmake --build build-tests -j
 | Plan Shape / Ceiling Type | Shoe-box / Flat | Shape 会重建早期：鞋盒/走廊精确格点；Fan/Ellipse/Horseshoe/Vineyard/L/Polygon 为折线墙镜像（近似）。天花进 Z 格 + 轻度 FDN 染色 |
 | Wall β | 0.98 | 近镜面反射；六面默认跟它走 |
 | Wall Beta Left/Right/Front/Back/Floor/Ceiling | 0.98 | 每墙相对 trim（ROOM PLAN → Per-wall β；宿主可自动化） |
-| Scatter | 0 | 产品入口（ROOM PLAN）。0 = 旧镜面 ER。不是 Ceiling Focus |
-| Air Absorption | 0.0012 /m | ISM 路径空气吸收强度（隐藏 / 调试参数） |
-| RT60 | 2.5 s | 后期 FDN 混响时间 |
-| Early/Late mix | 0.42 | 0 = 仅早期，1 = 仅后期 |
-| Dry/Wet | **30%** | 干湿比 |
+| Scatter | **0.30** | 功率互补 s(f)：早期留 (1−s)，FDN 拿走 s。0 = 旧镜面。不是 Randomize ISM |
+| Air Absorption | 0.0012 /m | ISM 路径空气吸收强度（Reflections 页） |
+| RT60 | **3.20 s** | 后期主体 T60。Size **不写**这个旋钮 |
+| Early/Late mix | **0.70** | 0 = 早期，1 = FDN 尾。湿声早期再乘 `earlyWetGain` |
+| Dry/Wet | **38%** | 干湿比。旋钮，不是推子 |
+| Late Width | **1.20** | 后期立体声 Side、扬声器床展开、HOA Y。不是房间宽度（米） |
 | Pre-delay | 8 ms | 湿声预延迟 |
-| HF damping | 0.35 | 后期高频阻尼 |
+| HF damping | **0.28** | 只缩短约 4 kHz 以上的空气段 |
+| Modulation | **0.30** | FDN 调制。0 = 整数延迟 |
 | Randomize ISM | **ON** | 打破规则格点 |
 | Bypass / Output gain | off / 0 dB | 旁通与输出 |
 
-官方界面显示 **Plan / Elevation / 每墙 β / Scatter**。听音调试旋钮与 Dev（镜像计数、EDC dump、Focus 元数据）默认关闭。EDC dump 不是产品控件。显示或隐藏 UI 不改音频。
+出厂界面是旋钮台，不是 Plan。Dev（镜像计数、EDC dump、Focus 元数据）默认关闭。EDC dump 不是产品控件。显示或隐藏 UI 不改音频。
 
 宿主自动化列表与插件 GUI 内的控件文字均为 **英文**（Room Width、ISM Order、Dry/Wet…），避免 VST3/AU 及部分 Mac 字体把中文显示成乱码。文档里仍可用中文产品名「全反射混响」。
 
@@ -138,7 +140,7 @@ cmake --build build-tests -j
 
 **Fan/Wrap Size**（包围盒仍是房间尺寸；所列 Shape 均有对应早期近似）：
 
-| 菜单 | Shape | Ceiling | W×D×H | β | RT60 |
+| 菜单 | Shape | Ceiling | W×D×H | β | RT60 建议 |
 |------|-------|---------|-------|---|------|
 | Fan Intimate ★ | Fan Hall | Dome | 9×7×6 | 0.97 | 2.00 |
 | Fan Lyric ★ | Fan Hall | Barrel Vault | 12×9×8 | 0.98 | 2.50 |
@@ -149,7 +151,7 @@ cmake --build build-tests -j
 | Ellipse Court ★ | Ellipse | Dome | 11×8×7 | 0.975 | 2.30 |
 | Vineyard Studio ★ | Vineyard Wrap | Barrel Vault | 10×8×5.5 | 0.95 | 1.80 |
 
-| 菜单 | W×D×H | β | RT60 |
+| 菜单 | W×D×H | β | RT60 建议 |
 |------|-------|---|------|
 | Vocal Booth | 2.4×2.0×2.3 | 0.88 | 0.35 |
 | Iso Booth | 2.6×2.1×2.4 | 0.90 | 0.45 |
@@ -166,7 +168,7 @@ cmake --build build-tests -j
 
 `wallBeta` 仍是编辑器上的总控：每面 \(\beta_i = \texttt{wallBeta}\times(\texttt{wallBetaFace}_i/0.98)\)。六面默认 0.98 时，拉 Wall Beta 等于六面一起变。
 
-**试听（Mac Standalone / 宿主）：** Dry/Wet 约 30–40%，Early/Late 0.42，Randomize ISM 开。军鼓/拍手 + 粉红噪声扫频。Vocal Booth / Control Room 听 50 ms 附近不要空、不要轰；Studio Live ★ 听后期 Mid 仍在；Bathroom-ish ★ 开关 Randomize 对比扫频回声；Cathedral-ish ★ 听 70–80 ms 接缝不要金属、高频不要炸。拉低 Wall β 应让后期早期变稀；声源拉远应变暗而不是发糊。同一 W×D×H 下把 Shape 切到 Fan Hall / Ellipse / Horseshoe / Vineyard / L-Shape / Polygon，早期时延和方向应能听出变化（近似，不是光学级）。Corridor 必须仍对齐鞋盒。天花 Flat vs Dome：穹顶镜像略晚/略弱，尾略暗，HF 保持 0.35 不应双倍发闷。
+**试听（Mac Standalone / 宿主）：** 出厂为 Dry/Wet 38%、Early/Late 0.70、Scatter 0.30、RT60 3.20 s、Late Width 1.20，Randomize ISM 开。军鼓/拍手 + 粉红噪声扫频。Vocal Booth / Control Room 听 50 ms 附近不要空、不要轰；Studio Live ★ 听后期 Mid 仍在；Bathroom-ish ★ 开关 Randomize 对比扫频回声；Cathedral-ish ★ 听 70–80 ms 接缝不要金属、高频不要炸。拉低 Wall β 应让后期早期变稀；声源拉远应变暗而不是发糊。同一 W×D×H 下把 Shape 切到 Fan Hall / Ellipse / Horseshoe / Vineyard / L-Shape / Polygon，早期时延和方向应能听出变化（近似，不是光学级）。Corridor 必须仍对齐鞋盒。天花 Flat vs Dome：穹顶镜像略晚/略弱，尾略暗，HF 保持 0.35 不应双倍发闷。
 
 实时线程：`processBlock` 不分配内存。ISM 抽头在消息线程重建，经双缓冲 + 代数握手再交给音频线程。
 
@@ -228,7 +230,7 @@ Cubic rooms + high β make image arrival times nearly harmonic. Sweeps and noise
 
 ### Mac / Standalone listening checklist
 
-Load **Full Reflection Reverb** (Standalone or VST3/AU). Dry/Wet ~30–40%, Early/Late ~0.42, Randomize ISM **On**, a short snare / clap and a pink-noise sweep.
+Load **Full Reflection Reverb** (Standalone or VST3/AU). Shipped defaults: Dry/Wet **38%**, Early/Late **0.70**, Scatter **0.30**, RT60 **3.20 s**, Late Width **1.20**, Randomize ISM **On**. A short snare / clap and a pink-noise sweep.
 
 | Size | Listen for |
 |------|------------|
@@ -293,19 +295,18 @@ cmake --build build-tests -j
 
 ### Parameters
 
-See the Chinese table above. Defaults: **6×4×3 m** (Size = Studio Live ★), **β = 0.98**, **order 3**, **RT60 = 2.5 s**, **wet = 30%**, **Randomize ISM on**. Room sliders: **W/D 2–24 m**, **H 2–14 m** (booth through 20 m+ halls).
+See the Chinese table above. Defaults in `DspCommon.h`: **6×4×3 m** (Size = Studio Live ★ does not write RT60), **β = 0.98**, **order 3**, **RT60 = 3.20 s**, **Early/Late = 0.70**, **Scatter = 0.30**, **Late Width = 1.20**, **Dry/Wet = 38%**, **HF damping = 0.28**, **Modulation = 0.30**, **Randomize ISM on**. Room sliders: **W/D 2–24 m**, **H 2–14 m** (booth through 20 m+ halls). The RT60 column on a Size row is a suggestion only.
 
 Host-automatable IDs: `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallBetaFloor`, `wallBetaCeil` (also in ROOM PLAN → Per-wall β), plus `scatter` on ROOM PLAN. Hidden/debug IDs: `airAbsorption`, `ceilingFocus`, `ceilingAim`, `fdnInject`, `binauralMonitor`, `t60Lo`/`t60Hi`, `matL…matCeil`. Size presets do **not** add a parameter ID — they write the existing room / position / `wallBeta` IDs and reset face trims to 0.98. They do not write `rt60`.
 
 ### Product vs debug controls (H)
 
-Official ship (`FRR_LISTENING_DEBUG_UI=OFF`, `FRR_DEV_DEBUG_UI=OFF`) shows **Plan**, **Elevation**, **Per-wall β**, and **Scatter**. Listening-debug knobs (W/D/Src/Lis as a grid instead of the canvas) are opt-in only. Dev debug (image counts, EDC dump, Focus metadata) is a compile flag or host automation — **not** default product chrome. Catalog: `Source/UiCatalog.h`.
+Official ship (`FRR_LISTENING_DEBUG_UI` default **ON**, `FRR_DEV_DEBUG_UI=OFF`) shows the knobs console: four heroes (RT60, Dry/Wet, Early/Late, Scatter) and five tabs. Plan / Elevation stays compiled and returns with `-DFRR_LISTENING_DEBUG_UI=OFF`. Dev debug (image counts, EDC dump, Focus metadata) is a compile flag or host automation — **not** default product chrome. Catalog: `Source/UiCatalog.h`.
 
 | Surface | IDs (stable — do not rename) | Default UI |
 |---------|------------------------------|------------|
-| Product ROOM PLAN | `planShape`, `ceilingType`, `wallBetaL…Ceil`, `scatter` | ON |
-| Product EARLY / LATE / MIX | `ismOrder`, `wallBeta`, `roomHeight`, `rt60`, `dryWet`, `earlyLateMix`, … | ON |
-| Listening-debug knobs | same room/src/lis IDs, no new IDs | OFF (`-DFRR_LISTENING_DEBUG_UI=ON`) |
+| Knobs console | `rt60`, `dryWet`, `earlyLateMix`, `scatter`, plus the five tabs | **ON** |
+| Plan / Elevation | `planShape`, `ceilingType`, `wallBetaL…Ceil` | OFF (`-DFRR_LISTENING_DEBUG_UI=OFF` brings it back) |
 | Dev / host-only | `ceilingFocus`, `ceilingAim`, `fdnInject`, `binauralMonitor`, materials, `airAbsorption` | OFF |
 | EDC dump | `EdcExport.h` / tests | never a product control |
 

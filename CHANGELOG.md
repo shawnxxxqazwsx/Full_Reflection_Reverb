@@ -2,6 +2,8 @@
 
 ## 1.2.7 — Less order-1 image, denser long-line tail
 
+README parameter table now matches `DspCommon.h`: RT60 **3.20 s**, Early/Late **0.70**, Scatter **0.30**, Late Width **1.20**, Dry/Wet **38%**. Size rows stay suggestions and still do not write `rt60`. Shipped editor text is the knobs console, not Plan.
+
 Stereo `process()` is still the stereo entry. Needs a Mac A/B. UI from 1.2.6 is unchanged.
 
 - **Order-1 images lose more energy to the diffuse bus** when scatter &gt; 0 (`ImageSourceEngine`, push `0.66+0.24·s`, still capped at 0.93, still identity at s=0). Wet ER gain is `0.58−0.16·s` (0.53 at the default 0.30, was 0.62). Listening ER blur mix is higher (`0.42+0.50·s`) with slightly lower allpass g, so the centred-burst correlation falls instead of riding the common −g·x term. The stereo late diffuser mix is 0.58.
