@@ -72,8 +72,9 @@ private:
     juce::ToggleButton bypass_ { "Bypass" };
     juce::ToggleButton advanced_ { "Advanced / Materials" };
     juce::ToggleButton binaural_ { "Binaural Monitor" };
-    Meter wallL_, wallR_, wallF_, wallB_, wallFl_, wallC_;
-    Meter t60Lo_, t60Hi_, fdnInject_, air_;
+    juce::Label sizeHint_;
+    Knob wallL_, wallR_, wallF_, wallB_, wallFl_, wallC_;
+    Knob t60Lo_, t60Hi_, fdnInject_, air_;
     juce::ComboBox matL_, matR_, matF_, matB_, matFl_, matC_;
     juce::Label matLLab_, matRLab_, matFLab_, matBLab_, matFlLab_, matCLab_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> randomizeAt_;
@@ -86,6 +87,7 @@ private:
 
     void setupSizeMenu();
     void applySizeMenu (int comboId);
+    void updateSizeHint (int comboId);
     void setupAdvanced();
     void applyAdvancedVisibility();
     void layoutAdvanced();

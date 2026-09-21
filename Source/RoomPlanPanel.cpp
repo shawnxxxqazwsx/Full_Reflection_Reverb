@@ -147,7 +147,6 @@ void RoomPlanPanel::syncSizeBoxFromParams()
     const float sx = read (IDs::srcX), sy = read (IDs::srcY), sz = read (IDs::srcZ);
     const float lx = read (IDs::lisX), ly = read (IDs::lisY), lz = read (IDs::lisZ);
     const float beta = read (IDs::wallBeta);
-    const float rt = read (IDs::rt60);
     const int shape = currentShapeIndex();
     const int ceil = currentCeilingIndex();
 
@@ -162,7 +161,7 @@ void RoomPlanPanel::syncSizeBoxFromParams()
             && close (w, p.width) && close (d, p.depth) && close (h, p.height)
             && close (sx, p.srcX) && close (sy, p.srcY) && close (sz, p.srcZ)
             && close (lx, p.lisX) && close (ly, p.lisY) && close (lz, p.lisZ)
-            && close (beta, p.beta) && close (rt, p.rt60))
+            && close (beta, p.beta))
         {
             match = i + 1;
             break;
@@ -177,7 +176,7 @@ void RoomPlanPanel::syncSizeBoxFromParams()
                 && close (w, p.width) && close (d, p.depth) && close (h, p.height)
                 && close (sx, p.srcX) && close (sy, p.srcY) && close (sz, p.srcZ)
                 && close (lx, p.lisX) && close (ly, p.lisY) && close (lz, p.lisZ)
-                && close (beta, p.beta) && close (rt, p.rt60))
+                && close (beta, p.beta))
             {
                 match = fr::kNumRoomSizePresets + i + 1;
                 break;

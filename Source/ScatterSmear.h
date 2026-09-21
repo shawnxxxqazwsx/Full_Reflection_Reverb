@@ -95,6 +95,98 @@ private:
     float wet_ = 0.0f;
 };
 
+/** Stereo ER blur for the listening bus only. Different L/R allpass
+    lengths so a specular ITD does not stay a point image. Amount is
+    one-pole smoothed (~7 ms) so scatter moves do not click.
+    Does not run on the FDN inject (that sum is taken first). */
+class ErWetBlur
+{
+public:
+    static constexpr int kStages = 2;
+    static constexpr int kMaxDelay = 256;
+
+    void prepare (double sampleRate) noexcept
+    {
+        const float fs = (float) std::max (22050.0, sampleRate);
+        constexpr float kMsL[kStages] = { 1.37f, 2.91f };
+        constexpr float kMsR[kStages] = { 2.23f, 4.61f };
+        for (int i = 0; i < kStages; ++i)
+        {
+            delayL_[i] = clampi ((int) std::lround (kMsL[i] * 0.001f * fs), 3, kMaxDelay - 2);
+            delayR_[i] = clampi ((int) std::lround (kMsR[i] * 0.001f * fs), 3, kMaxDelay - 2);
+            g_[i] = 0.42f + 0.10f * (float) i;
+            wL_[i] = 0;
+            wR_[i] = 0;
+            bufL_[i].fill (0.0f);
+            bufR_[i].fill (0.0f);
+        }
+        amt_ = 0.0f;
+    }
+
+    void reset() noexcept
+    {
+        for (int i = 0; i < kStages; ++i)
+        {
+            bufL_[i].fill (0.0f);
+            bufR_[i].fill (0.0f);
+            wL_[i] = 0;
+            wR_[i] = 0;
+        }
+        amt_ = 0.0f;
+    }
+
+    void process (float* L, float* R, int n, float amount) noexcept
+    {
+        if (L == nullptr || R == nullptr || n <= 0)
+            return;
+        const float dest = clampf (amount, 0.0f, 1.0f);
+        const float coeff = 0.012f;
+        for (int i = 0; i < n; ++i)
+        {
+            amt_ += coeff * (dest - amt_);
+            const float xL = L[i];
+            const float xR = R[i];
+            const float yL = cascade (bufL_, delayL_, wL_, xL);
+            const float yR = cascade (bufR_, delayR_, wR_, xR);
+            L[i] = xL + amt_ * (yL - xL);
+            R[i] = xR + amt_ * (yR - xR);
+        }
+    }
+
+private:
+    float cascade (std::array<std::array<float, kMaxDelay>, kStages>& buf,
+                   const std::array<int, kStages>& delay,
+                   std::array<int, kStages>& w,
+                   float x) noexcept
+    {
+        for (int s = 0; s < kStages; ++s)
+        {
+            const int d = delay[(size_t) s];
+            const int r = w[(size_t) s] - d;
+            const int ri = r < 0 ? r + kMaxDelay : r;
+            const float xd = buf[(size_t) s][(size_t) ri];
+            const float g = g_[(size_t) s];
+            const float y = -g * x + xd;
+            buf[(size_t) s][(size_t) w[(size_t) s]] = x + g * y;
+            int nw = w[(size_t) s] + 1;
+            if (nw >= kMaxDelay)
+                nw = 0;
+            w[(size_t) s] = nw;
+            x = y;
+        }
+        return x;
+    }
+
+    std::array<std::array<float, kMaxDelay>, kStages> bufL_ {};
+    std::array<std::array<float, kMaxDelay>, kStages> bufR_ {};
+    std::array<int, kStages> delayL_ {{ 66, 140 }};
+    std::array<int, kStages> delayR_ {{ 107, 221 }};
+    std::array<float, kStages> g_ {{ 0.42f, 0.52f }};
+    std::array<int, kStages> wL_ {};
+    std::array<int, kStages> wR_ {};
+    float amt_ = 0.0f;
+};
+
 /** Wall vs ceiling two-tier s. s=0 stays 0. Ceiling/floor arrivals scatter more. */
 inline float scatterForArrival (float scatter, float dirZ) noexcept
 {

@@ -31,8 +31,7 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
    各墙命中次数为 \(|l-p|,|l|,|m-q|,|m|,|n-r|,|n|\)，阶数 \(N\) 为其和（默认 3，范围 2–5）。幅度按 **Habets 每墙连乘**：\(A = \beta_L^{n_{x0}}\beta_R^{n_{xL}}\beta_F^{n_{y0}}\beta_B^{n_{yW}}\beta_{\mathrm{fl}}^{n_{z0}}\beta_{\mathrm{c}}^{n_{zH}} / (4\pi r)\)，延迟 \(r/c\)（\(c \approx 343\,\mathrm{m/s}\)）。分数延迟为 **3 阶 Lagrange**。空气吸收改为路径相关一阶低通（远路径更暗），另留很轻的低频 \(\mathrm{e}^{-0.2\alpha r}\)；\(\alpha=0\) 时滤波器旁路，Habets 幅度不变。立体声：听者左右耳偏移（ITD / ILD）。早→晚窗口约 **50–80 ms**，**D3** 等功率余弦淡化 **18–28 ms**。交接增益按窗口内 ISM 能量与 \(10^{-3t/T_{60}}\) 混合（EDR）；FDN 最短线从目标 onset 里扣掉，避免空一段。D′：功率互补 \(E_\mathrm{spec}=(1-s)E\) 留在早期，\(E_\mathrm{diff}=sE\) 经短 allpass 送进 FDN（inject 0.16，不用 FDN makeup 冒充散射）。
 
 2. **后期 · Jot FDN**  
-   16 条延迟线，**Hadamard** 酉反馈。逐线增益  
-   \(g_i = 10^{-3 m_i / (T_{60} f_s)}\)，并加一阶高频阻尼。FDN 输入带预延迟 + 与早期最大/能量相关的交接时间，避免早期几何与后期尾巴抢能量。立体声走独立 `process()`；9.1.6 / Auro 为扬声器床解码；FOA/HOA 后期为 **Scheme I MIMO**（AmbiX ACN+SN3D，VST3 ≤ 3OA）。
+   16 条延迟线，**Hadamard** 酉反馈。主体 \(g_i = 10^{-3 m_i / (T_{60,\mathrm{lo}} f_s)}\)，约 4 kHz 以上的空气段走 \(T_{60,\mathrm{hi}}\)（RT60 × T60 High × HF Damping）。HF 不再把空气段钉在约 1 s。RT60 拉长时延迟间距略拉开（增益按拉长后的长度算，旋钮仍是 T60）。单声道注入不再是全 1 向量。立体声走独立 `process()`；9.1.6 / Auro 为扬声器床解码；FOA/HOA 后期为 **Scheme I MIMO**（AmbiX ACN+SN3D，VST3 ≤ 3OA）。
 
 3. **不要这样理解本插件**  
    - 不是纯高阶 ISM 当整段混响  
@@ -117,7 +116,7 @@ cmake --build build-tests -j
 | Room W / D / H | 6 / 4 / 3 m | 鞋盒尺寸（非立方）。范围 **W/D 2–24 m**、**H 2–14 m**（覆盖约 2 m 小隔间到 20 m+ 大厅，20 m 上限原先顶死） |
 | Source / Listener XYZ | 2, 1.5, 1.6 / 4.5, 2.8, 1.6 m | 声源与听者；房间缩小后会钳回墙内 5 cm |
 | ISM order N | 3 | 2–5 |
-| **Size**（ROOM PLAN） | Studio Live ★ | 12 个鞋盒 + 8 个 Fan/Wrap 工厂预设，只写房间/坐标/β/RT60（Fan/Wrap 另设平面/天花绘制） |
+| **Size**（ROOM） | Studio Live ★ | 12 个鞋盒 + 8 个 Fan/Wrap。只写房间 / 坐标 / β。**不写 RT60**（表内秒数只是建议，编辑器会标明 not applied） |
 | Plan Shape / Ceiling Type | Shoe-box / Flat | Shape 会重建早期：鞋盒/走廊精确格点；Fan/Ellipse/Horseshoe/Vineyard/L/Polygon 为折线墙镜像（近似）。天花进 Z 格 + 轻度 FDN 染色 |
 | Wall β | 0.98 | 近镜面反射；六面默认跟它走 |
 | Wall Beta Left/Right/Front/Back/Floor/Ceiling | 0.98 | 每墙相对 trim（ROOM PLAN → Per-wall β；宿主可自动化） |
@@ -135,7 +134,7 @@ cmake --build build-tests -j
 
 宿主自动化列表与插件 GUI 内的控件文字均为 **英文**（Room Width、ISM Order、Dry/Wet…），避免 VST3/AU 及部分 Mac 字体把中文显示成乱码。文档里仍可用中文产品名「全反射混响」。
 
-**Size 预设**（只改 `roomWidth/Depth/Height`、`src/lis XYZ`、`wallBeta`、`rt60`；鞋盒行另把 Shape 设为 Shoe-box/Corridor、天花 Flat。Fan/Wrap 行再写 `planShape` / `ceilingType`）。**不改** `ismOrder`、`randomizeIsm`（建议保持 On）、`earlyLateMix`、`dryWet`、`preDelay`、`hfDamping`、`outputGain`、`bypass`。近镜面组标 ★。`planShape` 会脏几何：Fan / Ellipse / Horseshoe / Vineyard / L / Polygon 用折线墙镜像（C1/E3，不是轮廓缩放）；鞋盒/走廊仍是精确格点。凹槽外的声源会钳回折线内，不会静默变回鞋盒。天花曲线进 DSP（E2：有效 Lz + scatter + 轻度 FDN 色，不抬 `airAbsorption`）。
+**Size 预设**（只改 `roomWidth/Depth/Height`、`src/lis XYZ`、`wallBeta`；**不改 `rt60`**。表内 RT60 是建议值，选 Size 不会把正在听的衰减打回 0.35–4.5 s。鞋盒行另把 Shape 设为 Shoe-box/Corridor、天花 Flat。Fan/Wrap 行再写 `planShape` / `ceilingType`）。**也不改** `ismOrder`、`randomizeIsm`（建议保持 On）、`earlyLateMix`、`dryWet`、`preDelay`、`hfDamping`、`outputGain`、`bypass`。近镜面组标 ★。`planShape` 会脏几何：Fan / Ellipse / Horseshoe / Vineyard / L / Polygon 用折线墙镜像（C1/E3，不是轮廓缩放）；鞋盒/走廊仍是精确格点。凹槽外的声源会钳回折线内，不会静默变回鞋盒。天花曲线进 DSP（E2：有效 Lz + scatter + 轻度 FDN 色，不抬 `airAbsorption`）。
 
 **Fan/Wrap Size**（包围盒仍是房间尺寸；所列 Shape 均有对应早期近似）：
 
@@ -197,11 +196,11 @@ The hybrid split is intentional:
 - Frequency-dependent air: per-path one-pole (farther → darker, cutoff kept in 2.2–14 kHz) plus a mild LF \(\exp(-0.2\alpha r)\). `airAbsorption` (default 0.0012 /m) is host-automatable and hidden from the editor. \(\alpha=0\) bypasses the poles so Habets gains stay exact.
 - Stereo: ±8.75 cm ear offset (ITD + 1/r ILD). Source/listener are clamped 5 cm inside the box when the room shrinks.
 - Anti sweeping-echo: **non-cubic default 6×4×3 m** and **Randomized ISM** (deterministic position/delay jitter), toggle **default ON**.
-- Factory **Size** combo (ROOM PLAN): 12 shoe-box + 8 Fan/Wrap rows. Writes room / positions / `wallBeta` / `rt60`. Fan/Wrap also set `planShape` / `ceilingType`. **C1 / E3 / B:** Fan / Ellipse / Horseshoe / Vineyard / L-Shape / Polygon use piecewise-linear wall images in XY (plus shoe-box floor/ceiling). An image is kept only if it is **Valid** (hit on that wall) **and** **Visible** (path segments hit no other face). Invalid/occluded paths are dropped — never a silent shoe-box fallback. Frontier is energy-pruned at 4096. Alcoves keep local identity (nearest-wall clamp). Shoe-box / corridor stay on the exact Allen–Berkley lattice. **E2 / C:** ceiling type stretches the Z lattice, scatters ceiling hits, and applies Barron-style early efficiency so overhead ER does not stack with 1/r + makeup. `ceilingFocus` (host) is ER-only concave focus (dome > barrel); `ceilingAim` mixes overhead vs lateral. Mild FDN `ceilingColor` only (not a concave-mirror tank; not extra `airAbsorption`). Not optical-grade.
+- Factory **Size** combo: 12 shoe-box + 8 Fan/Wrap rows. Writes room / positions / `wallBeta` only. **Does not write `rt60`** — the table value is a suggestion, shown next to the menu, so a Size pick cannot wipe a listening RT60. Fan/Wrap also set `planShape` / `ceilingType`. **C1 / E3 / B:** Fan / Ellipse / Horseshoe / Vineyard / L-Shape / Polygon use piecewise-linear wall images in XY (plus shoe-box floor/ceiling). An image is kept only if it is **Valid** (hit on that wall) **and** **Visible** (path segments hit no other face). Invalid/occluded paths are dropped — never a silent shoe-box fallback. Frontier is energy-pruned at 4096. Alcoves keep local identity (nearest-wall clamp). Shoe-box / corridor stay on the exact Allen–Berkley lattice. **E2 / C:** ceiling type stretches the Z lattice, scatters ceiling hits, and applies Barron-style early efficiency so overhead ER does not stack with 1/r + makeup. `ceilingFocus` (host) is ER-only concave focus (dome > barrel); `ceilingAim` mixes overhead vs lateral. Mild FDN `ceilingColor` only (not a concave-mirror tank; not extra `airAbsorption`). Not optical-grade.
 
 ### Immersive buses (9.1.6 + Auro 13.1 + FOA / HOA)
 
-Default layout is still **stereo in / stereo out**. The shipped stereo `process()` path (ISM L/R ears + Mid/Side FDN) is unchanged.
+Default layout is still **stereo in / stereo out**. Stereo stays on `process()` (ISM L/R ears + Mid/Side FDN), not the HOA tank. 1.2.3 changes that stereo late filter, the mono inject vector, and a listening-only ER blur; it does not replace the stereo entry.
 
 | Layout | Status | Notes |
 |--------|--------|--------|
@@ -220,8 +219,8 @@ Host IDs: `planShape` and `ceilingType` are **geometry-dirty** (rebuild ISM taps
 **Late — Jot FDN**
 
 - 16 delay lines, **Hadamard** unitary feedback. FOA/HOA-in uses the same tank as **Scheme I MIMO** (ACN+SN3D encode → lines → decode). Stereo and speaker beds stay on the isolated `process()` / mono-in `processSurround()` paths. **Late Width** widens stereo Side, spreads a speaker bed (LFE stays quiet), and raises HOA Y.
-- \(g_i = 10^{-3 m_i / (T_{60} f_s)}\) plus one-pole HF damping.
-- Input pre-delay + **50–80 ms** early→late handoff. `tMix` is the first 4 ms EDR bin in that window whose remaining ISM energy drops to ≤45% of the total (else 80 ms). **D3** equal-power cosine fade is **18–28 ms** by `roomMean` (`fade0 = tMix − fade/2`). Parallel ER∥FDN: `fdnIn = dry + kEarlyFdnInject * (ER_spec + smeared_diff + last_spec)` with **`kEarlyFdnInject = 0.16`** (historical early feed; scale stays 0.16 — **no FDN makeup as fake scatter**). D′ is a **power-complementary** split (\(\sqrt{1-s}\) / \(\sqrt{s}\) on the buses): \(E_\mathrm{spec}=(1-s)E\) on the ER branch, \(E_\mathrm{diff}=sE\) through a short 4-stage allpass smear into the tank. Last-order remaining spec+diff also feed FDN when \(s>0\) (not ER-only). \(s=0\) is the old bus. Two-tier: ceiling arrivals scatter a bit more than walls. `scatter` ≠ Focus ≠ `ceilingColor`. Schroeder EDC must have **no step** in the D3 handoff band. Conservation vs the fade allows ε (`handoffGainFromEdr` already compresses bandEnergy; FDN `inputScale_ = 0.50 * handoffGain`). FDN gain compresses high-β makeup and boosts short RT60 so the join does not hole out. The six shortest FDN lines stay near 45–55 ms even in large rooms so onset can still meet the fade. Export/debug: ER-only, FDN-only (pre/post fade), Full broadband Schroeder EDC (`EdcExport.h`).
+- Body \(g_i = 10^{-3 m_i / (T_{60,\mathrm{lo}} f_s)}\), air band \(g_{i,\mathrm{hi}} = 10^{-3 m_i / (T_{60,\mathrm{hi}} f_s)}\), split near 4 kHz. \(T_{60,\mathrm{lo}} = \mathrm{RT60}\times\texttt{t60Lo}\). \(T_{60,\mathrm{hi}}\) also follows HF damping, a mild large-room term, and `ceilingColor`. HF damping does not freeze the air band near 1 s. A long RT60 stretches line gaps slightly (`fdnRt60Stretch`); gains use that stretched length. Mono inject is energy-matched but not all-ones. `inputScale_ = 0.56 × handoffGain`.
+- Input pre-delay + **50–80 ms** early→late handoff. `tMix` is the first 4 ms EDR bin in that window whose remaining ISM energy drops to ≤45% of the total (else 80 ms). **D3** equal-power cosine fade is **18–28 ms** by `roomMean` (`fade0 = tMix − fade/2`). Parallel ER∥FDN: `fdnIn = dry + kEarlyFdnInject * (ER_spec + smeared_diff + last_spec)` with **`kEarlyFdnInject = 0.16`** (historical early feed; scale stays 0.16 — **no FDN makeup as fake scatter**). D′ is a **power-complementary** split (\(\sqrt{1-s}\) / \(\sqrt{s}\) on the buses): \(E_\mathrm{spec}=(1-s)E\) on the ER branch, \(E_\mathrm{diff}=sE\) through a short 4-stage allpass smear into the tank. Last-order remaining spec+diff also feed FDN when \(s>0\) (not ER-only). \(s=0\) is the old bus. Two-tier: ceiling arrivals scatter a bit more than walls. `scatter` ≠ Focus ≠ `ceilingColor`. Schroeder EDC must have **no step** in the D3 handoff band. Conservation vs the fade allows ε (`handoffGainFromEdr` already compresses bandEnergy; FDN `inputScale_ = 0.56 * handoffGain`). FDN gain compresses high-β makeup and boosts short RT60 so the join does not hole out. The six shortest FDN lines stay near 45–55 ms even in large rooms so onset can still meet the fade. Export/debug: ER-only, FDN-only (pre/post fade), Full broadband Schroeder EDC (`EdcExport.h`).
 
 ### Sweeping echo
 

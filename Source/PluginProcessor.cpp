@@ -297,6 +297,7 @@ void FullReflectionReverbProcessor::prepareToPlay (double sampleRate, int sample
     ism_.prepare (sampleRate, 1.80f);
     fdn_.prepare (sampleRate);
     smear_.prepare (sampleRate);
+    erBlur_.prepare (sampleRate);
     applyImmersiveRouting();
     rebuildEarly();
 
@@ -317,6 +318,7 @@ void FullReflectionReverbProcessor::releaseResources()
     ism_.reset();
     fdn_.reset();
     smear_.reset();
+    erBlur_.reset();
 }
 
 namespace
@@ -812,6 +814,11 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
                    + diffL_[(size_t) i] + diffR_[(size_t) i]
                    + lastL_[(size_t) i] + lastR_[(size_t) i]);
         fdn_.process (inScratch_.data(), lateL_.data(), lateR_.data(), m);
+
+        // Blur the listening ER only. The inject sum above used the
+        // coherent image so the 0.16 feed stays the documented one.
+        erBlur_.process (earlyL_.data(), earlyR_.data(), m,
+                         fr::erImageBlurAmount (readParam (IDs::scatter)));
 
         const float kEarly = fr::earlyWetGain (readParam (IDs::scatter));
         for (int i = 0; i < m; ++i)

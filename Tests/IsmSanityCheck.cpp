@@ -588,12 +588,12 @@ int main()
                          || std::strcmp (id, "srcZ") == 0
                          || std::strcmp (id, "lisX") == 0 || std::strcmp (id, "lisY") == 0
                          || std::strcmp (id, "lisZ") == 0
-                         || std::strcmp (id, "wallBeta") == 0 || std::strcmp (id, "rt60") == 0;
-            if (! ok)
+                         || std::strcmp (id, "wallBeta") == 0;
+            if (! ok || std::strcmp (id, "rt60") == 0)
                 onlyAllowed = false;
         };
         fr::applyRoomSizePreset (studio, set);
-        expectTrue (writes == 11 && onlyAllowed, "Size apply writes the 11 existing APVTS IDs only");
+        expectTrue (writes == 10 && onlyAllowed, "Size apply writes 10 geometry IDs and does not touch rt60");
     }
 
     expectTrue (std::abs (fr::scaledWallBeta (0.90f, 0.98f) - 0.90f) < 1.0e-5f,
@@ -798,11 +798,11 @@ int main()
                          || std::strcmp (id, "srcZ") == 0
                          || std::strcmp (id, "lisX") == 0 || std::strcmp (id, "lisY") == 0
                          || std::strcmp (id, "lisZ") == 0
-                         || std::strcmp (id, "wallBeta") == 0 || std::strcmp (id, "rt60") == 0;
-            if (! ok)
+                         || std::strcmp (id, "wallBeta") == 0;
+            if (! ok || std::strcmp (id, "rt60") == 0)
                 onlyAllowed = false;
         });
-        expectTrue (writes == 11 && onlyAllowed, "Fan/Wrap apply writes the 11 existing APVTS IDs only");
+        expectTrue (writes == 10 && onlyAllowed, "Fan/Wrap apply writes 10 geometry IDs and does not touch rt60");
     }
 
     // 9.1.6 smoke: speaker table, VBAP, ISM/FDN multi-out. Stereo process stays the default path.
@@ -2313,6 +2313,17 @@ int main()
         for (int i = lateI0; i < lateI1 + 4000; ++i)
             eRt0 += (double) fullOn.fullL[(size_t) i] * fullOn.fullL[(size_t) i]
                   + (double) fullOn.fullR[(size_t) i] * fullOn.fullR[(size_t) i];
+        double f0 = 0, f1 = 0;
+        for (int i = lateI0; i < lateI1 + 4000; ++i)
+        {
+            f0 += (double) fullOn.fdnL[(size_t) i] * fullOn.fdnL[(size_t) i]
+                + (double) fullOn.fdnR[(size_t) i] * fullOn.fdnR[(size_t) i];
+            f1 += (double) rRt.fdnL[(size_t) i] * rRt.fdnL[(size_t) i]
+                + (double) rRt.fdnR[(size_t) i] * rRt.fdnR[(size_t) i];
+        }
+        std::printf ("  RT60 2.50→2.65 full %.3e→%.3e (%.3f)  fdn %.3e→%.3e (%.3f)\n",
+                     eRt0, eRt, eRt / std::max (eRt0, 1.0e-18),
+                     f0, f1, f1 / std::max (f0, 1.0e-18));
         expectTrue (eRt > eRt0 * 0.98, "slightly longer RT60 does not hole the late EDC");
 
         // Snapshot publish: audio thread reads meters from the committed bank.
@@ -2539,6 +2550,118 @@ int main()
         // Same lengths; carpet only tilts HF. Tank not reset (H1).
         expectTrue (std::abs (fdnN.totalDelaySeconds() - fdnC.totalDelaySeconds()) < 1.0e-6f,
                     "T60(f) material tilt does not retune FDN lengths");
+    }
+
+    // Late length: air-band T60 tracks RT60 (HF damping no longer pins it).
+    // Direction: order-1 spec energy and ER blur both fall as scatter rises.
+    {
+        float loA = 0, hiA = 0, loB = 0, hiB = 0, loC = 0, hiC = 0, loD = 0, hiD = 0;
+        fr::lateT60Bands (3.2f, 1.0f, 1.0f, 0.28f, 4.333f, 0.0f, loA, hiA);
+        fr::lateT60Bands (8.0f, 1.0f, 1.0f, 0.28f, 4.333f, 0.0f, loB, hiB);
+        fr::lateT60Bands (8.0f, 1.0f, 1.0f, 0.0f, 4.333f, 0.0f, loC, hiC);
+        fr::lateT60Bands (8.0f, 0.50f, 1.50f, 0.0f, 4.333f, 0.0f, loD, hiD);
+        std::printf ("  T60 bands  rt3.2/hf.28 lo=%.2f hi=%.2f   rt8/hf.28 lo=%.2f hi=%.2f   rt8/hf0 hi=%.2f\n",
+                     loA, hiA, loB, hiB, hiC);
+        expectTrue (std::abs (loA - 3.2f) < 0.05f && std::abs (loB - 8.0f) < 0.05f,
+                    "T60 Low = RT60 when the ratio is 1");
+        expectTrue (hiB > hiA * 2.0f && hiB > 3.5f,
+                    "air-band T60 grows with RT60 at the default HF damping");
+        expectTrue (hiC > hiB && hiC > 7.0f,
+                    "HF damping 0 lets the air band follow RT60");
+        expectTrue (loD < 4.2f && hiD > 11.0f,
+                    "T60 Low 0.5 and T60 High 1.5 both move the bands");
+        expectTrue (fr::fdnRt60Stretch (8.0f) > fr::fdnRt60Stretch (2.5f) + 0.15f
+                    && fr::fdnRt60Stretch (2.5f) < 1.05f,
+                    "long RT60 stretches late gaps; studio RT60 does not");
+
+        fr::IsmConfig o1;
+        o1.lx = 6; o1.ly = 4; o1.lz = 3;
+        o1.src = { 2, 1.5f, 1.6f };
+        o1.lis = { 4.5f, 2.8f, 1.6f };
+        o1.order = 3;
+        o1.beta = 0.98f;
+        o1.randomize = false;
+        o1.sampleRate = 48000;
+        o1.scatter = 0;
+        const auto e0 = fr::ImageSourceEngine::buildTaps (o1);
+        o1.scatter = fr::kDefaultScatter;
+        const auto eS = fr::ImageSourceEngine::buildTaps (o1);
+        auto order1 = [] (const fr::IsmBuildResult& r)
+        {
+            double e = 0;
+            for (int i = 0; i < r.count; ++i)
+                if (r.taps[(size_t) i].order == 1)
+                    e += (double) r.taps[(size_t) i].gainL * r.taps[(size_t) i].gainL
+                       + (double) r.taps[(size_t) i].gainR * r.taps[(size_t) i].gainR;
+            return e;
+        };
+        const double o1a = order1 (e0);
+        const double o1b = order1 (eS);
+        std::printf ("  order-1 spec energy  s=0 %.3e  s=default %.3e\n", o1a, o1b);
+        expectTrue (o1a > 1.0e-8 && o1b < o1a * 0.55,
+                    "default scatter cuts first-order specular energy (precedence)");
+
+        fr::ErWetBlur blur;
+        blur.prepare (48000.0);
+        constexpr int kNb = 4096;
+        std::vector<float> bL ((size_t) kNb), bR ((size_t) kNb);
+        uint32_t rng = 1u;
+        for (int i = 0; i < kNb; ++i)
+        {
+            rng = rng * 1664525u + 1013904223u;
+            const float nse = ((int) (rng >> 9) % 2000 - 1000) / 1000.0f;
+            bL[(size_t) i] = nse;
+            bR[(size_t) i] = nse;
+        }
+        blur.process (bL.data(), bR.data(), kNb, fr::erImageBlurAmount (fr::kDefaultScatter));
+        double eL = 0, eR = 0, eLR = 0;
+        for (int i = 800; i < kNb; ++i)
+        {
+            const double L = bL[(size_t) i];
+            const double R = bR[(size_t) i];
+            eL += L * L;
+            eR += R * R;
+            eLR += L * R;
+        }
+        const double corr = eLR / std::sqrt (std::max (1.0e-18, eL * eR));
+        std::printf ("  ER blur corr @ default scatter = %.3f  amount=%.2f\n",
+                     corr, fr::erImageBlurAmount (fr::kDefaultScatter));
+        expectTrue (corr < 0.85, "ER listening blur lowers L/R correlation of a centred burst");
+
+        auto tailHf = [] (float rt60, float t60Hi)
+        {
+            fr::FdnReverb fdn;
+            fdn.prepare (48000.0);
+            fr::FdnConfig c;
+            c.sampleRate = 48000.0f;
+            c.rt60 = rt60;
+            c.hfDamping = 0.0f;
+            c.predelaySeconds = 0.0f;
+            c.handoffSeconds = 0.0f;
+            c.handoffGain = 0.45f;
+            c.roomMean = 4.333f;
+            c.t60LoRatio = 1.0f;
+            c.t60HiRatio = t60Hi;
+            c.modulation = 0.0f;
+            fdn.setConfig (c);
+            constexpr int n = 24000;
+            std::vector<float> in ((size_t) n, 0.0f), L ((size_t) n), R ((size_t) n);
+            in[0] = 1.0f;
+            fdn.process (in.data(), L.data(), R.data(), n);
+            double e = 0;
+            for (int i = 12000; i < 20000; ++i)
+            {
+                const float d = L[(size_t) i] - L[(size_t) i - 1];
+                e += (double) d * d;
+            }
+            return e;
+        };
+        const double hfLo = tailHf (4.0f, 0.50f);
+        const double hfHi = tailHf (4.0f, 1.40f);
+        std::printf ("  air-band tail (first difference 250–420 ms)  T60Hi 0.5=%.3e  1.4=%.3e\n",
+                     hfLo, hfHi);
+        expectTrue (hfHi > hfLo * 1.20,
+                    "T60 High 1.4 keeps more air-band tail than T60 High 0.5");
     }
 
     if (gFails != 0)

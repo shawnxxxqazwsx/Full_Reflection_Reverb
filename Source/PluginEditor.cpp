@@ -67,13 +67,16 @@ void FullReflectionReverbEditor::Look::drawRotarySlider (juce::Graphics& g, int 
     const auto c = bounds.getCentre();
     const float angle = a0 + sliderPos * (a1 - a0);
     const bool late = s.getName().containsIgnoreCase ("rt60")
+                      || s.getName().containsIgnoreCase ("t60")
                       || s.getName().containsIgnoreCase ("hfDamp")
                       || s.getName().containsIgnoreCase ("earlyLate")
                       || s.getName().containsIgnoreCase ("dryWet")
                       || s.getName().containsIgnoreCase ("preDelay")
                       || s.getName().containsIgnoreCase ("outputGain")
                       || s.getName().containsIgnoreCase ("modulation")
-                      || s.getName().containsIgnoreCase ("lateWidth");
+                      || s.getName().containsIgnoreCase ("lateWidth")
+                      || s.getName().containsIgnoreCase ("scatter")
+                      || s.getName().containsIgnoreCase ("fdnInject");
     const auto accent = late ? kTeal : kGold;
 
     g.setColour (juce::Colour (0xff0d1016));
@@ -218,9 +221,15 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
 
     order_.slider.setTooltip ("ISM image order (2–5). Shoe-box early field.");
     beta_.slider.setTooltip ("Global wall reflection — scales all six face trims.");
-    scatter_.slider.setTooltip ("s(f) specular/diffuse. 0 = old ER path. Not Ceiling Focus.");
+    scatter_.slider.setTooltip ("Moves ER energy off the specular image into the FDN. 0 = old specular peaks. Not Ceiling Focus.");
     focus_.slider.setTooltip ("ER-only concave focus (dome > barrel). Never enters the FDN.");
     aim_.slider.setTooltip ("Ceiling Aim: lateral ↔ overhead. ER only.");
+    rt60_.slider.setTooltip ("Late T60 of the body band. HF Damping and T60 High shorten only the air band. Size does not write this knob.");
+    mix_.slider.setTooltip ("0 = early reflections, 1 = FDN tail.");
+    lateWidth_.slider.setTooltip ("Scales late Side (stereo), bed spread, and HOA Y. Does not pan the early image.");
+    hfDamp_.slider.setTooltip ("Shortens the late air band (above ~4 kHz). 0 = air follows RT60.");
+    preDelay_.slider.setTooltip ("Wet pre-delay, added before the early/late handoff.");
+    dryWet_.slider.setTooltip ("Dry/wet mix. Rotary — not a fader.");
 
     addAndMakeVisible (planPanel_);
     planPanel_.setVisible (fr::kProductPlanUi);
@@ -326,8 +335,33 @@ void FullReflectionReverbEditor::setupSizeMenu()
     for (int i = 0; i < fr::kNumFanWrapPresets; ++i)
         sizeBox_.addItem (fr::kFanWrapPresets[i].displayName, fr::kNumRoomSizePresets + i + 1);
     sizeBox_.onChange = [this] { applySizeMenu (sizeBox_.getSelectedId()); };
+    sizeBox_.setTooltip ("Writes room size, source/listener, and Wall Beta. Does not write RT60. The row's RT60 figure is a suggestion only.");
     const int studio = fr::indexOfRoomSizePreset ("studioLive");
     sizeBox_.setSelectedId (studio >= 0 ? studio + 1 : 4, juce::dontSendNotification);
+
+    sizeHint_.setJustificationType (juce::Justification::centredLeft);
+    sizeHint_.setMinimumHorizontalScale (0.7f);
+    sizeHint_.setLookAndFeel (&look_);
+    sizeHint_.setFont (uiFont (11.0f));
+    addAndMakeVisible (sizeHint_);
+    updateSizeHint (sizeBox_.getSelectedId());
+}
+
+void FullReflectionReverbEditor::updateSizeHint (int comboId)
+{
+    float suggested = -1.0f;
+    if (comboId >= 1 && comboId <= fr::kNumRoomSizePresets)
+        suggested = fr::kRoomSizePresets[comboId - 1].rt60;
+    else if (comboId > fr::kNumRoomSizePresets
+             && comboId <= fr::kNumRoomSizePresets + fr::kNumFanWrapPresets)
+        suggested = fr::kFanWrapPresets[comboId - fr::kNumRoomSizePresets - 1].rt60;
+
+    if (suggested < 0.0f)
+        sizeHint_.setText ("Size does not write RT60", juce::dontSendNotification);
+    else
+        sizeHint_.setText ("Suggests RT60 " + juce::String (suggested, 2) + " s — not applied",
+                           juce::dontSendNotification);
+    sizeHint_.setTooltip ("Factory rows used to overwrite RT60. They no longer do. Set the RT60 knob yourself.");
 }
 
 void FullReflectionReverbEditor::applySizeMenu (int comboId)
@@ -338,6 +372,7 @@ void FullReflectionReverbEditor::applySizeMenu (int comboId)
         proc_.applyRoomSizePreset (comboId - 1);
     else
         proc_.applyFanWrapPreset (comboId - fr::kNumRoomSizePresets - 1);
+    updateSizeHint (comboId);
 }
 
 void FullReflectionReverbEditor::setupAdvanced()
@@ -351,22 +386,22 @@ void FullReflectionReverbEditor::setupAdvanced()
     binauralAt_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         proc_.apvts, IDs::binauralMonitor, binaural_);
 
-    auto meter = [this] (Meter& m, const char* id, const juce::String& name, int decimals = 2)
+    auto knob = [this] (Knob& k, const char* id, const juce::String& name, int decimals = 2)
     {
-        m.setup (proc_, id, name, look_, decimals);
-        addAndMakeVisible (m.slider);
-        addAndMakeVisible (m.title);
+        k.setup (proc_, id, name, look_, decimals);
+        addAndMakeVisible (k.slider);
+        addAndMakeVisible (k.title);
     };
-    meter (wallL_,  IDs::wallBetaL,     "Beta L", 3);
-    meter (wallR_,  IDs::wallBetaR,     "Beta R", 3);
-    meter (wallF_,  IDs::wallBetaF,     "Beta F", 3);
-    meter (wallB_,  IDs::wallBetaB,     "Beta B", 3);
-    meter (wallFl_, IDs::wallBetaFloor, "Beta Floor", 3);
-    meter (wallC_,  IDs::wallBetaCeil,  "Beta Ceil", 3);
-    meter (t60Lo_,     IDs::t60Lo,         "T60 Lo");
-    meter (t60Hi_,     IDs::t60Hi,         "T60 Hi");
-    meter (fdnInject_, IDs::fdnInject,     "FDN Inject");
-    meter (air_,       IDs::airAbsorption, "Air Absorption", 4);
+    knob (wallL_,  IDs::wallBetaL,     "Beta L", 3);
+    knob (wallR_,  IDs::wallBetaR,     "Beta R", 3);
+    knob (wallF_,  IDs::wallBetaF,     "Beta F", 3);
+    knob (wallB_,  IDs::wallBetaB,     "Beta B", 3);
+    knob (wallFl_, IDs::wallBetaFloor, "Beta Floor", 3);
+    knob (wallC_,  IDs::wallBetaCeil,  "Beta Ceil", 3);
+    knob (t60Lo_,     IDs::t60Lo,         "T60 Lo");
+    knob (t60Hi_,     IDs::t60Hi,         "T60 Hi");
+    knob (fdnInject_, IDs::fdnInject,     "FDN Inject");
+    knob (air_,       IDs::airAbsorption, "Air", 4);
 
     auto mat = [this] (juce::ComboBox& b, juce::Label& lab, const char* id,
                        const juce::String& name,
@@ -393,8 +428,15 @@ void FullReflectionReverbEditor::setupAdvanced()
     mat (matC_,  matCLab_,  IDs::matCeil,  "Mat Ceil", matCAt_);
 
     wallL_.slider.setTooltip ("Face trim. Effective β = Wall Beta × (this / 0.98).");
+    wallR_.slider.setTooltip ("Face trim. Effective β = Wall Beta × (this / 0.98).");
+    wallF_.slider.setTooltip ("Face trim. Effective β = Wall Beta × (this / 0.98).");
+    wallB_.slider.setTooltip ("Face trim. Effective β = Wall Beta × (this / 0.98).");
+    wallFl_.slider.setTooltip ("Face trim. Effective β = Wall Beta × (this / 0.98).");
+    wallC_.slider.setTooltip ("Face trim. Effective β = Wall Beta × (this / 0.98).");
+    t60Lo_.slider.setTooltip ("Multiplies late body T60. 1 = RT60. Not a compressed trim.");
+    t60Hi_.slider.setTooltip ("Multiplies the late air-band T60, then HF Damping. 1 = follows RT60 before damping.");
     fdnInject_.slider.setTooltip ("Scales the 0.16 early→FDN feed. 1 = documented inject.");
-    air_.slider.setTooltip ("Per-path air absorption. 0 bypasses the one-poles.");
+    air_.slider.setTooltip ("Per-path air absorption on early reflections. 0 bypasses the one-poles.");
     binaural_.setTooltip ("Helper decode. Default OFF. Does not write the main bus.");
     applyAdvancedVisibility();
 }
@@ -416,7 +458,7 @@ void FullReflectionReverbEditor::applyAdvancedVisibility()
     };
     for (auto* c : extra)
         c->setVisible (open);
-    setSize (1100, open ? 880 : 652);
+    setSize (1100, open ? 980 : 668);
 }
 
 void FullReflectionReverbEditor::layoutAdvanced()
@@ -427,32 +469,37 @@ void FullReflectionReverbEditor::layoutAdvanced()
     if (! advanced_.getToggleState())
         return;
 
-    auto row = [] (Meter& m, juce::Rectangle<int> r)
+    auto place = [] (Knob& k, juce::Rectangle<int> cell)
     {
-        m.title.setBounds (r.removeFromLeft (72));
-        m.slider.setBounds (r);
+        auto t = cell.removeFromTop (16);
+        k.title.setBounds (t);
+        k.slider.setBounds (cell.reduced (2, 0));
     };
-    int x = 24, y = 656;
-    const int cellW = 168, cellH = 22, gap = 4;
-    Meter* betas[] = { &wallL_, &wallR_, &wallF_, &wallB_, &wallFl_, &wallC_ };
-    for (int i = 0; i < 6; ++i)
-        row (*betas[i], { x + i * (cellW + gap), y, cellW, cellH });
 
-    y = 686;
+    const int x = 20;
+    const int cellW = 174;
+    const int gap = 6;
+    const int knobH = 108;
+    int y = 672;
+    Knob* betas[] = { &wallL_, &wallR_, &wallF_, &wallB_, &wallFl_, &wallC_ };
+    for (int i = 0; i < 6; ++i)
+        place (*betas[i], { x + i * (cellW + gap), y, cellW, knobH });
+
+    y += knobH + 6;
     juce::Label* labs[] = { &matLLab_, &matRLab_, &matFLab_, &matBLab_, &matFlLab_, &matCLab_ };
     juce::ComboBox* mats[] = { &matL_, &matR_, &matF_, &matB_, &matFl_, &matC_ };
     for (int i = 0; i < 6; ++i)
     {
         const int cx = x + i * (cellW + gap);
-        labs[i]->setBounds (cx, y, 72, cellH);
-        mats[i]->setBounds (cx + 72, y, cellW - 72, cellH);
+        labs[i]->setBounds (cx, y, 64, 22);
+        mats[i]->setBounds (cx + 64, y, cellW - 64, 22);
     }
 
-    y = 718;
-    Meter* extras[] = { &t60Lo_, &t60Hi_, &fdnInject_, &air_ };
+    y += 32;
+    Knob* extras[] = { &t60Lo_, &t60Hi_, &fdnInject_, &air_ };
     for (int i = 0; i < 4; ++i)
-        row (*extras[i], { x + i * (cellW + gap), y, cellW, cellH });
-    binaural_.setBounds (x + 4 * (cellW + gap), y, 200, 28);
+        place (*extras[i], { x + i * (cellW + gap), y, cellW, knobH });
+    binaural_.setBounds (x + 4 * (cellW + gap), y + 36, 200, 28);
 }
 
 void FullReflectionReverbEditor::paint (juce::Graphics& g)
@@ -479,10 +526,15 @@ void FullReflectionReverbEditor::paint (juce::Graphics& g)
     g.drawFittedText ("H  ↔  Elevation",
                       { 26, 402, 156, 16 }, juce::Justification::centred, 1);
 #endif
+#if FRR_LISTENING_DEBUG_UI
+    paintRegion (g, { 924, 56, 160, 400 }, "AIM");
+    paintRegion (g, { 16, 468, 1068, 184 }, "MIX  ·  LATE");
+#else
     paintRegion (g, { 924, 56, 160, 400 }, "LATE");
     paintRegion (g, { 16, 468, 1068, 168 }, "MIX");
+#endif
     if (advanced_.isVisible() && advanced_.getToggleState())
-        paintRegion (g, { 16, 644, 1068, 220 }, "ADVANCED / MATERIALS");
+        paintRegion (g, { 16, 660, 1068, 304 }, "ADVANCED / MATERIALS");
 }
 
 void FullReflectionReverbEditor::resized()
@@ -499,8 +551,7 @@ void FullReflectionReverbEditor::resized()
     place (order_,  { 30,  86, 148, 100 });
     place (beta_,   { 30, 186, 148, 100 });
 #if FRR_LISTENING_DEBUG_UI
-    place (scatter_, { 30, 286, 148, 100 });
-    randomize_.setBounds (30, 394, 148, 28);
+    randomize_.setBounds (30, 300, 148, 28);
 #else
     randomize_.setBounds (30, 394, 148, 28);
 #endif
@@ -512,17 +563,32 @@ void FullReflectionReverbEditor::resized()
     sizeBox_.setBounds  (464, 86, 168, 22);
     ceilLab_.setBounds  (644, 86, 56, 22);
     ceilBox_.setBounds  (700, 86, 148, 22);
+    sizeHint_.setBounds (220, 424, 680, 18);
 
-    const int cellW = 220, cellH = 100, x0 = 220, y0 = 122, gap = 10;
+    const int cellW = 220, cellH = 92, x0 = 220, y0 = 118, gap = 8;
     place (roomW_,    { x0,                 y0,            cellW, cellH });
     place (roomD_,    { x0 + cellW + gap,   y0,            cellW, cellH });
     place (roomH_,    { x0 + 2 * (cellW + gap), y0,        cellW, cellH });
-    place (srcX_,     { x0,                 y0 + cellH + 8, cellW, cellH });
-    place (srcY_,     { x0 + cellW + gap,   y0 + cellH + 8, cellW, cellH });
-    place (srcZKnob_, { x0 + 2 * (cellW + gap), y0 + cellH + 8, cellW, cellH });
-    place (lisX_,     { x0,                 y0 + 2 * (cellH + 8), cellW, cellH });
-    place (lisY_,     { x0 + cellW + gap,   y0 + 2 * (cellH + 8), cellW, cellH });
-    place (lisZKnob_, { x0 + 2 * (cellW + gap), y0 + 2 * (cellH + 8), cellW, cellH });
+    place (srcX_,     { x0,                 y0 + cellH + 6, cellW, cellH });
+    place (srcY_,     { x0 + cellW + gap,   y0 + cellH + 6, cellW, cellH });
+    place (srcZKnob_, { x0 + 2 * (cellW + gap), y0 + cellH + 6, cellW, cellH });
+    place (lisX_,     { x0,                 y0 + 2 * (cellH + 6), cellW, cellH });
+    place (lisY_,     { x0 + cellW + gap,   y0 + 2 * (cellH + 6), cellW, cellH });
+    place (lisZKnob_, { x0 + 2 * (cellW + gap), y0 + 2 * (cellH + 6), cellW, cellH });
+
+    place (focus_, { 934, 86,  140, 120 });
+    place (aim_,   { 934, 214, 140, 120 });
+
+    const int by = 492, bh = 148, bw = 110, bx = 24, bg = 4;
+    place (dryWet_,     { bx + 0 * (bw + bg), by, bw, bh });
+    place (mix_,        { bx + 1 * (bw + bg), by, bw, bh });
+    place (outGain_,    { bx + 2 * (bw + bg), by, bw, bh });
+    place (rt60_,       { bx + 3 * (bw + bg), by, bw, bh });
+    place (scatter_,    { bx + 4 * (bw + bg), by, bw, bh });
+    place (lateWidth_,  { bx + 5 * (bw + bg), by, bw, bh });
+    place (hfDamp_,     { bx + 6 * (bw + bg), by, bw, bh });
+    place (modulation_, { bx + 7 * (bw + bg), by, bw, bh });
+    place (preDelay_,   { bx + 8 * (bw + bg), by, bw, bh });
 #else
     place (roomH_, { 30, 286, 148, 100 });
     planPanel_.setBounds (200, 56, 716, 400);
@@ -530,23 +596,16 @@ void FullReflectionReverbEditor::resized()
     srcZ_.slider.setBounds (86, 498, 200, 22);
     lisZ_.title.setBounds  (32, 528, 52, 18);
     lisZ_.slider.setBounds (86, 526, 200, 22);
-#endif
 
     place (preDelay_, { 934, 86,  140, 100 });
     place (hfDamp_,   { 934, 186, 140, 100 });
     place (outGain_,  { 934, 286, 140, 100 });
-
-#if FRR_LISTENING_DEBUG_UI
-    place (focus_,      { 32,  496, 120, 128 });
-    place (aim_,        { 160, 496, 120, 128 });
     place (dryWet_,     { 300, 496, 128, 128 });
-#else
-    place (dryWet_,     { 300, 496, 128, 128 });
-#endif
     place (rt60_,       { 438, 496, 128, 128 });
     place (mix_,        { 576, 496, 128, 128 });
     place (lateWidth_,  { 714, 496, 128, 128 });
     place (modulation_, { 852, 496, 128, 128 });
+#endif
     layoutAdvanced();
 }
 

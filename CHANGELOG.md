@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.3 — Late length, less ER lock, Size no longer writes RT60
+
+Stereo `process()` is still the stereo entry (not the HOA tank). No Scheme L, no convolution, no Plan canvas. Needs a Mac A/B before anyone calls the listening complaints fixed. Offline checks below are what this tree actually measured.
+
+- **Air-band T60 tracks RT60.** The old in-loop one-pole (`0.80 × HF`) added a delay-length-dependent loss that held the top end near ~1 s even at RT60 = 8. Loop gain is now a complementary split around 4 kHz: body = `RT60 × T60 Low`, air = `RT60 × T60 High × HF damping` (plus a mild large-room / ceilingColor darkening). `T60 High` above 1 does something; it used to clamp to zero extra. `T60 Low` multiplies RT60 directly (the old `0.55 + 0.45×ratio` map was quieter than the label).
+- **Late gaps open a little with RT60** (`fdnRt60Stretch`, ~1 at 2.5 s, ~1.26 at 8 s), rounded to whole samples. Gains use that length, so the knob stays T60. A fractional Lagrange read inside the feedback loop was lossy and is not used for the steady delay. Onset subtracts the same stretched line, so the join does not open a hole. No tank clear. A hard RT60 jump can tick once. Large rooms already sit on the delay cap, so they do not stretch further.
+- **Mono FDN inject is no longer all-ones.** Same drive energy (`Σ b² = 16`), with a zero-mean side component so the first late pass is less of a Mid blob. Stereo Pearson contract is unchanged (Mid > 2× Side, correlation in range).
+- **First-order ER:** when `scatter > 0`, more of that energy moves onto the diffuse bus (still power-complementary). `scatter = 0` is the old specular path. Listening ER (after the 0.16 inject is summed) runs a short L/R allpass blur; the inject itself is not blurred.
+- **FDN input scale** `0.50 → 0.56 × handoffGain` so the tail is not buried once ER precedence drops. `kEarlyFdnInject` stays 0.16.
+- **Size / Fan-Wrap no longer write `rt60`.** The table value is a suggestion (editor: "Suggests RT60 x.xx s — not applied"). Geometry, positions, and Wall Beta still apply. This was wiping listening-test RT60.
+- Knobs-only layout: Dry/Wet, Early/Late, Output, RT60, Scatter, Late Width, HF, Modulation, Pre-Delay sit on one rotary row. Advanced face β / T60 / inject / air are rotaries, not faders. IDs unchanged.
+
 ## 1.2.2 — Listening mix / spaciousness (knobs-only)
 
 Product defaults only (saved sessions / Size rows keep their stored values). Stereo `process()` contract unchanged. No Scheme L / architecture swap / convolution.

@@ -45,7 +45,7 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
-    /** Factory Size preset → room / positions / β / RT60, plus shoe-box (or corridor) drawing. */
+    /** Factory Size preset → room / positions / β (not RT60), plus shoe-box (or corridor) drawing. */
     void applyRoomSizePreset (int index);
     /** Fan / Wrap Size row → same float IDs plus planShape / ceilingType (both geometry-dirty). */
     void applyFanWrapPreset (int index);
@@ -67,6 +67,7 @@ private:
     fr::ImageSourceEngine ism_;
     fr::FdnReverb fdn_;
     fr::ScatterSmear smear_;
+    fr::ErWetBlur erBlur_;
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> dryWetSm_;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mixSm_;

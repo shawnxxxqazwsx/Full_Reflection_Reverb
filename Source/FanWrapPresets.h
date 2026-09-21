@@ -52,7 +52,8 @@ inline PlanShape shapeForRoomSizeKey (const char* key) noexcept
     return PlanShape::shoeBox;
 }
 
-/** Same 11 existing APVTS IDs as shoe-box Size. Shape / ceiling are set by the caller. */
+/** Same geometry IDs as shoe-box Size. Does NOT write rt60
+    (`FanWrapPreset::rt60` is a suggestion only). Shape / ceiling are set by the caller. */
 template <typename Fn>
 void applyFanWrapPreset (int index, Fn&& setFloat)
 {
@@ -70,7 +71,6 @@ void applyFanWrapPreset (int index, Fn&& setFloat)
     setFloat ("lisY", p.lisY);
     setFloat ("lisZ", p.lisZ);
     setFloat ("wallBeta", p.beta);
-    setFloat ("rt60", p.rt60);
 }
 
 } // namespace fr
