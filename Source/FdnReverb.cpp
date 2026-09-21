@@ -245,10 +245,12 @@ void FdnReverb::setConfig (const FdnConfig& cfg) noexcept
     // (carpet × low, glass × high) instead of squashing it back to 0.50–1.50.
     cfg_.t60HiRatio = clampf (cfg.t60HiRatio, 0.25f, 2.25f);
     cfg_.t60LoRatio = clampf (cfg.t60LoRatio, 0.25f, 2.25f);
-    // length_[] stays the integer room scale (the geometry queue owns that).
-    // RT60 writes delayNow_ in whole samples (long lines stretch, short lines
-    // stay near the handoff). Not a fractional Lagrange read. A hard jump
-    // can tick once.
+    // length_[] stays the integer room scale, capped at 2.40× (the geometry
+    // queue owns that). RT60 stretch is applied here, on top of that cap,
+    // into delayNow_ in whole samples. The buffer is 2.40×1.85, so a hall
+    // already on the room-scale ceiling still opens lines 6–15. Lines 0–5
+    // stay within 10% of the handoff. Not a fractional Lagrange read.
+    // A hard jump can tick once.
     updateDelayTargets();
     for (int i = 0; i < kLines; ++i)
         delayNow_[i] = delayTarget_[i];

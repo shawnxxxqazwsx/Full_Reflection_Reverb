@@ -34,7 +34,7 @@ Look only. DSP is unchanged from 1.2.5. Needs a Mac A/B.
 
 ## 1.2.5 — Large-room RT60 stretch is not clipped
 
-Stereo `process()` is still the stereo entry. Needs a Mac A/B. Four rotary heroes stay RT60 · Early/Late · Scatter · Dry/Wet (no Plan).
+Stereo `process()` is still the stereo entry. Needs a Mac A/B. Heroes stay the four rotaries (no Plan). The corner console — RT60 over Early/Late, Dry/Wet over Scatter — is 1.2.6.
 
 - **Room scale and RT60 stretch no longer share one 2.40× buffer.** `length_[]` still caps at 2.40× for a large hall. Lines 6–15 then multiply by `fdnLineStretch` (~1.66 at 8 s, cap 1.85) into a buffer allocated at 2.40×1.85. Lines 0–5 stay within 10%, so the 18–28 ms join is unchanged. Gains use the stretched integer length. `totalDelaySeconds()` still reports room scale only (material tilt does not retune it).
 
@@ -46,14 +46,14 @@ Still knobs-only. Stereo `process()` is still the stereo entry. Needs a Mac A/B.
 - **Tail level rises with RT60** (`lateTailLift`, 1 at 2.5 s, ~1.45 at 8 s). The slope is unchanged. A long T60 was decaying from a quiet intercept.
 - **Late L/R allpasses** on the stereo listening bus only (different lengths, mix 0.48). A centred tank no longer stays a point image. Surround / HOA do not get it. Decode Side weight 0.142 → 0.168. Mono inject difference 0.34 → 0.46. Σ b² stays 16.
 - **ER blur** adds a third, longer L/R allpass. Amount 0.26 + 0.66·scatter.
-- **Editor:** four rotary heroes left to right — RT60, Early/Late, Scatter, Dry/Wet. RT60 and Dry/Wet use the gold bezel (time / mix pair); Early/Late and Scatter use teal. Tabs: Master, Character, Low, Advanced, Reflections. Peak meters are sample peaks (In / Out / ER / Late), not loudness. Flat silk-screen panels, tick-marked rotaries, no Plan canvas. Room Width is the geometry knob; Late Width is the stereo Side knob. Size still does not write RT60. Colours: bg `#121820`, gold `#c8a874`, teal `#78a8a4`.
+- **Editor (this version):** four rotary heroes left to right — RT60, Early/Late, Scatter, Dry/Wet. The shipped console is **1.2.6**: RT60 over Early/Late on the left, Dry/Wet over Scatter on the right, vertical In/Out/ER/Late peaks in the centre. Tabs stay Master, Character, Low, Advanced, Reflections. No Plan. Room Width is metres; Late Width is the stereo Side knob. Size does not write RT60. Colours: bg `#121820`, gold `#c8a874`, teal `#78a8a4`.
 
 ## 1.2.3 — Late length, less ER lock, Size no longer writes RT60
 
 Stereo `process()` is still the stereo entry (not the HOA tank). No Scheme L, no convolution, no Plan canvas. Needs a Mac A/B before anyone calls the listening complaints fixed. Offline checks below are what this tree actually measured.
 
 - **Air-band T60 tracks RT60.** The old in-loop one-pole (`0.80 × HF`) added a delay-length-dependent loss that held the top end near ~1 s even at RT60 = 8. Loop gain is now a complementary split around 4 kHz: body = `RT60 × T60 Low`, air = `RT60 × T60 High × HF damping` (plus a mild large-room / ceilingColor darkening). `T60 High` above 1 does something; it used to clamp to zero extra. `T60 Low` multiplies RT60 directly (the old `0.55 + 0.45×ratio` map was quieter than the label).
-- **Late gaps open a little with RT60** (`fdnRt60Stretch`, ~1 at 2.5 s, ~1.26 at 8 s), rounded to whole samples. Gains use that length, so the knob stays T60. A fractional Lagrange read inside the feedback loop was lossy and is not used for the steady delay. Onset subtracts the same stretched line, so the join does not open a hole. No tank clear. A hard RT60 jump can tick once. Large rooms already sit on the delay cap, so they do not stretch further.
+- **Late gaps open a little with RT60** (`fdnRt60Stretch`, ~1 at 2.5 s, ~1.26 at 8 s), rounded to whole samples. Gains use that length, so the knob stays T60. A fractional Lagrange read inside the feedback loop was lossy and is not used for the steady delay. Onset subtracts the same stretched line, so the join does not open a hole. No tank clear. A hard RT60 jump can tick once. At this version a hall already on the 2.40× room-scale cap could not stretch further. **1.2.5** allocates 2.40×1.85 and applies `fdnLineStretch` on top of that cap (96 kHz line 15: 18946→31450, ×1.66 at RT60 8 s). Short lines stay within 10% so the handoff does not move out of the join.
 - **Mono FDN inject is no longer all-ones.** Same drive energy (`Σ b² = 16`), with a zero-mean side component so the first late pass is less of a Mid blob. Stereo Pearson contract is unchanged (Mid > 2× Side, correlation in range).
 - **First-order ER:** when `scatter > 0`, more of that energy moves onto the diffuse bus (still power-complementary). `scatter = 0` is the old specular path. Listening ER (after the 0.16 inject is summed) runs a short L/R allpass blur; the inject itself is not blurred.
 - **FDN input scale** `0.50 → 0.56 × handoffGain` so the tail is not buried once ER precedence drops. `kEarlyFdnInject` stays 0.16.

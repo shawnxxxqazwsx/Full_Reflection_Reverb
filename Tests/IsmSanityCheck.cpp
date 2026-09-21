@@ -2726,13 +2726,27 @@ int main()
             const int l15 = hall.tunedDelaySamples (15);
             const double r0 = (double) l0 / std::max (1, s0);
             const double r15 = (double) l15 / std::max (1, s15);
-            std::printf ("  hall-cap stretch @96k  line0 %d→%d (%.3f)  line15 %d→%d (%.3f)  sum %.3f→%.3f s\n",
-                         s0, l0, r0, s15, l15, r15, sumLo, hall.tunedDelaySeconds());
+            const float want15 = fr::fdnLineStretch (8.0f, 15);
+            const float want0 = fr::fdnLineStretch (8.0f, 0);
+            const double fs = 96000.0;
+            const double minLo = (double) s0 / fs;
+            const double minHi = (double) l0 / fs;
+            const double onset = 0.008 + 0.066; // predelay + handoff used above
+            const double predLo = onset - minLo;
+            const double predHi = onset - minHi;
+            std::printf ("  hall-cap stretch @96k  line0 %d→%d (%.3f, want %.3f)  line15 %d→%d (%.3f, want %.3f)  sum %.3f→%.3f s\n",
+                         s0, l0, r0, want0, s15, l15, r15, want15, sumLo, hall.tunedDelaySeconds());
+            std::printf ("  hall-cap handoff  minLine %.1f→%.1f ms  pred %.1f→%.1f ms\n",
+                         minLo * 1000.0, minHi * 1000.0, predLo * 1000.0, predHi * 1000.0);
             expectTrue (s15 > 15000, "96 kHz large room actually sits on the long-line cap");
-            expectTrue (r15 > 1.40, "large-room RT60 8 s still stretches the longest FDN line");
-            expectTrue (r0 < 1.12, "large-room stretch leaves the shortest line near the handoff");
+            expectTrue (r15 > want15 * 0.98 && r15 < want15 * 1.02,
+                        "large-room RT60 8 s takes the full long-line stretch, not a clipped fraction");
+            expectTrue (r0 > want0 * 0.98 && r0 < want0 * 1.02 && r0 < 1.12,
+                        "large-room stretch leaves the shortest line on its 10% handoff budget");
             expectTrue (hall.tunedDelaySeconds() > sumLo * 1.15f,
                         "large-room tuned delay sum grows with RT60 (stretch is not clipped)");
+            expectTrue (predLo > 0.008 && predLo < 0.040 && predHi > 0.008 && predHi < 0.040,
+                        "96 kHz hall RT60 8 s keeps the FDN onset inside the handoff, not clamped");
         }
 
         fr::IsmConfig o1;
