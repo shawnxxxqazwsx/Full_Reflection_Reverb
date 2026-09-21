@@ -26,6 +26,8 @@ private:
                                float, float, float, juce::Slider::SliderStyle, juce::Slider&) override;
         void drawToggleButton (juce::Graphics&, juce::ToggleButton&,
                                bool, bool) override;
+        void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&,
+                                   bool highlighted, bool down) override;
         juce::Font getTextButtonFont (juce::TextButton&, int) override;
         juce::Font getLabelFont (juce::Label&) override;
         juce::Label* createSliderTextBox (juce::Slider&) override;

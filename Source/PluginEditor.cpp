@@ -25,12 +25,14 @@ namespace
     void paintRegion (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& title)
     {
         g.setColour (kPanel);
-        g.fillRoundedRectangle (r.toFloat(), 8.0f);
-        g.setColour (kGold.withMultipliedAlpha (0.45f));
-        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 8.0f, 1.0f);
+        g.fillRoundedRectangle (r.toFloat(), 6.0f);
+        g.setColour (kGold.withMultipliedAlpha (0.35f));
+        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 6.0f, 1.0f);
+        g.setColour (kGold.withMultipliedAlpha (0.55f));
+        g.fillRect (r.getX() + 12, r.getY() + 22, r.getWidth() - 24, 1);
         g.setColour (kGold);
-        g.setFont (uiFont (12.0f, true));
-        g.drawFittedText (title, r.removeFromTop (24).reduced (10, 0),
+        g.setFont (uiFont (11.0f, true));
+        g.drawFittedText (title, r.removeFromTop (20).reduced (12, 0),
                           juce::Justification::centredLeft, 1);
     }
 }
@@ -62,43 +64,68 @@ FullReflectionReverbEditor::Look::Look()
 void FullReflectionReverbEditor::Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
                                                           float sliderPos, float a0, float a1, juce::Slider& s)
 {
-    const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat().reduced (7.0f);
+    const auto id = s.getName();
+    const bool timeMix = id == "rt60" || id == "dryWet";
+    const bool late = id.containsIgnoreCase ("t60")
+                      || id.containsIgnoreCase ("hfDamp")
+                      || id.containsIgnoreCase ("earlyLate")
+                      || id.containsIgnoreCase ("preDelay")
+                      || id.containsIgnoreCase ("outputGain")
+                      || id.containsIgnoreCase ("modulation")
+                      || id.containsIgnoreCase ("lateWidth")
+                      || id.containsIgnoreCase ("scatter")
+                      || id.containsIgnoreCase ("fdnInject");
+    const auto accent = timeMix ? kGold : (late ? kTeal : kGold);
+
+    const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat().reduced (4.0f);
     const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
     const auto c = bounds.getCentre();
     const float angle = a0 + sliderPos * (a1 - a0);
-    const bool late = s.getName().containsIgnoreCase ("rt60")
-                      || s.getName().containsIgnoreCase ("t60")
-                      || s.getName().containsIgnoreCase ("hfDamp")
-                      || s.getName().containsIgnoreCase ("earlyLate")
-                      || s.getName().containsIgnoreCase ("dryWet")
-                      || s.getName().containsIgnoreCase ("preDelay")
-                      || s.getName().containsIgnoreCase ("outputGain")
-                      || s.getName().containsIgnoreCase ("modulation")
-                      || s.getName().containsIgnoreCase ("lateWidth")
-                      || s.getName().containsIgnoreCase ("scatter")
-                      || s.getName().containsIgnoreCase ("fdnInject");
-    const auto accent = late ? kTeal : kGold;
+    const bool hero = radius >= 48.0f;
+    const float arcR = radius - (hero ? 16.0f : 11.0f);
+    const float stroke = hero ? 3.4f : 2.1f;
 
-    g.setColour (juce::Colour (0xff0d1016));
+    g.setColour (juce::Colour (0xff0c1016));
     g.fillEllipse (c.x - radius, c.y - radius, radius * 2.0f, radius * 2.0f);
+    g.setColour (accent.withMultipliedAlpha (hero ? 0.85f : 0.45f));
+    g.drawEllipse (c.x - radius + 1.0f, c.y - radius + 1.0f,
+                   radius * 2.0f - 2.0f, radius * 2.0f - 2.0f, hero ? 1.6f : 1.0f);
 
-    juce::Path arc;
-    arc.addCentredArc (c.x, c.y, radius - 2.0f, radius - 2.0f, 0.0f, a0, a1, true);
+    const int ticks = hero ? 11 : 7;
+    for (int i = 0; i < ticks; ++i)
+    {
+        const float t = (float) i / (float) (ticks - 1);
+        const float a = a0 + t * (a1 - a0);
+        const bool end = i == 0 || i + 1 == ticks;
+        juce::Path tick;
+        const float inner = radius - (hero ? 11.0f : 8.0f);
+        const float len = end ? (hero ? 7.0f : 5.0f) : (hero ? 4.0f : 3.0f);
+        tick.addRectangle (-0.6f, -inner, 1.2f, len);
+        g.setColour (end ? kText : kMuted);
+        g.fillPath (tick, juce::AffineTransform::rotation (a).translated (c.x, c.y));
+    }
+
+    juce::Path track;
+    track.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, a0, a1, true);
     g.setColour (kLine);
-    g.strokePath (arc, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath (track, juce::PathStrokeType (stroke * 0.45f, juce::PathStrokeType::curved,
+                                               juce::PathStrokeType::rounded));
 
     juce::Path val;
-    val.addCentredArc (c.x, c.y, radius - 2.0f, radius - 2.0f, 0.0f, a0, angle, true);
+    val.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, a0, angle, true);
     g.setColour (accent);
-    g.strokePath (val, juce::PathStrokeType (1.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath (val, juce::PathStrokeType (stroke, juce::PathStrokeType::curved,
+                                             juce::PathStrokeType::rounded));
 
-    juce::Path needle;
-    needle.addRectangle (-0.6f, -radius + 7.0f, 1.2f, radius * 0.46f);
-    g.setColour (kText.withMultipliedAlpha (0.92f));
-    g.fillPath (needle, juce::AffineTransform::rotation (angle).translated (c.x, c.y));
+    juce::Path pointer;
+    pointer.addRoundedRectangle (-(hero ? 1.15f : 0.75f), -radius + (hero ? 18.0f : 13.0f),
+                                 hero ? 2.3f : 1.5f, radius * 0.40f, 0.6f);
+    g.setColour (kText);
+    g.fillPath (pointer, juce::AffineTransform::rotation (angle).translated (c.x, c.y));
 
-    g.setColour (accent.withMultipliedAlpha (0.90f));
-    g.fillEllipse (c.x - 2.6f, c.y - 2.6f, 5.2f, 5.2f);
+    const float cap = hero ? 5.5f : 3.2f;
+    g.setColour (accent);
+    g.fillEllipse (c.x - cap, c.y - cap, cap * 2.0f, cap * 2.0f);
 }
 
 void FullReflectionReverbEditor::Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h,
@@ -134,6 +161,23 @@ void FullReflectionReverbEditor::Look::drawToggleButton (juce::Graphics& g, juce
                       juce::Justification::centred, 1);
 }
 
+void FullReflectionReverbEditor::Look::drawButtonBackground (juce::Graphics& g, juce::Button& b,
+                                                            const juce::Colour&, bool highlighted, bool)
+{
+    auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+    const bool on = b.getToggleState();
+    g.setColour (on ? kGold.withMultipliedAlpha (0.16f)
+                    : (highlighted ? kPanel2 : juce::Colour (0xff141b24)));
+    g.fillRoundedRectangle (r, 3.0f);
+    g.setColour (on ? kGold : kLine);
+    g.drawRoundedRectangle (r, 3.0f, on ? 1.35f : 1.0f);
+    if (on)
+    {
+        g.setColour (kGold);
+        g.fillRect (r.getX() + 10.0f, r.getBottom() - 2.5f, r.getWidth() - 20.0f, 2.0f);
+    }
+}
+
 juce::Font FullReflectionReverbEditor::Look::getTextButtonFont (juce::TextButton&, int)
 {
     return uiFont (13.0f);
@@ -163,6 +207,7 @@ void FullReflectionReverbEditor::Knob::setup (FullReflectionReverbProcessor& pro
     title.setJustificationType (juce::Justification::centred);
     title.setMinimumHorizontalScale (0.72f);
     title.setFont (uiFont (11.0f, true));
+    title.setColour (juce::Label::textColourId, kText);
     title.setLookAndFeel (&lf);
     attach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, slider);
 }
@@ -469,17 +514,28 @@ void FullReflectionReverbEditor::timerCallback()
 void FullReflectionReverbEditor::paintMeter (juce::Graphics& g, juce::Rectangle<int> r,
                                              const juce::String& name, float peak) const
 {
-    g.setColour (kPanel2);
-    g.fillRoundedRectangle (r.toFloat(), 3.0f);
+    auto label = r.removeFromTop (14);
+    g.setColour (kGold);
+    g.setFont (uiFont (10.0f, true));
+    g.drawFittedText (name, label, juce::Justification::centredLeft, 1);
+
+    g.setColour (juce::Colour (0xff0c1016));
+    g.fillRoundedRectangle (r.toFloat(), 2.0f);
+    g.setColour (kLine);
+    g.drawRoundedRectangle (r.toFloat(), 2.0f, 1.0f);
+    for (int i = 1; i < 4; ++i)
+    {
+        const int x = r.getX() + (r.getWidth() * i) / 4;
+        g.setColour (kLine.withMultipliedAlpha (0.8f));
+        g.drawVerticalLine (x, (float) r.getY() + 2.0f, (float) r.getBottom() - 2.0f);
+    }
+
     const float db = juce::Decibels::gainToDecibels (std::max (peak, 1.0e-6f), -60.0f);
     const float norm = juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
-    auto fill = r.toFloat().reduced (1.0f);
+    auto fill = r.toFloat().reduced (1.0f, 1.0f);
     fill = fill.withWidth (fill.getWidth() * norm);
-    g.setColour (norm > 0.92f ? juce::Colour (0xffc45a4a) : kTeal.withMultipliedAlpha (0.85f));
-    g.fillRoundedRectangle (fill, 2.0f);
-    g.setColour (kText);
-    g.setFont (uiFont (10.0f, true));
-    g.drawFittedText (name, r.reduced (6, 0), juce::Justification::centredLeft, 1);
+    g.setColour (norm > 0.92f ? juce::Colour (0xffc45a4a) : kTeal);
+    g.fillRect (fill);
 }
 
 void FullReflectionReverbEditor::showTab (int index)
@@ -637,23 +693,28 @@ void FullReflectionReverbEditor::paint (juce::Graphics& g)
     g.fillRect (0, 48, getWidth(), 1);
 
     g.setColour (kText);
-    g.setFont (uiFont (18.0f));
+    g.setFont (uiFont (18.0f, true));
     g.drawFittedText ("FULL REFLECTION REVERB",
-                      { 18, 10, 520, 28 }, juce::Justification::centredLeft, 1);
+                      { 18, 8, 460, 22 }, juce::Justification::centredLeft, 1);
+    g.setColour (kMuted);
+    g.setFont (uiFont (11.0f));
+    g.drawFittedText ("ISM early  ·  FDN late",
+                      { 18, 28, 320, 14 }, juce::Justification::centredLeft, 1);
 
 #if FRR_LISTENING_DEBUG_UI
-    const int mw = 250, mx = 16, my = 56, mg = 12;
-    paintMeter (g, { mx + 0 * (mw + mg), my, mw, 22 }, "IN PEAK", meterIn_);
-    paintMeter (g, { mx + 1 * (mw + mg), my, mw, 22 }, "OUT PEAK", meterOut_);
-    paintMeter (g, { mx + 2 * (mw + mg), my, mw, 22 }, "ER PEAK", meterEr_);
-    paintMeter (g, { mx + 3 * (mw + mg), my, mw, 22 }, "LATE PEAK", meterLate_);
-    paintRegion (g, { 16, 86, getWidth() - 32, 196 }, "RT60   ·   EARLY / LATE   ·   SCATTER   ·   DRY / WET");
+    paintRegion (g, { 16, 54, getWidth() - 32, 52 }, "SAMPLE PEAK  ·  NOT LOUDNESS");
+    const int mw = 270, mx = 32, my = 74, mg = 16;
+    paintMeter (g, { mx + 0 * (mw + mg), my, mw, 26 }, "IN PEAK", meterIn_);
+    paintMeter (g, { mx + 1 * (mw + mg), my, mw, 26 }, "OUT PEAK", meterOut_);
+    paintMeter (g, { mx + 2 * (mw + mg), my, mw, 26 }, "ER PEAK", meterEr_);
+    paintMeter (g, { mx + 3 * (mw + mg), my, mw, 26 }, "LATE PEAK", meterLate_);
+    paintRegion (g, { 16, 114, getWidth() - 32, 220 }, "RT60   ·   EARLY / LATE   ·   SCATTER   ·   DRY / WET");
     const char* body = "MASTER";
     if (tab_ == 1) body = "CHARACTER";
     else if (tab_ == 2) body = "LOW  ·  T60 BANDS";
     else if (tab_ == 3) body = "ADVANCED  ·  MATERIALS";
     else if (tab_ == 4) body = "REFLECTIONS  ·  ROOM";
-    paintRegion (g, { 16, 332, getWidth() - 32, getHeight() - 348 }, body);
+    paintRegion (g, { 16, 370, getWidth() - 32, getHeight() - 386 }, body);
 #else
     paintRegion (g, { 16,  56, 176, 400 }, "EARLY");
     g.setColour (kMuted);
@@ -717,8 +778,19 @@ void FullReflectionReverbEditor::layoutListening()
         k.slider.setBounds (cell.reduced (4, 0));
     };
 
-    const int heroY = 112;
-    const int heroH = 158;
+    auto legend = [] (Knob& k, juce::Colour c)
+    {
+        k.title.setFont (uiFont (14.0f, true));
+        k.title.setColour (juce::Label::textColourId, c);
+        k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 88, 18);
+    };
+    legend (rt60_, kGold);
+    legend (dryWet_, kGold);
+    legend (mix_, kTeal);
+    legend (scatter_, kTeal);
+
+    const int heroY = 136;
+    const int heroH = 186;
     const int heroW = 270;
     const int heroX = 36;
     const int heroG = 16;
@@ -727,12 +799,12 @@ void FullReflectionReverbEditor::layoutListening()
     place (scatter_, { heroX + 2 * (heroW + heroG), heroY, heroW, heroH });
     place (dryWet_,  { heroX + 3 * (heroW + heroG), heroY, heroW, heroH });
 
-    const int tabY = 292;
+    const int tabY = 338;
     const int tabW = 150;
     for (int i = 0; i < 5; ++i)
         tabs_[i].setBounds (20 + i * (tabW + 6), tabY, tabW, 28);
 
-    const int bodyY = 360;
+    const int bodyY = 398;
     const int cellW = 180;
     const int cellH = 150;
     const int gap = 12;

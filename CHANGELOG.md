@@ -8,7 +8,7 @@ Still knobs-only. Stereo `process()` is still the stereo entry. Needs a Mac A/B.
 - **Tail level rises with RT60** (`lateTailLift`, 1 at 2.5 s, ~1.45 at 8 s). The slope is unchanged. A long T60 was decaying from a quiet intercept.
 - **Late L/R allpasses** on the stereo listening bus only (different lengths, mix 0.48). A centred tank no longer stays a point image. Surround / HOA do not get it. Decode Side weight 0.142 → 0.168. Mono inject difference 0.34 → 0.46. Σ b² stays 16.
 - **ER blur** adds a third, longer L/R allpass. Amount 0.26 + 0.66·scatter.
-- **Editor:** four rotary heroes left to right — RT60, Early/Late, Scatter, Dry/Wet. Tabs: Master, Character, Low, Advanced, Reflections. Peak meters are sample peaks (In / Out / ER / Late), not loudness. Room Width is the geometry knob; Late Width is the stereo Side knob. Size still does not write RT60. Colours: bg `#121820`, gold `#c8a874`, teal `#78a8a4`.
+- **Editor:** four rotary heroes left to right — RT60, Early/Late, Scatter, Dry/Wet. RT60 and Dry/Wet use the gold bezel (time / mix pair); Early/Late and Scatter use teal. Tabs: Master, Character, Low, Advanced, Reflections. Peak meters are sample peaks (In / Out / ER / Late), not loudness. Flat silk-screen panels, tick-marked rotaries, no Plan canvas. Room Width is the geometry knob; Late Width is the stereo Side knob. Size still does not write RT60. Colours: bg `#121820`, gold `#c8a874`, teal `#78a8a4`.
 
 ## 1.2.3 — Late length, less ER lock, Size no longer writes RT60
 
