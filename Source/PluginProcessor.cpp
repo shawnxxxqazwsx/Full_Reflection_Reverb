@@ -299,6 +299,7 @@ void FullReflectionReverbProcessor::prepareToPlay (double sampleRate, int sample
     smear_.prepare (sampleRate);
     erBlur_.prepare (sampleRate);
     lateDiff_.prepare (sampleRate);
+    bedDiff_.prepare (sampleRate);
     applyImmersiveRouting();
     rebuildEarly();
 
@@ -321,6 +322,7 @@ void FullReflectionReverbProcessor::releaseResources()
     smear_.reset();
     erBlur_.reset();
     lateDiff_.reset();
+    bedDiff_.reset();
 }
 
 namespace
@@ -730,6 +732,10 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             }
             fdn_.processSurround (inScratch_.data(), latePtr, nSpk, m);
         }
+
+        // Beds only. HOA/FOA keep ACN phase; stereo process() uses lateDiff_.
+        if (! fr::isAmbisonicKind (immersiveKind_))
+            bedDiff_.process (latePtr, nSpk, m, lfeIndex_);
 
         const float kEarly = fr::earlyWetGain (readParam (IDs::scatter));
         float pIn = 0.0f, pOut = 0.0f, pEr = 0.0f, pLate = 0.0f;

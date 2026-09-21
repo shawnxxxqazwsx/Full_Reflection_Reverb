@@ -78,6 +78,7 @@ private:
     fr::ScatterSmear smear_;
     fr::ErWetBlur erBlur_;
     fr::LateChannelDiffuser lateDiff_;
+    fr::BedLateDiffuser bedDiff_;
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> dryWetSm_;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mixSm_;

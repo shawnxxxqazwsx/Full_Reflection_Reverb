@@ -189,7 +189,8 @@ private:
 
 /** Stereo late L/R allpasses. Different lengths so a centred tank
     does not stay a point image. Mix 0.58 (0.72 phase-smeared a centred
-    burst below the musical floor). Surround / HOA skip this. */
+    burst below the musical floor). Speaker beds use BedLateDiffuser;
+    HOA / FOA do not. */
 class LateChannelDiffuser
 {
 public:
@@ -270,6 +271,76 @@ private:
     std::array<float, kStages> g_ {{ 0.48f, 0.58f, 0.68f }};
     std::array<int, kStages> wL_ {};
     std::array<int, kStages> wR_ {};
+};
+
+/** Speaker-bed late diffuser. One unitary Schroeder allpass per slot,
+    each a different delay (about 3–12 ms), so a shared FDN height row
+    does not stay one overhead image. |H|=1, so the row energy stays.
+    LFE is copied through (index passed in). Ambisonic buses must not
+    call this — ACN phase is the encoding. Stereo process() does not. */
+class BedLateDiffuser
+{
+public:
+    static constexpr int kCh = 18;
+    static constexpr int kMaxDelay = 4096;
+
+    void prepare (double sampleRate) noexcept
+    {
+        const float fs = (float) std::max (22050.0, sampleRate);
+        constexpr float kMs[kCh] = {
+            3.17f, 5.41f, 4.07f, 6.53f, 7.73f, 6.19f, 8.93f, 9.61f,
+            4.79f, 10.37f, 5.89f, 11.21f, 6.83f, 8.11f, 3.71f, 12.07f,
+            7.07f, 9.13f
+        };
+        for (int c = 0; c < kCh; ++c)
+        {
+            delay_[(size_t) c] = clampi ((int) std::lround (kMs[c] * 0.001f * fs), 4, kMaxDelay - 2);
+            w_[(size_t) c] = 0;
+            buf_[(size_t) c].fill (0.0f);
+        }
+    }
+
+    void reset() noexcept
+    {
+        for (int c = 0; c < kCh; ++c)
+        {
+            buf_[(size_t) c].fill (0.0f);
+            w_[(size_t) c] = 0;
+        }
+    }
+
+    void process (float* const* ch, int nCh, int n, int lfeIndex) noexcept
+    {
+        if (ch == nullptr || n <= 0 || nCh <= 0)
+            return;
+        constexpr float g = 0.52f;
+        const int use = nCh < kCh ? nCh : kCh;
+        for (int i = 0; i < n; ++i)
+        {
+            for (int c = 0; c < use; ++c)
+            {
+                if (c == lfeIndex || ch[c] == nullptr)
+                    continue;
+                const int d = delay_[(size_t) c];
+                const int r = w_[(size_t) c] - d;
+                const int ri = r < 0 ? r + kMaxDelay : r;
+                const float x = ch[c][i];
+                const float xd = buf_[(size_t) c][(size_t) ri];
+                const float y = -g * x + xd;
+                buf_[(size_t) c][(size_t) w_[(size_t) c]] = x + g * y;
+                int nw = w_[(size_t) c] + 1;
+                if (nw >= kMaxDelay)
+                    nw = 0;
+                w_[(size_t) c] = nw;
+                ch[c][i] = y;
+            }
+        }
+    }
+
+private:
+    std::array<std::array<float, kMaxDelay>, kCh> buf_ {};
+    std::array<int, kCh> delay_ {};
+    std::array<int, kCh> w_ {};
 };
 
 /** Wall vs ceiling two-tier s. s=0 stays 0. Ceiling/floor arrivals scatter more. */

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.8 — Speaker-bed late is not one overhead image
+
+Stereo `process()` is still the stereo entry. HOA / FOA are unchanged. Needs a Mac A/B.
+
+- **9.1.6 front heights were the locked pair.** On a 48 kHz impulse (RT60 2.4 s, Late Width 1, no modulation) the tail from 50–300 ms had Tfl/Tfr correlation **0.429**, while L/R was **0.031**. The decode adds the same long lines to both heights, and the tank lines are already mixed, so splitting those weights barely moved the number (0.429 → 0.377).
+- **Bed late output** now runs one unitary Schroeder allpass per speaker (`BedLateDiffuser`, g = 0.52, delays about 3–12 ms, different per slot). LFE is copied. `|H|=1`. Atmos, ITU, and Auro share it. Ambisonic buses do not. Stereo keeps `LateChannelDiffuser` and does not take this path.
+- Offline `IsmSanityCheck` (not a listening claim): Tfl/Tfr |corr| **0.429 → 0.117**, Tfl energy ratio 0.989, LFE sample delta 0. L/R stays 0.031 → 0.027. Auro HL/HR **0.305 → 0.090**, HL energy 0.994, LFE delta 0. Stereo contracts from 1.2.7 are unchanged (FDN corr 0.571, EDC step 0.369 dB).
+
 ## 1.2.7 — Less order-1 image, denser long-line tail
 
 README parameter table now matches `DspCommon.h`: RT60 **3.20 s**, Early/Late **0.70**, Scatter **0.30**, Late Width **1.20**, Dry/Wet **38%**. Size rows stay suggestions and still do not write `rt60`. Shipped editor text is the knobs console, not Plan.

@@ -6,6 +6,7 @@
 #include "PlanGeometry.h"
 #include "PlanTypes.h"
 #include "EdcExport.h"
+#include "ScatterSmear.h"
 #include "Materials.h"
 #include "UiMode.h"
 #include "UiCatalog.h"
@@ -950,6 +951,125 @@ int main()
             const float sprW = bedSpread (chW, kLateN, 3);
             std::printf ("  lateWidth bed  spread@1=%.3e  spread@1.5=%.3e\n", spr1, sprW);
             expectTrue (sprW > spr1 * 1.05f, "lateWidth 1.5 spreads 9.1.6 bed energy vs width 1");
+        }
+
+        // R4: shared long-line height rows stay correlated until a per-speaker
+        // allpass. LFE is bit-identical. Stereo process() does not call this.
+        {
+            auto pearson = [] (const std::vector<float>& a, const std::vector<float>& b,
+                               int i0, int i1) -> double
+            {
+                const int n = i1 - i0;
+                double sa = 0.0, sb = 0.0;
+                for (int i = i0; i < i1; ++i)
+                {
+                    sa += (double) a[(size_t) i];
+                    sb += (double) b[(size_t) i];
+                }
+                sa /= (double) n;
+                sb /= (double) n;
+                double num = 0.0, da = 0.0, db = 0.0;
+                for (int i = i0; i < i1; ++i)
+                {
+                    const double xa = (double) a[(size_t) i] - sa;
+                    const double xb = (double) b[(size_t) i] - sb;
+                    num += xa * xb;
+                    da += xa * xa;
+                    db += xb * xb;
+                }
+                if (da < 1.0e-18 || db < 1.0e-18)
+                    return 0.0;
+                return num / std::sqrt (da * db);
+            };
+            auto energy = [] (const std::vector<float>& a, int i0, int i1) -> double
+            {
+                double e = 0.0;
+                for (int i = i0; i < i1; ++i)
+                    e += (double) a[(size_t) i] * (double) a[(size_t) i];
+                return e;
+            };
+
+            constexpr int kN = 16384;
+            constexpr int i0 = 2400;
+            constexpr int i1 = 14400;
+            std::vector<float> burst ((size_t) kN, 0.0f);
+            burst[0] = 1.0f;
+
+            auto render = [&] (const float* dec, int nCh, fr::FdnConfig base) {
+                fr::FdnReverb fdn;
+                fdn.prepare (48000.0);
+                fdn.setConfig (base);
+                fdn.setSurroundDecode (dec, nCh);
+                std::vector<std::vector<float>> out ((size_t) nCh, std::vector<float> ((size_t) kN, 0.0f));
+                std::vector<float*> ptr ((size_t) nCh);
+                for (int c = 0; c < nCh; ++c)
+                    ptr[(size_t) c] = out[(size_t) c].data();
+                fdn.processSurround (burst.data(), ptr.data(), nCh, kN);
+                return out;
+            };
+
+            fr::FdnConfig base;
+            base.sampleRate = 48000.0f;
+            base.rt60 = 2.4f;
+            base.handoffSeconds = 0.060f;
+            base.predelaySeconds = 0.0f;
+            base.handoffGain = 0.4f;
+            base.modulation = 0.0f;
+            base.lateWidth = 1.0f;
+
+            auto bed = render (dec, 16, base);
+            const double rawH = std::abs (pearson (bed[10], bed[11], i0, i1));
+            const double rawLR = std::abs (pearson (bed[0], bed[1], i0, i1));
+            const double eH0 = energy (bed[10], i0, i1);
+            std::vector<float> lfe = bed[3];
+            float* ptrsD[16];
+            for (int c = 0; c < 16; ++c)
+                ptrsD[c] = bed[(size_t) c].data();
+            fr::BedLateDiffuser diff;
+            diff.prepare (48000.0);
+            diff.process (ptrsD, 16, kN, 3);
+            const double newH = std::abs (pearson (bed[10], bed[11], i0, i1));
+            const double newLR = std::abs (pearson (bed[0], bed[1], i0, i1));
+            const double eH1 = energy (bed[10], i0, i1);
+            float lfeDelta = 0.0f;
+            for (int i = 0; i < kN; ++i)
+                lfeDelta = std::max (lfeDelta, std::abs (bed[3][(size_t) i] - lfe[(size_t) i]));
+            std::printf ("  bed late Tfl/Tfr |corr| %.3f -> %.3f   L/R %.3f -> %.3f   "
+                         "Tfl energy %.3f   LFE delta %.3e\n",
+                         rawH, newH, rawLR, newLR,
+                         eH0 > 0.0 ? eH1 / eH0 : 0.0, lfeDelta);
+            expectTrue (rawH > 0.28, "9.1.6 Tfl/Tfr late tail is the locked pair before the bed diffuser");
+            expectTrue (newH < 0.18 && newH < rawH * 0.50f,
+                        "bed diffuser drops 9.1.6 Tfl/Tfr tail correlation");
+            expectTrue (newLR < 0.15f, "bed diffuser leaves 9.1.6 L/R late correlation low");
+            expectTrue (eH1 > eH0 * 0.90 && eH1 < eH0 * 1.10,
+                        "bed diffuser keeps Tfl tail energy (unitary allpass)");
+            expectTrue (lfeDelta == 0.0f, "bed diffuser leaves 9.1.6 LFE sample-identical");
+
+            float auroDec[14 * 16];
+            fr::fillFdnDecodeAuro131 (auroDec);
+            auto auro = render (auroDec, 14, base);
+            const double rawA = std::abs (pearson (auro[8], auro[9], i0, i1));
+            const double eA0 = energy (auro[8], i0, i1);
+            std::vector<float> auroLfe = auro[3];
+            float* ptrsA[14];
+            for (int c = 0; c < 14; ++c)
+                ptrsA[c] = auro[(size_t) c].data();
+            fr::BedLateDiffuser diffA;
+            diffA.prepare (48000.0);
+            diffA.process (ptrsA, 14, kN, 3);
+            const double newA = std::abs (pearson (auro[8], auro[9], i0, i1));
+            const double eA1 = energy (auro[8], i0, i1);
+            float auroLfeDelta = 0.0f;
+            for (int i = 0; i < kN; ++i)
+                auroLfeDelta = std::max (auroLfeDelta, std::abs (auro[3][(size_t) i] - auroLfe[(size_t) i]));
+            std::printf ("  bed late Auro HL/HR |corr| %.3f -> %.3f   HL energy %.3f   LFE delta %.3e\n",
+                         rawA, newA, eA0 > 0.0 ? eA1 / eA0 : 0.0, auroLfeDelta);
+            expectTrue (rawA > 0.20, "Auro HL/HR late tail is correlated before the bed diffuser");
+            expectTrue (newA < rawA * 0.50f, "bed diffuser drops Auro HL/HR tail correlation");
+            expectTrue (eA1 > eA0 * 0.90 && eA1 < eA0 * 1.10,
+                        "bed diffuser keeps Auro HL tail energy");
+            expectTrue (auroLfeDelta == 0.0f, "bed diffuser leaves Auro LFE sample-identical");
         }
 
         const auto itu = fr::layoutFor (fr::ImmersiveLayout::itu916);
