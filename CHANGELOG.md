@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.5 — Large-room RT60 stretch is not clipped
+
+Stereo `process()` is still the stereo entry. Needs a Mac A/B. Four rotary heroes stay RT60 · Early/Late · Scatter · Dry/Wet (no Plan).
+
+- **Room scale and RT60 stretch no longer share one 2.40× buffer.** `length_[]` still caps at 2.40× for a large hall. Lines 6–15 then multiply by `fdnLineStretch` (~1.66 at 8 s, cap 1.85) into a buffer allocated at 2.40×1.85. Lines 0–5 stay within 10%, so the 18–28 ms join is unchanged. Gains use the stretched integer length. `totalDelaySeconds()` still reports room scale only (material tilt does not retune it).
+
 ## 1.2.4 — Longer late gaps, Side smear, four hero knobs
 
 Still knobs-only. Stereo `process()` is still the stereo entry. Needs a Mac A/B. Offline numbers are in `IsmSanityCheck`.

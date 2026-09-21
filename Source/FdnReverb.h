@@ -52,7 +52,11 @@ public:
                               float* const* out, int nOut, int numSamples) noexcept;
 
     [[nodiscard]] float currentRt60() const noexcept { return cfg_.rt60; }
+    /** Sum of length_[] (room scale only). Stretch lives in delayNow_. */
     [[nodiscard]] float totalDelaySeconds() const noexcept;
+    /** Sum of the delays the tank is actually reading (room scale × RT60 stretch). */
+    [[nodiscard]] float tunedDelaySeconds() const noexcept;
+    [[nodiscard]] int tunedDelaySamples (int line) const noexcept;
 
 private:
     void updateGains() noexcept;

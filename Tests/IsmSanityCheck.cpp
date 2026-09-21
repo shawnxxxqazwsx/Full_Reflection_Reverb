@@ -2581,6 +2581,40 @@ int main()
                     && fr::lateTailLift (2.5f) < 1.02f,
                     "long T60 lifts tail level; studio T60 does not");
 
+        // At 96 kHz the room-scale cap fills the old 2.40× buffer, so stretch
+        // used to clip to a no-op. 48 kHz hid it (alloc is sized for 96 kHz).
+        {
+            fr::FdnReverb hall;
+            hall.prepare (96000.0);
+            fr::FdnConfig hc;
+            hc.sampleRate = 96000.0f;
+            hc.roomMean = 18.0f; // 18/4.333 > 2.40
+            hc.rt60 = 2.5f;
+            hc.modulation = 0.0f;
+            hc.handoffSeconds = 0.066f;
+            hc.predelaySeconds = 0.008f;
+            hall.applyRoomScale (hc);
+            float zin[32] = {};
+            float zL[32], zR[32];
+            hall.process (zin, zL, zR, 32); // consume the geometry queue
+            const int s0 = hall.tunedDelaySamples (0);
+            const int s15 = hall.tunedDelaySamples (15);
+            const float sumLo = hall.tunedDelaySeconds();
+            hc.rt60 = 8.0f;
+            hall.setConfig (hc);
+            const int l0 = hall.tunedDelaySamples (0);
+            const int l15 = hall.tunedDelaySamples (15);
+            const double r0 = (double) l0 / std::max (1, s0);
+            const double r15 = (double) l15 / std::max (1, s15);
+            std::printf ("  hall-cap stretch @96k  line0 %d→%d (%.3f)  line15 %d→%d (%.3f)  sum %.3f→%.3f s\n",
+                         s0, l0, r0, s15, l15, r15, sumLo, hall.tunedDelaySeconds());
+            expectTrue (s15 > 15000, "96 kHz large room actually sits on the long-line cap");
+            expectTrue (r15 > 1.40, "large-room RT60 8 s still stretches the longest FDN line");
+            expectTrue (r0 < 1.12, "large-room stretch leaves the shortest line near the handoff");
+            expectTrue (hall.tunedDelaySeconds() > sumLo * 1.15f,
+                        "large-room tuned delay sum grows with RT60 (stretch is not clipped)");
+        }
+
         fr::IsmConfig o1;
         o1.lx = 6; o1.ly = 4; o1.lz = 3;
         o1.src = { 2, 1.5f, 1.6f };

@@ -65,11 +65,13 @@ void FdnReverb::prepare (double sampleRate)
 {
     cfg_.sampleRate = (float) sampleRate;
 
-    // Worst-case line length (max room scale × 96 kHz) — allocated once, never in processBlock.
+    // Room scale caps at 2.40×. RT60 stretch of the long lines caps at 1.85×
+    // on top of that. Allocate both or a large hall clips the stretch to a no-op.
     const float maxFs = std::max ((float) sampleRate, 96000.0f);
+    constexpr float kAllocScale = 2.40f * 1.85f;
     for (int i = 0; i < kLines; ++i)
     {
-        const int cap = (int) std::ceil ((float) kBase48k[i] * (maxFs / 48000.0f) * 2.40f) + 32;
+        const int cap = (int) std::ceil ((float) kBase48k[i] * (maxFs / 48000.0f) * kAllocScale) + 32;
         allocated_[i] = std::max (64, cap);
         lines_[(size_t) i].assign ((size_t) allocated_[i], 0.0f);
     }
@@ -217,9 +219,10 @@ void FdnReverb::setConfig (const FdnConfig& cfg) noexcept
     // (carpet × low, glass × high) instead of squashing it back to 0.50–1.50.
     cfg_.t60HiRatio = clampf (cfg.t60HiRatio, 0.25f, 2.25f);
     cfg_.t60LoRatio = clampf (cfg.t60LoRatio, 0.25f, 2.25f);
-    // Integer room lengths stay put (no race with the geometry queue).
-    // RT60 moves the fractional read immediately. A slow host ramp is a
-    // sample or two per block; a hard jump can tick once.
+    // length_[] stays the integer room scale (the geometry queue owns that).
+    // RT60 writes delayNow_ in whole samples (long lines stretch, short lines
+    // stay near the handoff). Not a fractional Lagrange read. A hard jump
+    // can tick once.
     updateDelayTargets();
     for (int i = 0; i < kLines; ++i)
         delayNow_[i] = delayTarget_[i];
@@ -379,6 +382,23 @@ void FdnReverb::updateGains() noexcept
     // 0.56 (was 0.50): the tail has to be loud enough to hear once ER
     // precedence is reduced. Still scaled by the EDR handoff gain.
     inputScale_ = 0.56f * cfg_.handoffGain;
+}
+
+float FdnReverb::tunedDelaySeconds() const noexcept
+{
+    const float fs = std::max (1.0f, cfg_.sampleRate);
+    float seconds = 0.0f;
+    for (int i = 0; i < kLines; ++i)
+        seconds += (float) tunedDelaySamples (i) / fs;
+    return seconds;
+}
+
+int FdnReverb::tunedDelaySamples (int line) const noexcept
+{
+    if (line < 0 || line >= kLines)
+        return 0;
+    const float d = delayNow_[line] > 1.0f ? delayNow_[line] : (float) std::max (1, length_[line]);
+    return std::max (1, (int) std::lround (d));
 }
 
 float FdnReverb::totalDelaySeconds() const noexcept

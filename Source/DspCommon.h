@@ -190,10 +190,11 @@ inline float erImageBlurAmount (float scatter) noexcept
     return 0.26f + 0.66f * scatter; // 0.26 … 0.92
 }
 
-/** Long-line stretch vs RT60. ~1 near 2.5 s, ~1.66 at 8 s, cap 1.85
-    (allocation is 2.40×). Loop gains use the stretched length, so the
-    knob remains T60. Short lines use fdnLineStretch and stay near the
-    handoff so the 18–28 ms join does not open a hole. */
+/** Long-line stretch vs RT60. ~1 near 2.5 s, ~1.66 at 8 s, cap 1.85.
+    Allocation is room-scale 2.40× times this cap, so a hall already on
+    the room-scale ceiling can still open lines 6–15. Loop gains use the
+    stretched length, so the knob remains T60. Short lines use
+    fdnLineStretch and stay near the handoff. */
 inline float fdnRt60Stretch (float rt60) noexcept
 {
     const float t = clampf (rt60, 0.15f, 12.0f);
