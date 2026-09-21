@@ -398,7 +398,9 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
             // First-order images own the wet azimuth (precedence). Push more
             // of that energy onto the diffuse bus. Still power-complementary.
             // s=0 is unchanged (old specular peaks).
-            const float push = 0.48f + 0.32f * cfg.scatter;
+            // Harder than the first knife (0.48+0.32s). Still power-complementary,
+            // still identity at s=0, still capped so a first-order tap is not deleted.
+            const float push = 0.66f + 0.24f * cfg.scatter;
             sTap = clampf (sTap + push * (1.0f - sTap), 0.0f, 0.93f);
         }
         const float specA = ampFromEnergyFrac (1.0f - sTap);

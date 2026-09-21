@@ -114,7 +114,7 @@ public:
         {
             delayL_[i] = clampi ((int) std::lround (kMsL[i] * 0.001f * fs), 3, kMaxDelay - 2);
             delayR_[i] = clampi ((int) std::lround (kMsR[i] * 0.001f * fs), 3, kMaxDelay - 2);
-            g_[i] = 0.40f + 0.08f * (float) i;
+            g_[i] = 0.36f + 0.06f * (float) i;
             wL_[i] = 0;
             wR_[i] = 0;
             bufL_[i].fill (0.0f);
@@ -181,14 +181,15 @@ private:
     std::array<std::array<float, kMaxDelay>, kStages> bufR_ {};
     std::array<int, kStages> delayL_ {{ 66, 140, 307 }};
     std::array<int, kStages> delayR_ {{ 107, 221, 437 }};
-    std::array<float, kStages> g_ {{ 0.40f, 0.48f, 0.56f }};
+    std::array<float, kStages> g_ {{ 0.36f, 0.42f, 0.48f }};
     std::array<int, kStages> wL_ {};
     std::array<int, kStages> wR_ {};
     float amt_ = 0.0f;
 };
 
 /** Stereo late L/R allpasses. Different lengths so a centred tank
-    does not stay a point image. Mix 0.72. Surround / HOA skip this. */
+    does not stay a point image. Mix 0.58 (0.72 phase-smeared a centred
+    burst below the musical floor). Surround / HOA skip this. */
 class LateChannelDiffuser
 {
 public:
@@ -228,7 +229,7 @@ public:
     {
         if (L == nullptr || R == nullptr || n <= 0)
             return;
-        constexpr float amt = 0.48f;
+        constexpr float amt = 0.58f;
         for (int i = 0; i < n; ++i)
         {
             const float yL = cascade (bufL_, delayL_, wL_, L[i]);

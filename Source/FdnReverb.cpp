@@ -82,6 +82,30 @@ void FdnReverb::prepare (double sampleRate)
     for (int c = 0; c < 16; ++c)
         hoaPred_[(size_t) c].assign ((size_t) predNeed, 0.0f);
 
+    // Long-line diffusion. Delays stay a few milliseconds so the extra
+    // group delay is nowhere near the handoff. Lines 0–5 are skipped.
+    {
+        constexpr float kMs[10] = { 1.31f, 1.73f, 2.11f, 2.47f, 2.89f,
+                                    3.17f, 3.53f, 3.91f, 4.27f, 4.63f };
+        constexpr float kG[10] = { 0.42f, 0.46f, 0.50f, 0.44f, 0.52f,
+                                   0.48f, 0.55f, 0.43f, 0.51f, 0.57f };
+        const float fs = std::max (22050.0f, (float) sampleRate);
+        for (int i = 0; i < kLines; ++i)
+        {
+            apW_[(size_t) i] = 0;
+            apBuf_[(size_t) i].fill (0.0f);
+            if (i < 6)
+            {
+                apD_[(size_t) i] = 0;
+                apG_[(size_t) i] = 0.0f;
+                continue;
+            }
+            const int k = i - 6;
+            apD_[(size_t) i] = clampi ((int) std::lround (kMs[k] * 0.001f * fs), 4, kApMax - 2);
+            apG_[(size_t) i] = kG[k];
+        }
+    }
+
     // Late stereo: shared Mid + mean-zero Side.
     // History: (i&1) decode made outR ≈ −outL (Side-only). The 0.25/0.095 pair
     // fixed that but left Pearson ~0.84 — too mono for a hall tail.
@@ -197,6 +221,8 @@ void FdnReverb::reset() noexcept
         write_[(size_t) i] = 0;
         lpState_[(size_t) i] = 0.0f;
         modPhase_[(size_t) i] = (float) i * 0.41f;
+        apW_[(size_t) i] = 0;
+        apBuf_[(size_t) i].fill (0.0f);
     }
     std::fill (predelay_.begin(), predelay_.end(), 0.0f);
     for (int c = 0; c < 16; ++c)
@@ -351,6 +377,28 @@ void FdnReverb::writeDelay (int i, float sample) noexcept
     write_[i] = w;
 }
 
+float FdnReverb::diffuseLong (int i, float x) noexcept
+{
+    const int d = apD_[(size_t) i];
+    if (d < 4)
+        return x;
+    auto& buf = apBuf_[(size_t) i];
+    int w = apW_[(size_t) i];
+    if (w < 0 || w >= kApMax)
+        w = 0;
+    int r = w - d;
+    if (r < 0)
+        r += kApMax;
+    const float g = apG_[(size_t) i];
+    const float xd = buf[(size_t) r];
+    const float y = -g * x + xd;
+    buf[(size_t) w] = x + g * y;
+    if (++w >= kApMax)
+        w = 0;
+    apW_[(size_t) i] = w;
+    return y;
+}
+
 float FdnReverb::absorb (int i, float s) noexcept
 {
     // Complementary split around ~4 kHz. DC gain = gLo (RT60 × T60 Low).
@@ -459,7 +507,7 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
 
         float z[kLines];
         for (int i = 0; i < kLines; ++i)
-            z[i] = absorb (i, readDelay (i, modulate, modAmt, invFs));
+            z[i] = diffuseLong (i, absorb (i, readDelay (i, modulate, modAmt, invFs)));
 
         float accL = 0.0f;
         float accR = 0.0f;
@@ -569,7 +617,7 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
 
         float z[kLines];
         for (int i = 0; i < kLines; ++i)
-            z[i] = absorb (i, readDelay (i, modulate, modAmt, invFs));
+            z[i] = diffuseLong (i, absorb (i, readDelay (i, modulate, modAmt, invFs)));
 
         float acc[16] {};
         if (surroundCh_ > 0)
@@ -697,7 +745,7 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
 
         float z[kLines];
         for (int i = 0; i < kLines; ++i)
-            z[i] = absorb (i, readDelay (i, modulate, modAmt, invFs));
+            z[i] = diffuseLong (i, absorb (i, readDelay (i, modulate, modAmt, invFs)));
 
         float acc[16] {};
         if (surroundCh_ > 0)

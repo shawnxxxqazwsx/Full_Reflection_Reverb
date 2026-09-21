@@ -178,7 +178,9 @@ inline constexpr float kDefaultModulation   = 0.30f;
 inline float earlyWetGain (float scatter) noexcept
 {
     scatter = clampf (scatter, 0.0f, 1.0f);
-    return 0.70f - 0.28f * scatter; // 0.70 … 0.42
+    // 0.58 at s=0 (still audible), 0.53 at the product default, 0.42 at s=1.
+    // Lower than the 0.70…0.42 curve so the wet bus is less of an image of the source.
+    return 0.58f - 0.16f * scatter;
 }
 
 /** Listening-bus blur of specular ER (not the 0.16 FDN inject).
@@ -187,7 +189,7 @@ inline float earlyWetGain (float scatter) noexcept
 inline float erImageBlurAmount (float scatter) noexcept
 {
     scatter = clampf (scatter, 0.0f, 1.0f);
-    return 0.26f + 0.66f * scatter; // 0.26 … 0.92
+    return 0.42f + 0.50f * scatter; // 0.42 … 0.92
 }
 
 /** Long-line stretch vs RT60. ~1 near 2.5 s, ~1.66 at 8 s, cap 1.85.

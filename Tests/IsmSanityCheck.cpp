@@ -2638,9 +2638,13 @@ int main()
         };
         const double o1a = order1 (e0);
         const double o1b = order1 (eS);
-        std::printf ("  order-1 spec energy  s=0 %.3e  s=default %.3e\n", o1a, o1b);
-        expectTrue (o1a > 1.0e-8 && o1b < o1a * 0.55,
-                    "default scatter cuts first-order specular energy (precedence)");
+        std::printf ("  order-1 spec energy  s=0 %.3e  s=default %.3e  ratio=%.3f\n",
+                     o1a, o1b, o1b / std::max (o1a, 1.0e-18));
+        expectTrue (o1a > 1.0e-8 && o1b < o1a * 0.40,
+                    "default scatter cuts first-order specular energy below 0.40 of s=0");
+        expectTrue (fr::earlyWetGain (fr::kDefaultScatter) < 0.56f
+                    && fr::earlyWetGain (fr::kDefaultScatter) > 0.48f,
+                    "default scatter keeps wet ER share under 0.56");
 
         fr::ErWetBlur blur;
         blur.prepare (48000.0);
@@ -2667,7 +2671,7 @@ int main()
         const double corr = eLR / std::sqrt (std::max (1.0e-18, eL * eR));
         std::printf ("  ER blur corr @ default scatter = %.3f  amount=%.2f\n",
                      corr, fr::erImageBlurAmount (fr::kDefaultScatter));
-        expectTrue (corr < 0.78, "ER listening blur lowers L/R correlation of a centred burst");
+        expectTrue (corr < 0.45, "ER listening blur lowers L/R correlation of a centred burst");
 
         fr::LateChannelDiffuser lateD;
         lateD.prepare (48000.0);
@@ -2690,7 +2694,7 @@ int main()
         }
         const double corrLate = cLR / std::sqrt (std::max (1.0e-18, cL * cR));
         std::printf ("  late L/R diffuser corr of a centred burst = %.3f\n", corrLate);
-        expectTrue (corrLate < 0.70 && corrLate > 0.20,
+        expectTrue (corrLate < 0.50 && corrLate > 0.20,
                     "late L/R allpasses drop correlation of a centred burst");
 
         auto tailWin = [] (float rt60)
@@ -2723,6 +2727,57 @@ int main()
                      e32, e8, e8 / std::max (e32, 1.0e-30));
         expectTrue (e8 > e32 * 4.0,
                     "RT60 8 s holds more energy at 1.0–1.4 s than RT60 3.2 s");
+
+        // Large room + RT60 8: long lines are stretched, so a bare tank
+        // goes sparse. 8 ms frames in the 0.45–1.15 s body should not be
+        // mostly silent (metallic gaps). Lines 6–15 carry a unitary allpass.
+        {
+            fr::FdnReverb hall;
+            hall.prepare (48000.0);
+            fr::FdnConfig hc;
+            hc.sampleRate = 48000.0f;
+            hc.roomMean = 18.0f;
+            hc.rt60 = 2.5f;
+            hc.modulation = 0.0f;
+            hc.hfDamping = 0.28f;
+            hc.handoffSeconds = 0.070f;
+            hc.predelaySeconds = 0.008f;
+            hc.handoffGain = 0.30f;
+            hall.applyRoomScale (hc);
+            float zin[32] = {};
+            float zL[32], zR[32];
+            hall.process (zin, zL, zR, 32);
+            hc.rt60 = 8.0f;
+            hall.setConfig (hc);
+            constexpr int n = 96000;
+            std::vector<float> gin ((size_t) n, 0.0f), gL ((size_t) n), gR ((size_t) n);
+            gin[0] = 1.0f;
+            hall.process (gin.data(), gL.data(), gR.data(), n);
+            constexpr int frame = 384; // 8 ms
+            const int i0 = 21600;      // 0.45 s
+            const int i1 = 55200;      // 1.15 s
+            std::vector<double> frames;
+            for (int i = i0; i + frame <= i1; i += frame)
+            {
+                double e = 0.0;
+                for (int k = 0; k < frame; ++k)
+                    e += (double) gL[(size_t) (i + k)] * gL[(size_t) (i + k)]
+                       + (double) gR[(size_t) (i + k)] * gR[(size_t) (i + k)];
+                frames.push_back (e);
+            }
+            std::vector<double> sorted = frames;
+            std::sort (sorted.begin(), sorted.end());
+            const double med = sorted[sorted.size() / 2];
+            int quiet = 0;
+            for (double e : frames)
+                if (e < med * 0.25)
+                    ++quiet;
+            const double frac = (double) quiet / (double) std::max<size_t> (1, frames.size());
+            std::printf ("  hall RT60 8 gap  frames=%zu  median=%.3e  quiet<0.25med=%.3f\n",
+                         frames.size(), med, frac);
+            expectTrue (med > 1.0e-12 && frac < 0.20,
+                        "large-room RT60 8 s tail is not mostly 8 ms gaps");
+        }
 
         auto tailHf = [] (float rt60, float t60Hi)
         {

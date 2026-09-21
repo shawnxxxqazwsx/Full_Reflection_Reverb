@@ -65,6 +65,11 @@ private:
     float readDelay (int i, bool modulate, float modAmt, float invFs) noexcept;
     void writeDelay (int i, float sample) noexcept;
     float absorb (int i, float s) noexcept;
+    /** Unitary Schroeder allpass on lines 6–15 only. |H|=1 so T60
+        stays the loop gain. Different lengths raise echo density when
+        those lines have been stretched. Lines 0–5 stay bare so the
+        18–28 ms join does not move. */
+    float diffuseLong (int i, float x) noexcept;
     void applyDelayLengths() noexcept;
     void computeDelayLengths (const FdnConfig& cfg, int* out) const noexcept;
     void queueUpdate (const FdnConfig& cfg, bool retuneLengths) noexcept;
@@ -88,6 +93,11 @@ private:
     std::array<float, kLines> lpState_ {};
     std::array<float, kLines> delayNow_ {};
     std::array<float, kLines> delayTarget_ {};
+    static constexpr int kApMax = 1024;
+    std::array<std::array<float, kApMax>, kLines> apBuf_ {};
+    std::array<int, kLines> apW_ {};
+    std::array<int, kLines> apD_ {};
+    std::array<float, kLines> apG_ {};
     std::array<float, kLines> inMix_ {};    // mono inject, energy-matched, not all-ones
     float dampPole_ = 0.6f;
     std::array<float, kLines> outL_ {};

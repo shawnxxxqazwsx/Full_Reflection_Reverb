@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.7 — Less order-1 image, denser long-line tail
+
+Stereo `process()` is still the stereo entry. Needs a Mac A/B. UI from 1.2.6 is unchanged.
+
+- **Order-1 images lose more energy to the diffuse bus** when scatter &gt; 0 (`ImageSourceEngine`, push `0.66+0.24·s`, still capped at 0.93, still identity at s=0). Wet ER gain is `0.58−0.16·s` (0.53 at the default 0.30, was 0.62). Listening ER blur mix is higher (`0.42+0.50·s`) with slightly lower allpass g, so the centred-burst correlation falls instead of riding the common −g·x term. The stereo late diffuser mix is 0.58.
+- **Lines 6–15 pass a unitary Schroeder allpass** (about 1.3–4.6 ms, `|H|=1`) after the absorber and before the Hadamard, in stereo, speaker-bed, and HOA. Loop gain is unchanged, so the knob is still T60. Lines 0–5 stay bare so the 18–28 ms join does not move. This is the density fix once RT60 stretch has opened those lines.
+- FDN Mid/Side decode is untouched (`kSideW` / `inMix_` stay). A wider Side was already on the correlation floor.
+- Offline `IsmSanityCheck` (not a listening claim): order-1 specular energy at default scatter is 0.209× the s=0 field (was ~0.33). ER blur correlation of a centred burst is 0.292 (was ~0.53). Late L/R diffuser correlation is 0.309 (was ~0.55). FDN late correlation stays 0.571, modulated 0.528. Handoff EDC step 0.369 dB. Large-room RT60 8 s, 8 ms frames from 0.45–1.15 s: none under 0.25× the median. 96 kHz hall stretch is unchanged (line 15 ×1.66).
+
 ## 1.2.6 — Four-hero console (RT60 · Dry/Wet · Early/Late · Scatter)
 
 Look only. DSP is unchanged from 1.2.5. Needs a Mac A/B.
