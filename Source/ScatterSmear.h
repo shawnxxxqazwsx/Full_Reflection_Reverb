@@ -188,8 +188,8 @@ private:
 };
 
 /** Stereo late L/R allpasses. Different lengths so a centred tank
-    does not stay a point image. Mix 0.58 (0.72 phase-smeared a centred
-    burst below the musical floor). Speaker beds use BedLateDiffuser;
+    does not stay a point image. Mix 0.60 (0.63 sat on the 0.20 floor at
+    correlation 0.202; 0.72 fell to 0.069). Speaker beds use BedLateDiffuser;
     HOA / FOA do not. */
 class LateChannelDiffuser
 {
@@ -230,7 +230,7 @@ public:
     {
         if (L == nullptr || R == nullptr || n <= 0)
             return;
-        constexpr float amt = 0.58f;
+        constexpr float amt = 0.60f;
         for (int i = 0; i < n; ++i)
         {
             const float yL = cascade (bufL_, delayL_, wL_, L[i]);

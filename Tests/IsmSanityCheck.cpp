@@ -2774,8 +2774,8 @@ int main()
         const double o1b = order1 (eS);
         std::printf ("  order-1 spec energy  s=0 %.3e  s=default %.3e  ratio=%.3f\n",
                      o1a, o1b, o1b / std::max (o1a, 1.0e-18));
-        expectTrue (o1a > 1.0e-8 && o1b < o1a * 0.40,
-                    "default scatter cuts first-order specular energy below 0.40 of s=0");
+        expectTrue (o1a > 1.0e-8 && o1b < o1a * 0.18,
+                    "default scatter cuts first-order specular energy below 0.18 of s=0");
         expectTrue (fr::earlyWetGain (fr::kDefaultScatter) < 0.56f
                     && fr::earlyWetGain (fr::kDefaultScatter) > 0.48f,
                     "default scatter keeps wet ER share under 0.56");
@@ -2828,7 +2828,7 @@ int main()
         }
         const double corrLate = cLR / std::sqrt (std::max (1.0e-18, cL * cR));
         std::printf ("  late L/R diffuser corr of a centred burst = %.3f\n", corrLate);
-        expectTrue (corrLate < 0.50 && corrLate > 0.20,
+        expectTrue (corrLate < 0.32 && corrLate > 0.22,
                     "late L/R allpasses drop correlation of a centred burst");
 
         auto tailWin = [] (float rt60)

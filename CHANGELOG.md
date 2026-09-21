@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.9 — Round 3: less first-order image, late diffuser a step wider
+
+Stereo `process()` is still the stereo entry. Needs a Mac A/B. Not a listening-fixed claim. Allocation and the 96 kHz hall stretch from 1.2.5 stay (line 15 still 18946→31450, ×1.660). Size still does not write RT60. The four-hero corner console is unchanged.
+
+- **Order-1 push** `0.66+0.24·s` → `0.78+0.14·s`. At scatter 0.30 a wall tap was still about 0.79, under the 0.93 cap. `s=0` is still the old specular path. Power-complementary split is unchanged.
+- **Stereo late diffuser mix** 0.58 → 0.60. Mix 0.63 landed at correlation 0.202, on the 0.20 floor. Side decode (`kSideW`) is not wider.
+- Offline `IsmSanityCheck` (not a listening claim): order-1 specular energy at default scatter is **0.139×** s=0 (was 0.209). ER blur correlation stays **0.292**. Late L/R diffuser correlation **0.264** (was 0.309). FDN late correlation stays **0.571**, modulated **0.528**. Handoff EDC step stays **0.369 dB**. Large-room RT60 8 s gap fraction stays **0.000**. Late energy 1.0–1.4 s at RT60 8 vs 3.2 stays **55.69×**.
+
 ## 1.2.8 — Speaker-bed late is not one overhead image
 
 Stereo `process()` is still the stereo entry. HOA / FOA are unchanged. Needs a Mac A/B.
