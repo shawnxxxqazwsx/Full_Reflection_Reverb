@@ -1,6 +1,15 @@
 # Changelog
 
-## 1.2.9 — Round 3: less first-order image, late diffuser a step wider
+## 1.2.10 — Round 5 closeout: bed late path matches processSurround
+
+Stereo `process()` is still the stereo entry. Needs a Mac A/B. **Listening is not claimed fixed.** No new DSP feature. P2 allocation and the Round 3 / Round 4 allpasses are unchanged.
+
+- `bedLateDiffuserOnBus` is the same predicate `processSurround` uses: speaker beds only (`nOut > 2` and not HOA/FOA). Stereo stays on `LateChannelDiffuser`. LFE is still the caller's bypass index.
+- Offline coverage now runs the 9.1.6 tank and the bed diffuser in 480-sample blocks, the way the processor does, and checks that path against the one-shot diffuser. `IsmSanityCheck` prints the block correlation, the LFE delta, and the one-shot match.
+
+## 1.2.9 — Optional polish, not a review round
+
+Kept. Not Round 3, not Round 6. Round 3 remains 1.2.7.
 
 Stereo `process()` is still the stereo entry. Needs a Mac A/B. Not a listening-fixed claim. Allocation and the 96 kHz hall stretch from 1.2.5 stay (line 15 still 18946→31450, ×1.660). Size still does not write RT60. The four-hero corner console is unchanged.
 

@@ -1070,6 +1070,59 @@ int main()
             expectTrue (eA1 > eA0 * 0.90 && eA1 < eA0 * 1.10,
                         "bed diffuser keeps Auro HL tail energy");
             expectTrue (auroLfeDelta == 0.0f, "bed diffuser leaves Auro LFE sample-identical");
+
+            // R5: PluginProcessor::processSurround order — tank, then bed diffuser,
+            // one host block at a time. LFE index stays the bypass. HOA/FOA and
+            // stereo process() are the other side of the same predicate.
+            expectTrue (fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::atmos916, 16)
+                        && fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::itu916, 16)
+                        && fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::auro131, 14),
+                        "speaker beds run the late diffuser after processSurround");
+            expectTrue (! fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::stereo, 2)
+                        && ! fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::foa, 4)
+                        && ! fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::hoa2, 9)
+                        && ! fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::hoa3, 16),
+                        "stereo process() and HOA/FOA do not run the bed late diffuser");
+
+            constexpr int kChunk = 480;
+            fr::FdnReverb fdnC;
+            fdnC.prepare (48000.0);
+            fdnC.setConfig (base);
+            fdnC.setSurroundDecode (dec, 16);
+            std::vector<std::vector<float>> chunked ((size_t) 16, std::vector<float> ((size_t) kN, 0.0f));
+            std::vector<float> lfeBefore ((size_t) kN, 0.0f);
+            fr::BedLateDiffuser bedC;
+            bedC.prepare (48000.0);
+            int done = 0;
+            while (done < kN)
+            {
+                const int m = std::min (kChunk, kN - done);
+                float* p[16];
+                for (int c = 0; c < 16; ++c)
+                    p[c] = chunked[(size_t) c].data() + done;
+                fdnC.processSurround (burst.data() + done, p, 16, m);
+                for (int i = 0; i < m; ++i)
+                    lfeBefore[(size_t) (done + i)] = chunked[3][(size_t) (done + i)];
+                if (fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::atmos916, 16))
+                    bedC.process (p, 16, m, /*lfe*/ 3);
+                done += m;
+            }
+            const double chunkH = std::abs (pearson (chunked[10], chunked[11], i0, i1));
+            float chunkLfe = 0.0f;
+            float vsOneShot = 0.0f;
+            for (int i = 0; i < kN; ++i)
+            {
+                chunkLfe = std::max (chunkLfe, std::abs (chunked[3][(size_t) i] - lfeBefore[(size_t) i]));
+                vsOneShot = std::max (vsOneShot, std::abs (chunked[10][(size_t) i] - bed[10][(size_t) i]));
+            }
+            std::printf ("  processSurround blocks  Tfl/Tfr |corr| %.3f  LFE delta %.3e  "
+                         "vs one-shot Tfl %.3e\n",
+                         chunkH, chunkLfe, vsOneShot);
+            expectTrue (chunkH < 0.18 && chunkH < rawH * 0.50f,
+                        "block-sized processSurround still drops 9.1.6 Tfl/Tfr correlation");
+            expectTrue (chunkLfe == 0.0f, "block-sized processSurround still bypasses LFE");
+            expectTrue (vsOneShot < 1.0e-4f,
+                        "block-sized bed path matches the one-shot diffuser on Tfl");
         }
 
         const auto itu = fr::layoutFor (fr::ImmersiveLayout::itu916);

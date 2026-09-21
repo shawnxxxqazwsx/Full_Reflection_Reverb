@@ -734,7 +734,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
         }
 
         // Beds only. HOA/FOA keep ACN phase; stereo process() uses lateDiff_.
-        if (! fr::isAmbisonicKind (immersiveKind_))
+        if (fr::bedLateDiffuserOnBus (immersiveKind_, nOut))
             bedDiff_.process (latePtr, nSpk, m, lfeIndex_);
 
         const float kEarly = fr::earlyWetGain (readParam (IDs::scatter));
