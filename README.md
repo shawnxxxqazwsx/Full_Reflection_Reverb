@@ -295,7 +295,7 @@ cmake --build build-tests -j
 
 See the Chinese table above. Defaults: **6×4×3 m** (Size = Studio Live ★), **β = 0.98**, **order 3**, **RT60 = 2.5 s**, **wet = 30%**, **Randomize ISM on**. Room sliders: **W/D 2–24 m**, **H 2–14 m** (booth through 20 m+ halls).
 
-Host-automatable IDs: `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallBetaFloor`, `wallBetaCeil` (also in ROOM PLAN → Per-wall β), plus `scatter` on ROOM PLAN. Hidden/debug IDs: `airAbsorption`, `ceilingFocus`, `ceilingAim`, `fdnInject`, `binauralMonitor`, `t60Lo`/`t60Hi`, `matL…matCeil`. Size presets do **not** add a parameter ID — they write the existing room / position / `wallBeta` / `rt60` IDs and reset face trims to 0.98.
+Host-automatable IDs: `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallBetaFloor`, `wallBetaCeil` (also in ROOM PLAN → Per-wall β), plus `scatter` on ROOM PLAN. Hidden/debug IDs: `airAbsorption`, `ceilingFocus`, `ceilingAim`, `fdnInject`, `binauralMonitor`, `t60Lo`/`t60Hi`, `matL…matCeil`. Size presets do **not** add a parameter ID — they write the existing room / position / `wallBeta` IDs and reset face trims to 0.98. They do not write `rt60`.
 
 ### Product vs debug controls (H)
 

@@ -101,7 +101,8 @@ private:
     void layoutAdvanced();
     void showTab (int index);
     void layoutListening();
-    void paintMeter (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& name, float peak) const;
+    void paintMeter (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& name,
+                     float peak, juce::Colour fill) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FullReflectionReverbEditor)
 };

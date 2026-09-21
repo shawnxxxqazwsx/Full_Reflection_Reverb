@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.6 — Four-hero console (RT60 · Dry/Wet · Early/Late · Scatter)
+
+Look only. DSP is unchanged from 1.2.5. Needs a Mac A/B.
+
+- **Always visible:** large RT60 (left, gold) and Dry/Wet (right, teal), with Early/Late and Scatter directly under them. They do not move when the tab changes. Early/Late draws a gold-to-teal arc. Dry/Wet reads out in percent.
+- **Centre:** vertical sample-peak bars In / Out / ER / Late (In neutral gold, Out teal, ER gold, Late teal). Not loudness. Five tabs sit under the bridge: Master, Character, Low, Advanced, Reflections.
+- **Master** is Pre-Delay, HF Damping, Output, Modulation, and Stereo Width (`lateWidth`). There is no separate late-level parameter, so none was added.
+- **Character** is Width (`roomWidth`, metres), Height, Ceiling Focus, Ceiling Aim, plus Shape / Size / Ceiling. Size still does not write RT60.
+- **Low** is T60 Low and T60 High only.
+- **Advanced** is ISM Order, Depth, FDN Inject, Randomize ISM, Binaural Monitor, and source / listener XYZ.
+- **Reflections** is Wall Beta, Air Absorption, the six face trims, and face materials.
+- Flat silk-screen, STRICT tokens (`#121820`, `#1c222a`, `#242a32`, gold `#c8a874`, teal `#78a8a4`). No Plan canvas. Mix stays a rotary.
+
 ## 1.2.5 — Large-room RT60 stretch is not clipped
 
 Stereo `process()` is still the stereo entry. Needs a Mac A/B. Four rotary heroes stay RT60 · Early/Late · Scatter · Dry/Wet (no Plan).
