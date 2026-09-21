@@ -85,9 +85,9 @@ void FdnReverb::prepare (double sampleRate)
     // fixed that but left Pearson ~0.84 — too mono for a hall tail.
     // Subtract the all-ones component so Side cannot leak into Mid, then raise
     // Side so the tail has audible width without going L ≈ −R.
-    // Target measured Pearson ~0.62–0.75; Mid energy still > 2× Side.
+    // Target measured Pearson ~0.58–0.75; Mid energy still > 2× Side.
     constexpr float kMidW = 0.25f;
-    constexpr float kSideW = 0.142f;
+    constexpr float kSideW = 0.168f;
     float side[kLines];
     float sideSum = 0.0f;
     for (int i = 0; i < kLines; ++i)
@@ -141,7 +141,7 @@ void FdnReverb::prepare (double sampleRate)
     for (int i = 0; i < kLines; ++i)
         u[i] *= uInv;
 
-    constexpr float kInDiff = 0.34f;
+    constexpr float kInDiff = 0.46f;
     const float kInCommon = std::sqrt (std::max (0.0f, 1.0f - kInDiff * kInDiff));
     float mixE = 0.0f;
     for (int i = 0; i < kLines; ++i)
@@ -286,14 +286,15 @@ void FdnReverb::consumeQueuedUpdate() noexcept
 
 void FdnReverb::updateDelayTargets() noexcept
 {
-    const float stretch = fdnRt60Stretch (cfg_.rt60);
     for (int i = 0; i < kLines; ++i)
     {
         const int capI = std::max (18, allocated_[i] - 4);
         const float base = (float) std::max (17, length_[i]);
         // Integer samples. A fractional feedback read (Lagrange) is lossy
         // and was shortening T60 whenever the stretch was not a whole sample.
-        const int rounded = std::max (17, (int) std::lround (std::min ((float) capI, base * stretch)));
+        // Short lines stay near the handoff; long lines open with RT60.
+        const float stretchLine = fdnLineStretch (cfg_.rt60, i);
+        const int rounded = std::max (17, (int) std::lround (std::min ((float) capI, base * stretchLine)));
         delayTarget_[i] = (float) std::min (capI, rounded);
     }
 }
@@ -425,6 +426,7 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
     const bool modulate = modAmt > 1.0e-5f;
     const float invFs = 1.0f / std::max (1.0f, fs);
     const float width = cfg_.lateWidth;
+    const float lift = lateTailLift (cfg_.rt60);
     const float diff = modulate ? modAmt * 0.09f : 0.0f;
 
     float* pred = predelay_.data();
@@ -446,6 +448,8 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
             accL += z[i] * outL_[i];
             accR += z[i] * outR_[i];
         }
+        accL *= lift;
+        accR *= lift;
 
         // In-place fast Walsh–Hadamard (unitary after 1/sqrt(N)).
         for (int len = 1; len < kLines; len <<= 1)
@@ -533,6 +537,7 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
     const float invFs = 1.0f / std::max (1.0f, fs);
     const float diff = modulate ? modAmt * 0.09f : 0.0f;
     const float width = cfg_.lateWidth;
+    const float lift = lateTailLift (cfg_.rt60);
 
     float* pred = predelay_.data();
     int pw = predWrite_;
@@ -583,6 +588,8 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
             writeDelay (i, z[i] * hadamardScale + x * inMix_[i]
                            + diff * (z[(i + 5) & (kLines - 1)] - z[i]));
 
+        for (int c = 0; c < chUse; ++c)
+            acc[c] *= lift;
         applyLateWidthBed (acc, chUse, width);
 
         for (int c = 0; c < chUse; ++c)
@@ -626,6 +633,7 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
     const float diff = modulate ? modAmt * 0.09f : 0.0f;
     const bool haveEnc = surroundInCh_ > 0;
     const float width = cfg_.lateWidth;
+    const float lift = lateTailLift (cfg_.rt60);
 
     int pw = predWrite_;
 
@@ -712,6 +720,8 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
                            + diff * (z[(i + 5) & (kLines - 1)] - z[i]));
         }
 
+        for (int c = 0; c < chUse; ++c)
+            acc[c] *= lift;
         applyLateWidthHoa (acc, chUse, width);
 
         for (int c = 0; c < chUse; ++c)

@@ -187,17 +187,36 @@ inline float earlyWetGain (float scatter) noexcept
 inline float erImageBlurAmount (float scatter) noexcept
 {
     scatter = clampf (scatter, 0.0f, 1.0f);
-    return 0.22f + 0.60f * scatter; // 0.22 … 0.82
+    return 0.26f + 0.66f * scatter; // 0.26 … 0.92
 }
 
-/** Mild late-line stretch vs RT60. ~1 near 2.5 s, ~1.26 at 8 s.
-    Loop gains use the stretched length, so the knob remains T60.
-    Opens late gaps a little when a long tail is asked of a small box.
-    Capped by the allocated delay (large rooms already sit on that cap). */
+/** Long-line stretch vs RT60. ~1 near 2.5 s, ~1.66 at 8 s, cap 1.85
+    (allocation is 2.40×). Loop gains use the stretched length, so the
+    knob remains T60. Short lines use fdnLineStretch and stay near the
+    handoff so the 18–28 ms join does not open a hole. */
 inline float fdnRt60Stretch (float rt60) noexcept
 {
     const float t = clampf (rt60, 0.15f, 12.0f);
-    return clampf (1.0f + 0.042f * (t - 2.5f), 0.92f, 1.26f);
+    return clampf (1.0f + 0.120f * (t - 2.5f), 0.92f, 1.85f);
+}
+
+/** Line 0–5 stay within ~10% so onset still meets the ISM join.
+    Line 6–15 take the full stretch (mean free path, not a longer T60). */
+inline float fdnLineStretch (float rt60, int line) noexcept
+{
+    const float full = fdnRt60Stretch (rt60);
+    if (line < 6)
+        return clampf (1.0f + 0.22f * (full - 1.0f), 1.0f, 1.10f);
+    return full;
+}
+
+/** Constant output trim. 1 at ≤2.5 s, ~1.45 at 8 s. Does not change
+    the decay slope — a long T60 was decaying from a quiet intercept. */
+inline float lateTailLift (float rt60) noexcept
+{
+    const float t = clampf (rt60, 0.15f, 12.0f);
+    const float u = clampf ((t - 2.5f) / 5.5f, 0.0f, 1.0f);
+    return 1.0f + 0.45f * u;
 }
 
 /** Honest late T60 split. t60Lo = RT60 × T60 Low (1 = identity).

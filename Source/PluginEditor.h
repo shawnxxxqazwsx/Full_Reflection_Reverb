@@ -4,7 +4,8 @@
 #include "RoomPlanPanel.h"
 #include "UiMode.h"
 
-class FullReflectionReverbEditor final : public juce::AudioProcessorEditor
+class FullReflectionReverbEditor final : public juce::AudioProcessorEditor,
+                                         private juce::Timer
 {
 public:
     explicit FullReflectionReverbEditor (FullReflectionReverbProcessor&);
@@ -12,6 +13,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void timerCallback() override;
 
 private:
     class Look : public juce::LookAndFeel_V4
@@ -70,6 +72,10 @@ private:
 
     juce::ToggleButton randomize_ { "Randomize ISM" };
     juce::ToggleButton bypass_ { "Bypass" };
+    juce::TextButton tabs_[5];
+    int tab_ = 0;
+    float meterIn_ = 0.0f, meterOut_ = 0.0f, meterEr_ = 0.0f, meterLate_ = 0.0f;
+
     juce::ToggleButton advanced_ { "Advanced / Materials" };
     juce::ToggleButton binaural_ { "Binaural Monitor" };
     juce::Label sizeHint_;
@@ -91,6 +97,9 @@ private:
     void setupAdvanced();
     void applyAdvancedVisibility();
     void layoutAdvanced();
+    void showTab (int index);
+    void layoutListening();
+    void paintMeter (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& name, float peak) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FullReflectionReverbEditor)
 };

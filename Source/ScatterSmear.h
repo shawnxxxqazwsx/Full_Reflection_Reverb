@@ -102,19 +102,19 @@ private:
 class ErWetBlur
 {
 public:
-    static constexpr int kStages = 2;
-    static constexpr int kMaxDelay = 256;
+    static constexpr int kStages = 3;
+    static constexpr int kMaxDelay = 1024;
 
     void prepare (double sampleRate) noexcept
     {
         const float fs = (float) std::max (22050.0, sampleRate);
-        constexpr float kMsL[kStages] = { 1.37f, 2.91f };
-        constexpr float kMsR[kStages] = { 2.23f, 4.61f };
+        constexpr float kMsL[kStages] = { 1.37f, 2.91f, 6.40f };
+        constexpr float kMsR[kStages] = { 2.23f, 4.61f, 9.10f };
         for (int i = 0; i < kStages; ++i)
         {
             delayL_[i] = clampi ((int) std::lround (kMsL[i] * 0.001f * fs), 3, kMaxDelay - 2);
             delayR_[i] = clampi ((int) std::lround (kMsR[i] * 0.001f * fs), 3, kMaxDelay - 2);
-            g_[i] = 0.42f + 0.10f * (float) i;
+            g_[i] = 0.40f + 0.08f * (float) i;
             wL_[i] = 0;
             wR_[i] = 0;
             bufL_[i].fill (0.0f);
@@ -179,12 +179,96 @@ private:
 
     std::array<std::array<float, kMaxDelay>, kStages> bufL_ {};
     std::array<std::array<float, kMaxDelay>, kStages> bufR_ {};
-    std::array<int, kStages> delayL_ {{ 66, 140 }};
-    std::array<int, kStages> delayR_ {{ 107, 221 }};
-    std::array<float, kStages> g_ {{ 0.42f, 0.52f }};
+    std::array<int, kStages> delayL_ {{ 66, 140, 307 }};
+    std::array<int, kStages> delayR_ {{ 107, 221, 437 }};
+    std::array<float, kStages> g_ {{ 0.40f, 0.48f, 0.56f }};
     std::array<int, kStages> wL_ {};
     std::array<int, kStages> wR_ {};
     float amt_ = 0.0f;
+};
+
+/** Stereo late L/R allpasses. Different lengths so a centred tank
+    does not stay a point image. Mix 0.72. Surround / HOA skip this. */
+class LateChannelDiffuser
+{
+public:
+    static constexpr int kStages = 3;
+    static constexpr int kMaxDelay = 4096;
+
+    void prepare (double sampleRate) noexcept
+    {
+        const float fs = (float) std::max (22050.0, sampleRate);
+        constexpr float kMsL[kStages] = { 7.1f, 13.4f, 23.0f };
+        constexpr float kMsR[kStages] = { 9.4f, 17.8f, 29.0f };
+        constexpr float kG[kStages] = { 0.48f, 0.58f, 0.68f };
+        for (int i = 0; i < kStages; ++i)
+        {
+            delayL_[(size_t) i] = clampi ((int) std::lround (kMsL[i] * 0.001f * fs), 4, kMaxDelay - 2);
+            delayR_[(size_t) i] = clampi ((int) std::lround (kMsR[i] * 0.001f * fs), 4, kMaxDelay - 2);
+            g_[(size_t) i] = kG[i];
+            wL_[(size_t) i] = 0;
+            wR_[(size_t) i] = 0;
+            bufL_[(size_t) i].fill (0.0f);
+            bufR_[(size_t) i].fill (0.0f);
+        }
+    }
+
+    void reset() noexcept
+    {
+        for (int i = 0; i < kStages; ++i)
+        {
+            bufL_[(size_t) i].fill (0.0f);
+            bufR_[(size_t) i].fill (0.0f);
+            wL_[(size_t) i] = 0;
+            wR_[(size_t) i] = 0;
+        }
+    }
+
+    void process (float* L, float* R, int n) noexcept
+    {
+        if (L == nullptr || R == nullptr || n <= 0)
+            return;
+        constexpr float amt = 0.48f;
+        for (int i = 0; i < n; ++i)
+        {
+            const float yL = cascade (bufL_, delayL_, wL_, L[i]);
+            const float yR = cascade (bufR_, delayR_, wR_, R[i]);
+            L[i] += amt * (yL - L[i]);
+            R[i] += amt * (yR - R[i]);
+        }
+    }
+
+private:
+    float cascade (std::array<std::array<float, kMaxDelay>, kStages>& buf,
+                   const std::array<int, kStages>& delay,
+                   std::array<int, kStages>& w,
+                   float x) noexcept
+    {
+        for (int s = 0; s < kStages; ++s)
+        {
+            const int d = delay[(size_t) s];
+            const int r = w[(size_t) s] - d;
+            const int ri = r < 0 ? r + kMaxDelay : r;
+            const float xd = buf[(size_t) s][(size_t) ri];
+            const float g = g_[(size_t) s];
+            const float y = -g * x + xd;
+            buf[(size_t) s][(size_t) w[(size_t) s]] = x + g * y;
+            int nw = w[(size_t) s] + 1;
+            if (nw >= kMaxDelay)
+                nw = 0;
+            w[(size_t) s] = nw;
+            x = y;
+        }
+        return x;
+    }
+
+    std::array<std::array<float, kMaxDelay>, kStages> bufL_ {};
+    std::array<std::array<float, kMaxDelay>, kStages> bufR_ {};
+    std::array<int, kStages> delayL_ {{ 341, 643, 1104 }};
+    std::array<int, kStages> delayR_ {{ 451, 854, 1392 }};
+    std::array<float, kStages> g_ {{ 0.48f, 0.58f, 0.68f }};
+    std::array<int, kStages> wL_ {};
+    std::array<int, kStages> wR_ {};
 };
 
 /** Wall vs ceiling two-tier s. s=0 stays 0. Ceiling/floor arrivals scatter more. */

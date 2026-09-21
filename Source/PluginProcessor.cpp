@@ -298,6 +298,7 @@ void FullReflectionReverbProcessor::prepareToPlay (double sampleRate, int sample
     fdn_.prepare (sampleRate);
     smear_.prepare (sampleRate);
     erBlur_.prepare (sampleRate);
+    lateDiff_.prepare (sampleRate);
     applyImmersiveRouting();
     rebuildEarly();
 
@@ -319,6 +320,7 @@ void FullReflectionReverbProcessor::releaseResources()
     fdn_.reset();
     smear_.reset();
     erBlur_.reset();
+    lateDiff_.reset();
 }
 
 namespace
@@ -730,6 +732,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
         }
 
         const float kEarly = fr::earlyWetGain (readParam (IDs::scatter));
+        float pIn = 0.0f, pOut = 0.0f, pEr = 0.0f, pLate = 0.0f;
         for (int i = 0; i < m; ++i)
         {
             const float dw = dryWetSm_.getNextValue();
@@ -740,18 +743,24 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             {
                 const float dry = host < nIn ? buffer.getReadPointer (host)[done + i] : 0.0f;
                 buffer.getWritePointer (host)[done + i] = dry * (1.0f - dw) * g;
+                pIn = std::max (pIn, std::abs (dry));
+                pOut = std::max (pOut, std::abs (buffer.getWritePointer (host)[done + i]));
             }
 
             for (int spk = 0; spk < nSpk; ++spk)
             {
                 const int host = hostMap_[(size_t) spk];
+                pEr = std::max (pEr, std::abs (earlyN_[(size_t) spk][(size_t) i]));
+                pLate = std::max (pLate, std::abs (lateN_[(size_t) spk][(size_t) i]));
                 if (host < 0 || host >= nOut)
                     continue;
                 const float wet = (1.0f - mix) * earlyN_[(size_t) spk][(size_t) i] * kEarly
                                 + mix * lateN_[(size_t) spk][(size_t) i];
                 buffer.getWritePointer (host)[done + i] += wet * dw * g;
+                pOut = std::max (pOut, std::abs (buffer.getWritePointer (host)[done + i]));
             }
         }
+        pushPeaks (pIn, pOut, pEr, pLate);
 
         done += m;
     }
@@ -814,6 +823,8 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
                    + diffL_[(size_t) i] + diffR_[(size_t) i]
                    + lastL_[(size_t) i] + lastR_[(size_t) i]);
         fdn_.process (inScratch_.data(), lateL_.data(), lateR_.data(), m);
+        // Independent L/R allpasses. Surround / HOA keep the tank decode.
+        lateDiff_.process (lateL_.data(), lateR_.data(), m);
 
         // Blur the listening ER only. The inject sum above used the
         // coherent image so the 0.16 feed stays the documented one.
@@ -821,6 +832,7 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
                          fr::erImageBlurAmount (readParam (IDs::scatter)));
 
         const float kEarly = fr::earlyWetGain (readParam (IDs::scatter));
+        float pIn = 0.0f, pOut = 0.0f, pEr = 0.0f, pLate = 0.0f;
         for (int i = 0; i < m; ++i)
         {
             const float dw = dryWetSm_.getNextValue();
@@ -830,10 +842,30 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
             const float wetR = (1.0f - mix) * earlyR_[(size_t) i] * kEarly + mix * lateR_[(size_t) i];
             outL[done + i] = (inL[done + i] * (1.0f - dw) + wetL * dw) * g;
             outR[done + i] = (inR[done + i] * (1.0f - dw) + wetR * dw) * g;
+            pIn = std::max (pIn, std::max (std::abs (inL[done + i]), std::abs (inR[done + i])));
+            pEr = std::max (pEr, std::max (std::abs (earlyL_[(size_t) i]), std::abs (earlyR_[(size_t) i])));
+            pLate = std::max (pLate, std::max (std::abs (lateL_[(size_t) i]), std::abs (lateR_[(size_t) i])));
+            pOut = std::max (pOut, std::max (std::abs (outL[done + i]), std::abs (outR[done + i])));
         }
+        pushPeaks (pIn, pOut, pEr, pLate);
 
         done += m;
     }
+}
+
+void FullReflectionReverbProcessor::pushPeaks (float inP, float outP, float erP, float lateP) noexcept
+{
+    auto hold = [] (std::atomic<float>& slot, float x)
+    {
+        float p = slot.load (std::memory_order_relaxed) * 0.90f;
+        if (x > p)
+            p = x;
+        slot.store (p, std::memory_order_relaxed);
+    };
+    hold (peakIn_, inP);
+    hold (peakOut_, outP);
+    hold (peakEr_, erP);
+    hold (peakLate_, lateP);
 }
 
 void FullReflectionReverbProcessor::parameterChanged (const juce::String& parameterID, float)

@@ -2570,9 +2570,16 @@ int main()
                     "HF damping 0 lets the air band follow RT60");
         expectTrue (loD < 4.2f && hiD > 11.0f,
                     "T60 Low 0.5 and T60 High 1.5 both move the bands");
-        expectTrue (fr::fdnRt60Stretch (8.0f) > fr::fdnRt60Stretch (2.5f) + 0.15f
+        expectTrue (fr::fdnRt60Stretch (8.0f) > fr::fdnRt60Stretch (2.5f) + 0.40f
                     && fr::fdnRt60Stretch (2.5f) < 1.05f,
                     "long RT60 stretches late gaps; studio RT60 does not");
+        expectTrue (fr::fdnLineStretch (8.0f, 0) <= 1.10f && fr::fdnLineStretch (8.0f, 0) >= 1.0f,
+                    "shortest FDN lines stay near the handoff at RT60 8 s");
+        expectTrue (fr::fdnLineStretch (8.0f, 15) > 1.50f,
+                    "long FDN lines open with RT60 (space, not a longer T60)");
+        expectTrue (fr::lateTailLift (8.0f) > fr::lateTailLift (2.5f) + 0.25f
+                    && fr::lateTailLift (2.5f) < 1.02f,
+                    "long T60 lifts tail level; studio T60 does not");
 
         fr::IsmConfig o1;
         o1.lx = 6; o1.ly = 4; o1.lz = 3;
@@ -2626,7 +2633,62 @@ int main()
         const double corr = eLR / std::sqrt (std::max (1.0e-18, eL * eR));
         std::printf ("  ER blur corr @ default scatter = %.3f  amount=%.2f\n",
                      corr, fr::erImageBlurAmount (fr::kDefaultScatter));
-        expectTrue (corr < 0.85, "ER listening blur lowers L/R correlation of a centred burst");
+        expectTrue (corr < 0.78, "ER listening blur lowers L/R correlation of a centred burst");
+
+        fr::LateChannelDiffuser lateD;
+        lateD.prepare (48000.0);
+        std::vector<float> sL ((size_t) kNb), sR ((size_t) kNb);
+        rng = 3u;
+        for (int i = 0; i < kNb; ++i)
+        {
+            rng = rng * 1664525u + 1013904223u;
+            const float nse = ((int) (rng >> 9) % 2000 - 1000) / 1000.0f;
+            sL[(size_t) i] = nse;
+            sR[(size_t) i] = nse;
+        }
+        lateD.process (sL.data(), sR.data(), kNb);
+        double cL = 0, cR = 0, cLR = 0;
+        for (int i = 2000; i < kNb; ++i)
+        {
+            cL += (double) sL[(size_t) i] * sL[(size_t) i];
+            cR += (double) sR[(size_t) i] * sR[(size_t) i];
+            cLR += (double) sL[(size_t) i] * sR[(size_t) i];
+        }
+        const double corrLate = cLR / std::sqrt (std::max (1.0e-18, cL * cR));
+        std::printf ("  late L/R diffuser corr of a centred burst = %.3f\n", corrLate);
+        expectTrue (corrLate < 0.70 && corrLate > 0.20,
+                    "late L/R allpasses drop correlation of a centred burst");
+
+        auto tailWin = [] (float rt60)
+        {
+            fr::FdnReverb fdn;
+            fdn.prepare (48000.0);
+            fr::FdnConfig c;
+            c.sampleRate = 48000.0f;
+            c.rt60 = rt60;
+            c.hfDamping = 0.28f;
+            c.predelaySeconds = 0.008f;
+            c.handoffSeconds = 0.060f;
+            c.handoffGain = 0.30f;
+            c.roomMean = 4.333f;
+            c.modulation = 0.0f;
+            fdn.setConfig (c);
+            constexpr int n = 72000;
+            std::vector<float> in ((size_t) n, 0.0f), L ((size_t) n), R ((size_t) n);
+            in[0] = 1.0f;
+            fdn.process (in.data(), L.data(), R.data(), n);
+            double e = 0.0;
+            for (int i = 48000; i < 67200; ++i)
+                e += (double) L[(size_t) i] * L[(size_t) i]
+                   + (double) R[(size_t) i] * R[(size_t) i];
+            return e;
+        };
+        const double e32 = tailWin (3.2f);
+        const double e8 = tailWin (8.0f);
+        std::printf ("  late energy 1.0–1.4 s  RT60 3.2=%.3e  8.0=%.3e  ratio=%.2f\n",
+                     e32, e8, e8 / std::max (e32, 1.0e-30));
+        expectTrue (e8 > e32 * 4.0,
+                    "RT60 8 s holds more energy at 1.0–1.4 s than RT60 3.2 s");
 
         auto tailHf = [] (float rt60, float t60Hi)
         {
