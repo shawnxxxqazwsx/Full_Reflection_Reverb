@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>骑自行车的鹈鹕</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #c5dff2;
+      overflow: hidden;
+    }
+
+    svg {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    .poster-title {
+      font-family: "WenQuanYi Micro Hei", "Droid Sans Fallback", sans-serif;
+      font-size: 46px;
+      fill: #1a3142;
+    }
+
+    .poster-sub {
+      font-family: "WenQuanYi Micro Hei", "Droid Sans Fallback", sans-serif;
+      font-size: 16px;
+      fill: #6d4a34;
+      letter-spacing: 3px;
+    }
+
+    .leg {
+      fill: none;
+      stroke-linecap: round;
+    }
+
+    .leg.near { stroke: #ef7d2e; stroke-width: 12; }
+    .leg.far { stroke: #e2a56c; stroke-width: 9; }
+
+    #eyelid {
+      transform-box: fill-box;
+      transform-origin: top center;
+      animation: blink 5.4s infinite;
+    }
+
+    #fish {
+      transform-box: fill-box;
+      transform-origin: 20% 50%;
+      animation: wiggle 0.9s ease-in-out infinite;
+    }
+
+    @keyframes blink {
+      0%, 90%, 100% { transform: scaleY(0); }
+      94%, 97% { transform: scaleY(1); }
+    }
+
+    @keyframes wiggle {
+      0%, 100% { transform: rotate(-6deg); }
+      50% { transform: rotate(8deg); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #eyelid, #fish { animation: none; }
+      #eyelid { transform: scaleY(0); }
+    }
+  </style>
+</head>
+<body>
+  <svg viewBox="0 0 1200 700" preserveAspectRatio="xMidYMid meet" role="img" aria-labelledby="title desc">
+    <title id="title">骑自行车的鹈鹕</title>
+    <desc id="desc">一只白鹈鹕在午后的海边公路上骑自行车。车轮转动，橙红色的蹼足踩着踏板，长喙伸向路的前方。</desc>
+
+    <defs>
+      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#c5dff2" />
+        <stop offset="42%" stop-color="#f2d3ae" />
+        <stop offset="68%" stop-color="#f6b888" />
+        <stop offset="100%" stop-color="#f3c4a2" />
+      </linearGradient>
+      <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#6eb4c6" />
+        <stop offset="100%" stop-color="#3e87a4" />
+      </linearGradient>
+      <linearGradient id="sand" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#f0d7b0" />
+        <stop offset="100%" stop-color="#e2c291" />
+      </linearGradient>
+      <linearGradient id="road" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#5d6672" />
+        <stop offset="100%" stop-color="#3c444e" />
+      </linearGradient>
+      <linearGradient id="frame" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#1f8f90" />
+        <stop offset="100%" stop-color="#0d555c" />
+      </linearGradient>
+      <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#fffdfb" />
+        <stop offset="100%" stop-color="#f3e6d4" />
+      </linearGradient>
+      <linearGradient id="bill" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#ffc15a" />
+        <stop offset="70%" stop-color="#f5923c" />
+        <stop offset="100%" stop-color="#e56a2a" />
+      </linearGradient>
+      <linearGradient id="pouchFill" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#ffb85c" />
+        <stop offset="45%" stop-color="#f18d3a" />
+        <stop offset="100%" stop-color="#d86a22" />
+      </linearGradient>
+      <radialGradient id="sunGlow" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#fff4cf" />
+        <stop offset="40%" stop-color="#ffd36a" stop-opacity="0.9" />
+        <stop offset="100%" stop-color="#ffd36a" stop-opacity="0" />
+      </radialGradient>
+    </defs>
+
+    <!-- 天空、太阳、云 -->
+    <rect width="1200" height="700" fill="url(#sky)" />
+    <circle cx="1036" cy="392" r="150" fill="url(#sunGlow)" />
+    <circle cx="1036" cy="392" r="52" fill="#ffe7a6" />
+
+    <g id="cloudLayer">
+      <g id="clouds" fill="#fff" opacity="0.92">
+        <g>
+          <ellipse cx="250" cy="168" rx="54" ry="22" />
+          <ellipse cx="286" cy="158" rx="36" ry="26" />
+          <ellipse cx="214" cy="160" rx="28" ry="18" />
+        </g>
+        <g>
+          <ellipse cx="690" cy="92" rx="70" ry="24" />
+          <ellipse cx="740" cy="78" rx="40" ry="28" />
+          <ellipse cx="650" cy="84" rx="34" ry="20" />
+        </g>
+        <g opacity="0.85">
+          <ellipse cx="930" cy="210" rx="46" ry="16" />
+          <ellipse cx="962" cy="200" rx="28" ry="18" />
+        </g>
+      </g>
+      <use href="#clouds" x="1200" />
+    </g>
+
+    <g id="gullLayer" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity="0.9">
+      <path d="M150 228 q10 -9 18 0 q10 -9 18 0" />
+      <path d="M790 188 q8 -7 14 0 q8 -7 14 0" />
+      <path d="M150 228 q10 -9 18 0 q10 -9 18 0" transform="translate(1200 0)" />
+      <path d="M790 188 q8 -7 14 0 q8 -7 14 0" transform="translate(1200 0)" />
+    </g>
+
+    <!-- 海、沙滩、公路 -->
+    <path fill="url(#sea)" d="M0 418
+      C90 400, 170 436, 280 418
+      C390 400, 470 440, 600 416
+      C730 394, 820 438, 940 412
+      C1040 394, 1120 430, 1200 408
+      L1200 486 L0 486 Z" />
+    <ellipse cx="1036" cy="452" rx="90" ry="8" fill="#ffd7a4" opacity="0.55" />
+    <path d="M980 430 C1060 400, 1140 418, 1200 392 L1200 470 L980 468 Z" fill="#6e93a2" opacity="0.55" />
+    <g transform="translate(1088 424)" opacity="0.8">
+      <path d="M-10 26 L24 26 L16 33 L-4 33 Z" fill="#8d6a45" />
+      <path d="M0 26 L0 2 L18 16 Z" fill="#fffaf4" />
+      <path d="M0 26 L-12 14 L0 16 Z" fill="#f3e2cf" />
+    </g>
+    <g fill="none" stroke="#fff" stroke-opacity="0.5" stroke-width="2" stroke-linecap="round">
+      <path d="M60 456 q28 -7 56 0 t56 0 t56 0" />
+      <path d="M460 468 q24 -6 48 0 t48 0" />
+      <path d="M760 450 q26 -7 52 0 t52 0" />
+    </g>
+
+    <rect x="0" y="468" width="1200" height="140" fill="url(#sand)" />
+    <rect x="0" y="598" width="1200" height="102" fill="url(#road)" />
+    <rect x="0" y="594" width="1200" height="8" fill="#e6d2ae" />
+    <rect x="0" y="602" width="1200" height="3" fill="#f7f1e6" opacity="0.8" />
+    <line id="lane" x1="0" y1="650" x2="1200" y2="650" stroke="#f4e7c8" stroke-width="6" stroke-linecap="butt" stroke-dasharray="48 34" />
+
+    <ellipse id="shadow" cx="0" cy="0" rx="200" ry="12" fill="#1c242c" opacity="0.18" transform="translate(540 606)" />
+
+    <!-- 远侧腿和曲柄，画在车架后面 -->
+    <g id="farLeg">
+      <line id="thighFar" class="leg far" x1="466" y1="440" x2="520" y2="500" />
+      <line id="shinFar" class="leg far" x1="520" y1="500" x2="500" y2="560" />
+      <circle id="kneeFar" r="5" fill="#e2a56c" />
+    </g>
+    <g id="crankFar">
+      <line x1="498" y1="560" x2="524" y2="560" stroke="#b7c2c8" stroke-width="5" stroke-linecap="round" />
+      <g id="pedalFar">
+        <rect x="-11" y="-3.5" width="22" height="7" rx="2" fill="#3a4248" />
+        <g transform="rotate(-4)">
+          <path fill="#e2a56c" d="M-1 2 L22 0 L26 6 L22 11 L-1 8 Z" />
+          <path d="M4 5 L24 2 M5 7 L25 6 M4 9 L22 10" fill="none" stroke="#c9844e" stroke-width="1" stroke-linecap="round" />
+        </g>
+      </g>
+    </g>
+
+    <!-- 车轮 -->
+    <g id="rearWheel">
+      <circle cx="390" cy="542" r="58" fill="#24282d" />
+      <circle cx="390" cy="542" r="49" fill="#e6ddd0" />
+      <g id="spinRear" stroke="#73808a" stroke-width="1.7" stroke-linecap="round">
+        <line x1="390" y1="542" x2="434" y2="542" />
+        <line x1="390" y1="542" x2="428.1" y2="564" />
+        <line x1="390" y1="542" x2="412" y2="580.1" />
+        <line x1="390" y1="542" x2="390" y2="586" />
+        <line x1="390" y1="542" x2="368" y2="580.1" />
+        <line x1="390" y1="542" x2="351.9" y2="564" />
+        <line x1="390" y1="542" x2="346" y2="542" />
+        <line x1="390" y1="542" x2="351.9" y2="520" />
+        <line x1="390" y1="542" x2="368" y2="503.9" />
+        <line x1="390" y1="542" x2="390" y2="498" />
+        <line x1="390" y1="542" x2="412" y2="503.9" />
+        <line x1="390" y1="542" x2="428.1" y2="520" />
+        <circle cx="418" cy="542" r="3.4" fill="#e25b3a" stroke="none" />
+      </g>
+      <circle cx="390" cy="542" r="46" fill="none" stroke="#c5ced6" stroke-width="2.5" />
+      <circle cx="390" cy="542" r="7" fill="#d5dde3" />
+      <circle cx="390" cy="542" r="2.6" fill="#3a4148" />
+      <path d="M325.1 515.8 A70 70 0 0 0 454.9 515.8" fill="none" stroke="#0f6a72" stroke-width="5" stroke-linecap="round" />
+    </g>
+
+    <g id="frontWheel">
+      <circle cx="710" cy="542" r="58" fill="#24282d" />
+      <circle cx="710" cy="542" r="49" fill="#e6ddd0" />
+      <g id="spinFront" stroke="#73808a" stroke-width="1.7" stroke-linecap="round">
+        <line x1="710" y1="542" x2="754" y2="542" />
+        <line x1="710" y1="542" x2="748.1" y2="564" />
+        <line x1="710" y1="542" x2="732" y2="580.1" />
+        <line x1="710" y1="542" x2="710" y2="586" />
+        <line x1="710" y1="542" x2="688" y2="580.1" />
+        <line x1="710" y1="542" x2="671.9" y2="564" />
+        <line x1="710" y1="542" x2="666" y2="542" />
+        <line x1="710" y1="542" x2="671.9" y2="520" />
+        <line x1="710" y1="542" x2="688" y2="503.9" />
+        <line x1="710" y1="542" x2="710" y2="498" />
+        <line x1="710" y1="542" x2="732" y2="503.9" />
+        <line x1="710" y1="542" x2="748.1" y2="520" />
+        <circle cx="738" cy="542" r="3.4" fill="#e25b3a" stroke="none" />
+      </g>
+      <circle cx="710" cy="542" r="46" fill="none" stroke="#c5ced6" stroke-width="2.5" />
+      <circle cx="710" cy="542" r="7" fill="#d5dde3" />
+      <circle cx="710" cy="542" r="2.6" fill="#3a4148" />
+      <path d="M645.1 515.8 A70 70 0 0 0 774.9 515.8" fill="none" stroke="#0f6a72" stroke-width="5" stroke-linecap="round" />
+    </g>
+
+    <!-- 链条、车架、牙盘 -->
+    <g id="chain" fill="none" stroke="#2c3338" stroke-width="3.2" stroke-linecap="butt" stroke-dasharray="5 4">
+      <path d="M397 534 L486 545" />
+      <path d="M396 550 L490 574" />
+    </g>
+
+    <g fill="none" stroke="url(#frame)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M498 560 L390 542" />
+      <path d="M452 470 L390 542" />
+      <path d="M498 560 L452 470" />
+      <path d="M498 560 L630 482" />
+      <path d="M452 470 L630 482" />
+      <path d="M630 482 C652 512, 678 528, 710 542" />
+    </g>
+
+    <g id="chainring">
+      <circle cx="498" cy="560" r="16" fill="none" stroke="#5c666e" stroke-width="6" stroke-dasharray="2.4 2.1" />
+      <circle cx="498" cy="560" r="6.5" fill="#8e989f" />
+    </g>
+
+    <!-- 车筐和鱼 -->
+    <g stroke="#a67c52" stroke-width="2.4" stroke-linecap="round" fill="#c8956a" fill-opacity="0.18">
+      <path d="M648 404 h92 v40 h-92 z" />
+      <path d="M648 418 h92 M648 432 h92 M670 404 v40 M694 404 v40 M718 404 v40" fill="none" />
+    </g>
+    <g id="fish">
+      <polygon points="662,424 648,416 648,432" fill="#b7e0ea" />
+      <ellipse cx="678" cy="424" rx="18" ry="8" fill="#d7f3f6" />
+      <path d="M668 424 q10 -6 18 0" fill="none" stroke="#7eb8c4" stroke-width="1.2" />
+      <circle cx="688" cy="422" r="1.5" fill="#1c3140" />
+    </g>
+
+    <!-- 鞍座 -->
+    <path d="M424 456 q5 7 0 14 q-5 7 0 14" fill="none" stroke="#6e5648" stroke-width="2.2" stroke-linecap="round" />
+    <path d="M450 456 q5 7 0 14 q-5 7 0 14" fill="none" stroke="#6e5648" stroke-width="2.2" stroke-linecap="round" />
+    <path d="M392 450
+      C392 434, 418 428, 446 432
+      C472 436, 486 448, 478 458
+      C468 470, 414 468, 392 450 Z" fill="#6b3a28" />
+    <path d="M404 444 C420 436, 450 436, 468 446" fill="none" stroke="#a56b45" stroke-width="3" stroke-linecap="round" />
+
+    <!-- 鹈鹕 -->
+    <g id="rider">
+      <path fill="#efe4d4" d="M372 382 L308 362 L366 396 Z" />
+      <path fill="#f7f1e6" d="M368 396 L298 398 L364 412 Z" />
+      <path fill="#e7d8c6" d="M374 410 L316 430 L382 422 Z" />
+
+      <ellipse cx="448" cy="406" rx="84" ry="48" fill="#eadcc8" transform="rotate(5 448 406)" />
+      <ellipse cx="442" cy="396" rx="86" ry="50" fill="url(#body)" transform="rotate(5 442 396)" />
+      <ellipse cx="404" cy="378" rx="26" ry="12" fill="#fff" opacity="0.4" transform="rotate(-18 404 378)" />
+
+      <path fill="#fbf8f3" d="M398 386
+        C452 366, 508 384, 502 418
+        C496 444, 440 450, 398 430
+        C374 416, 374 398, 398 386 Z" />
+      <path fill="none" stroke="#e4d5c4" stroke-width="1.6" d="M408 396 C450 386, 486 400, 492 424" />
+      <path fill="none" stroke="#e4d5c4" stroke-width="1.6" d="M400 412 C444 406, 478 418, 486 436" />
+      <path fill="#1c242c" d="M398 418 L358 424 L394 428 Z" />
+      <path fill="#1c242c" d="M392 430 L346 442 L390 438 Z" />
+      <path fill="#1c242c" d="M394 440 L352 462 L396 448 Z" />
+
+      <path d="M496 376 C452 334, 466 292, 500 254" fill="none" stroke="#fffdfb" stroke-width="30" stroke-linecap="round" />
+
+      <circle cx="498" cy="248" r="34" fill="#fffdfb" />
+      <ellipse cx="476" cy="236" rx="16" ry="8" fill="#fff" opacity="0.55" transform="rotate(-20 476 236)" />
+
+      <path fill="url(#bill)" d="M486 236
+        C620 220, 760 234, 828 254
+        C846 260, 848 274, 828 272
+        L812 264
+        C720 268, 600 266, 508 276
+        C478 272, 470 248, 486 236 Z" />
+      <ellipse cx="548" cy="226" rx="22" ry="12" fill="#f4a24a" transform="rotate(-8 548 226)" />
+      <ellipse cx="542" cy="222" rx="11" ry="5" fill="#ffe1ae" opacity="0.8" transform="rotate(-8 542 222)" />
+      <path d="M520 248 C640 236, 760 246, 820 260" fill="none" stroke="#ffe0a8" stroke-width="2.5" stroke-linecap="round" opacity="0.55" />
+
+      <g id="pouch">
+        <path fill="url(#pouchFill)" stroke="#c85a1e" stroke-width="1.8" stroke-linejoin="round" d="M506 274
+          C640 284, 770 278, 812 266
+          C804 318, 760 362, 668 368
+          C570 366, 516 318, 506 274 Z" />
+        <path d="M530 286 C640 312, 740 336, 792 322" fill="none" stroke="#e39a55" stroke-width="1.6" opacity="0.7" />
+        <path d="M548 302 C650 328, 730 346, 770 338" fill="none" stroke="#ffe6c4" stroke-width="1.4" opacity="0.75" />
+      </g>
+      <path d="M508 272 C640 262, 760 266, 822 268" fill="none" stroke="#d2652a" stroke-width="2" stroke-linecap="round" />
+      <path d="M612 258 q12 1 18 -2" fill="none" stroke="#c45c28" stroke-width="1.6" stroke-linecap="round" />
+
+      <ellipse cx="512" cy="250" rx="14" ry="12" fill="#f0b35a" />
+      <circle cx="514" cy="250" r="7.2" fill="#f7f0dc" />
+      <circle cx="516" cy="250" r="3.6" fill="#1c2430" />
+      <circle cx="517.8" cy="248.2" r="1.6" fill="#fff" />
+      <ellipse id="eyelid" cx="514" cy="246" rx="8.2" ry="7.2" fill="#f0b35a" />
+    </g>
+
+    <!-- 车把、铃、伸向车把的翅膀 -->
+    <path d="M630 474 C642 436, 656 408, 634 382 C614 356, 584 360, 548 388" fill="none" stroke="url(#frame)" stroke-width="7" stroke-linecap="round" />
+    <path d="M586 366 C568 378, 554 388, 542 398" fill="none" stroke="#d7b58a" stroke-width="12" stroke-linecap="round" />
+    <g transform="translate(612 368)">
+      <circle r="8.5" fill="#e7eef2" stroke="#8aa0ab" stroke-width="1.5" />
+      <circle r="2.6" fill="#9eb0ba" />
+      <path d="M0 8 v5" stroke="#8aa0ab" stroke-width="2" stroke-linecap="round" />
+    </g>
+
+    <path fill="#fffdfb" d="M478 386
+      C520 366, 558 370, 582 390
+      L574 406
+      C548 392, 512 396, 474 410 Z" />
+    <path d="M490 394 C530 382, 558 386, 572 398" fill="none" stroke="#e7dccb" stroke-width="1.5" stroke-linecap="round" />
+    <path fill="#1c242c" d="M552 382 C576 374, 592 386, 570 396 C556 392, 548 388, 552 382 Z" />
+    <path fill="#1c242c" d="M546 394 C572 392, 588 406, 562 412 C548 406, 542 398, 546 394 Z" />
+    <path fill="#1c242c" d="M540 406 C562 412, 572 424, 548 422 C536 416, 534 408, 540 406 Z" />
+
+    <!-- 近侧曲柄和腿 -->
+    <g id="crankNear">
+      <line x1="498" y1="560" x2="524" y2="560" stroke="#d5dee4" stroke-width="5.5" stroke-linecap="round" />
+      <g id="pedalNear">
+        <rect x="-12" y="-4" width="24" height="8" rx="2" fill="#2b3138" />
+        <rect x="-8" y="-2" width="10" height="4" rx="1" fill="#ef7d2e" />
+        <g transform="rotate(-4)">
+          <path fill="#ef7d2e" d="M-4 1 L32 -3 L38 6 L32 15 L-4 10 Z" />
+          <path d="M6 5 L30 1 M7 8 L32 6 M6 10 L28 12" fill="none" stroke="#c65a1c" stroke-width="1.15" stroke-linecap="round" />
+        </g>
+      </g>
+    </g>
+    <g id="nearLeg">
+      <line id="thighNear" class="leg near" x1="496" y1="446" x2="540" y2="510" />
+      <line id="shinNear" class="leg near" x1="540" y1="510" x2="515" y2="575" />
+      <circle id="kneeNear" r="6.5" fill="#ef7d2e" />
+    </g>
+    <g id="hipFluff">
+      <ellipse cx="500" cy="446" rx="20" ry="12" fill="#fffdfb" />
+    </g>
+
+    <g>
+      <text class="poster-title" x="64" y="92">骑自行车的鹈鹕</text>
+      <line x1="68" y1="108" x2="168" y2="108" stroke="#0f6a72" stroke-width="3" stroke-linecap="round" />
+      <text class="poster-sub" x="68" y="134">午后的海边公路</text>
+    </g>
+  </svg>
+
+  <script>
+    (function () {
+      var BB = { x: 498, y: 560 };
+      var CRANK = 26;
+      var REAR = { x: 390, y: 542 };
+      var FRONT = { x: 710, y: 542 };
+      var WHEEL_R = 58;
+      var GEAR = 1.45;
+      var PEDAL_HZ = 0.7;
+      var PHASE = 0.85;
+      var hips = {
+        far: { x: 466, y: 440 },
+        near: { x: 496, y: 446 }
+      };
+      var L1 = 80;
+      var L2 = 76;
+
+      var $ = function (id) { return document.getElementById(id); };
+      var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      function pedalPoint(angle) {
+        return {
+          x: BB.x + Math.cos(angle) * CRANK,
+          y: BB.y + Math.sin(angle) * CRANK
+        };
+      }
+
+      function solveKnee(hx, hy, tx, ty, l1, l2) {
+        var dx = tx - hx;
+        var dy = ty - hy;
+        var d = Math.hypot(dx, dy) || 0.001;
+        var max = l1 + l2 - 0.01;
+        var min = Math.abs(l1 - l2) + 0.01;
+        if (d > max) {
+          dx *= max / d;
+          dy *= max / d;
+          d = max;
+        } else if (d < min) {
+          dx *= min / d;
+          dy *= min / d;
+          d = min;
+        }
+        var base = Math.atan2(dy, dx);
+        var cosA = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d);
+        var bend = Math.acos(Math.min(1, Math.max(-1, cosA)));
+        return {
+          x: hx + Math.cos(base - bend) * l1,
+          y: hy + Math.sin(base - bend) * l1
+        };
+      }
+
+      function setLine(el, x1, y1, x2, y2) {
+        el.setAttribute("x1", x1);
+        el.setAttribute("y1", y1);
+        el.setAttribute("x2", x2);
+        el.setAttribute("y2", y2);
+      }
+
+      function placeCrank(crank, pedal, angle) {
+        var deg = (angle * 180) / Math.PI;
+        crank.setAttribute("transform", "rotate(" + deg + " " + BB.x + " " + BB.y + ")");
+        pedal.setAttribute(
+          "transform",
+          "translate(" + (BB.x + CRANK) + " " + BB.y + ") rotate(" + (-deg) + ")"
+        );
+      }
+
+      function placeLeg(thigh, shin, knee, hip, target) {
+        var k = solveKnee(hip.x, hip.y, target.x, target.y, L1, L2);
+        setLine(thigh, hip.x, hip.y, k.x, k.y);
+        setLine(shin, k.x, k.y, target.x, target.y);
+        knee.setAttribute("cx", k.x);
+        knee.setAttribute("cy", k.y);
+      }
+
+      function pose(time) {
+        var angle = time * PEDAL_HZ * Math.PI * 2 + PHASE;
+        var bob = Math.sin(angle * 2) * 2.2;
+        var wheel = (angle - PHASE) * GEAR;
+        var deg = (wheel * 180) / Math.PI;
+
+        placeCrank($("crankNear"), $("pedalNear"), angle);
+        placeCrank($("crankFar"), $("pedalFar"), angle + Math.PI);
+
+        placeLeg(
+          $("thighNear"), $("shinNear"), $("kneeNear"),
+          { x: hips.near.x, y: hips.near.y + bob },
+          pedalPoint(angle)
+        );
+        placeLeg(
+          $("thighFar"), $("shinFar"), $("kneeFar"),
+          { x: hips.far.x, y: hips.far.y + bob },
+          pedalPoint(angle + Math.PI)
+        );
+
+        $("spinRear").setAttribute("transform", "rotate(" + deg + " " + REAR.x + " " + REAR.y + ")");
+        $("spinFront").setAttribute("transform", "rotate(" + deg + " " + FRONT.x + " " + FRONT.y + ")");
+        $("chainring").setAttribute(
+          "transform",
+          "rotate(" + ((angle * 180) / Math.PI) + " " + BB.x + " " + BB.y + ")"
+        );
+        $("rider").setAttribute("transform", "translate(0 " + bob.toFixed(2) + ")");
+        $("hipFluff").setAttribute("transform", "translate(0 " + bob.toFixed(2) + ")");
+        $("pouch").setAttribute(
+          "transform",
+          "rotate(" + (Math.sin(angle) * 2.4).toFixed(2) + " 506 274)"
+        );
+        $("lane").setAttribute("stroke-dashoffset", String(-wheel * WHEEL_R));
+        $("chain").setAttribute("stroke-dashoffset", String(-wheel * 16));
+        $("cloudLayer").setAttribute("transform", "translate(" + (-((time * 14) % 1200)) + " 0)");
+        $("gullLayer").setAttribute("transform", "translate(" + (-((time * 26) % 1200)) + " 0)");
+        $("shadow").setAttribute(
+          "transform",
+          "translate(540 606) scale(" + (1 + bob * 0.02).toFixed(3) + " 1)"
+        );
+      }
+
+      function frame(now) {
+        pose((now - frame.t0) / 1000);
+        if (!reduce) requestAnimationFrame(frame);
+      }
+
+      frame.t0 = performance.now();
+      pose(0);
+      if (!reduce) requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
