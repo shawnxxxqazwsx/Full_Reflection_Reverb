@@ -12,7 +12,7 @@
 //                   randomizeIsm, bypass, planShape, ceilingType
 //   aligned (Advanced / Materials): wallBetaL…Ceil, matL…Ceil, t60Lo/Hi,
 //                   fdnInject, airAbsorption, binauralMonitor
-//   aligned preset: Size combo (no ID; writes room/pos/wallBeta/rt60)
+//   aligned preset: Size combo (no ID; writes room/pos/wallBeta, NOT rt60)
 //   host bus only: immersive layout (no fake knob)
 //   has control / no param: none
 //   Plan/Elevation: compiled, setVisible(false)

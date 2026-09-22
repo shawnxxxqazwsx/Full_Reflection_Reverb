@@ -4,7 +4,8 @@
 #include "RoomPlanPanel.h"
 #include "UiMode.h"
 
-class FullReflectionReverbEditor final : public juce::AudioProcessorEditor
+class FullReflectionReverbEditor final : public juce::AudioProcessorEditor,
+                                         private juce::Timer
 {
 public:
     explicit FullReflectionReverbEditor (FullReflectionReverbProcessor&);
@@ -12,6 +13,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void timerCallback() override;
 
 private:
     class Look : public juce::LookAndFeel_V4
@@ -24,6 +26,8 @@ private:
                                float, float, float, juce::Slider::SliderStyle, juce::Slider&) override;
         void drawToggleButton (juce::Graphics&, juce::ToggleButton&,
                                bool, bool) override;
+        void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&,
+                                   bool highlighted, bool down) override;
         juce::Font getTextButtonFont (juce::TextButton&, int) override;
         juce::Font getLabelFont (juce::Label&) override;
         juce::Label* createSliderTextBox (juce::Slider&) override;
@@ -70,10 +74,15 @@ private:
 
     juce::ToggleButton randomize_ { "Randomize ISM" };
     juce::ToggleButton bypass_ { "Bypass" };
+    juce::TextButton tabs_[5];
+    int tab_ = 0;
+    float meterIn_ = 0.0f, meterOut_ = 0.0f, meterEr_ = 0.0f, meterLate_ = 0.0f;
+
     juce::ToggleButton advanced_ { "Advanced / Materials" };
     juce::ToggleButton binaural_ { "Binaural Monitor" };
-    Meter wallL_, wallR_, wallF_, wallB_, wallFl_, wallC_;
-    Meter t60Lo_, t60Hi_, fdnInject_, air_;
+    juce::Label sizeHint_;
+    Knob wallL_, wallR_, wallF_, wallB_, wallFl_, wallC_;
+    Knob t60Lo_, t60Hi_, fdnInject_, air_;
     juce::ComboBox matL_, matR_, matF_, matB_, matFl_, matC_;
     juce::Label matLLab_, matRLab_, matFLab_, matBLab_, matFlLab_, matCLab_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> randomizeAt_;
@@ -86,9 +95,14 @@ private:
 
     void setupSizeMenu();
     void applySizeMenu (int comboId);
+    void updateSizeHint (int comboId);
     void setupAdvanced();
     void applyAdvancedVisibility();
     void layoutAdvanced();
+    void showTab (int index);
+    void layoutListening();
+    void paintMeter (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& name,
+                     float peak, juce::Colour fill) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FullReflectionReverbEditor)
 };

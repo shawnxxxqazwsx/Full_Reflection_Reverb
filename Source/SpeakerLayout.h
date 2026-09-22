@@ -51,6 +51,14 @@ inline bool isAmbisonicKind (ImmersiveLayout kind) noexcept
     return hoaOrderOf (kind) >= 1;
 }
 
+/** Speaker-bed late allpass. Same predicate as PluginProcessor::processSurround:
+    after the tank, only when the host bus is a bed (not stereo process(), not
+    HOA/FOA). LFE bypass is the caller's lfe index, not this flag. */
+inline bool bedLateDiffuserOnBus (ImmersiveLayout kind, int nOut) noexcept
+{
+    return nOut > 2 && ! isAmbisonicKind (kind);
+}
+
 enum class SpkRole : int
 {
     L = 0, R, C, LFE,

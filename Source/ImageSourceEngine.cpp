@@ -392,7 +392,18 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     {
         auto& t = scratch[(size_t) i];
         const float e = t.gainL * t.gainL + t.gainR * t.gainR;
-        const float sTap = scatterForArrival (cfg.scatter, t.dirZ);
+        float sTap = scatterForArrival (cfg.scatter, t.dirZ);
+        if (t.order == 1 && cfg.scatter > 1.0e-8f)
+        {
+            // First-order images own the wet azimuth (precedence). Push more
+            // of that energy onto the diffuse bus. Still power-complementary.
+            // s=0 is unchanged (old specular peaks).
+            // 0.48+0.32s, then 0.66+0.24s. Default scatter still landed near 0.79,
+            // under the 0.93 cap, so the first-order image was not gone.
+            // 0.78+0.14s keeps s=0 as the old specular path and stays under the cap.
+            const float push = 0.78f + 0.14f * cfg.scatter;
+            sTap = clampf (sTap + push * (1.0f - sTap), 0.0f, 0.93f);
+        }
         const float specA = ampFromEnergyFrac (1.0f - sTap);
         const float diffA = ampFromEnergyFrac (sTap);
         if (t.order == N)

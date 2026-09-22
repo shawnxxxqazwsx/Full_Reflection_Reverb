@@ -21,7 +21,7 @@ struct FdnConfig
     float lateWidth = 1.0f;      // 1 = decode as prepared; >1 more Side / bed spread / HOA Y
     float ceilingColor = 0.0f;   // 0 flat … ~0.08 dome; fades out if HF already dark
     float t60HiRatio = 1.0f;     // G: T60(f) high-band vs RT60. 1 = identity. Not ceilingColor.
-    float t60LoRatio = 1.0f;     // G: low-band T60 ratio. 1 = identity.
+    float t60LoRatio = 1.0f;     // G: low-band T60 ratio. 1 = identity. Multiplies RT60 directly.
 };
 
 /** Jot FDN late reverb: 16 delay lines + unitary Hadamard feedback. */
@@ -52,10 +52,24 @@ public:
                               float* const* out, int nOut, int numSamples) noexcept;
 
     [[nodiscard]] float currentRt60() const noexcept { return cfg_.rt60; }
+    /** Sum of length_[] (room scale only). Stretch lives in delayNow_. */
     [[nodiscard]] float totalDelaySeconds() const noexcept;
+    /** Sum of the delays the tank is actually reading (room scale × RT60 stretch). */
+    [[nodiscard]] float tunedDelaySeconds() const noexcept;
+    [[nodiscard]] int tunedDelaySamples (int line) const noexcept;
 
 private:
     void updateGains() noexcept;
+    void updateDelayTargets() noexcept;
+    void beginBlock (int numSamples) noexcept;
+    float readDelay (int i, bool modulate, float modAmt, float invFs) noexcept;
+    void writeDelay (int i, float sample) noexcept;
+    float absorb (int i, float s) noexcept;
+    /** Unitary Schroeder allpass on lines 6–15 only. |H|=1 so T60
+        stays the loop gain. Different lengths raise echo density when
+        those lines have been stretched. Lines 0–5 stay bare so the
+        18–28 ms join does not move. */
+    float diffuseLong (int i, float x) noexcept;
     void applyDelayLengths() noexcept;
     void computeDelayLengths (const FdnConfig& cfg, int* out) const noexcept;
     void queueUpdate (const FdnConfig& cfg, bool retuneLengths) noexcept;
@@ -73,9 +87,19 @@ private:
     std::array<int, kLines> allocated_ {};
     std::array<int, kLines> length_ {};
     std::array<int, kLines> write_ {};
-    std::array<float, kLines> gain_ {};
-    std::array<float, kLines> lp_ {};
+    std::array<float, kLines> gain_ {};      // low-band loop gain (T60 Low)
+    std::array<float, kLines> gainHi_ {};   // air-band loop gain (T60 High × HF)
+    std::array<float, kLines> lp_ {};       // retained; pole lives in dampPole_
     std::array<float, kLines> lpState_ {};
+    std::array<float, kLines> delayNow_ {};
+    std::array<float, kLines> delayTarget_ {};
+    static constexpr int kApMax = 1024;
+    std::array<std::array<float, kApMax>, kLines> apBuf_ {};
+    std::array<int, kLines> apW_ {};
+    std::array<int, kLines> apD_ {};
+    std::array<float, kLines> apG_ {};
+    std::array<float, kLines> inMix_ {};    // mono inject, energy-matched, not all-ones
+    float dampPole_ = 0.6f;
     std::array<float, kLines> outL_ {};
     std::array<float, kLines> outR_ {};
     std::array<float, kLines> modPhase_ {};
@@ -89,7 +113,7 @@ private:
     int predMask_ = 0;
     int predWrite_ = 0;
 
-    float inputScale_ = 0.25f;
+    float inputScale_ = 0.28f;
 
     QueuedUpdate queue_[2] {};
     std::atomic<int> queueIdx_ { 0 };

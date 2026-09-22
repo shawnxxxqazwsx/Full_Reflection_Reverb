@@ -47,8 +47,11 @@ inline int indexOfRoomSizePreset (const char* key) noexcept
     return -1;
 }
 
-/** Writes only the factory Size IDs: room W/D/H, src/lis XYZ, wallBeta, rt60.
-    Leaves ismOrder, randomizeIsm, mix, dry/wet, predelay, HF, output, bypass. */
+/** Writes room W/D/H, src/lis XYZ, wallBeta.
+    Does NOT write rt60. `RoomSizePreset::rt60` is the suggested decay
+    (shown in the editor, documented in the README) so a Size pick cannot
+    wipe a listening-test RT60. Leaves ismOrder, randomizeIsm, mix,
+    dry/wet, predelay, HF, output, bypass. */
 template <typename Fn>
 void applyRoomSizePreset (int index, Fn&& setFloat)
 {
@@ -66,7 +69,6 @@ void applyRoomSizePreset (int index, Fn&& setFloat)
     setFloat ("lisY", p.lisY);
     setFloat ("lisZ", p.lisZ);
     setFloat ("wallBeta", p.beta);
-    setFloat ("rt60", p.rt60);
 }
 
 } // namespace fr

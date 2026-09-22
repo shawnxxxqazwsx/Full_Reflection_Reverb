@@ -6,6 +6,7 @@
 #include "PlanGeometry.h"
 #include "PlanTypes.h"
 #include "EdcExport.h"
+#include "ScatterSmear.h"
 #include "Materials.h"
 #include "UiMode.h"
 #include "UiCatalog.h"
@@ -588,12 +589,12 @@ int main()
                          || std::strcmp (id, "srcZ") == 0
                          || std::strcmp (id, "lisX") == 0 || std::strcmp (id, "lisY") == 0
                          || std::strcmp (id, "lisZ") == 0
-                         || std::strcmp (id, "wallBeta") == 0 || std::strcmp (id, "rt60") == 0;
-            if (! ok)
+                         || std::strcmp (id, "wallBeta") == 0;
+            if (! ok || std::strcmp (id, "rt60") == 0)
                 onlyAllowed = false;
         };
         fr::applyRoomSizePreset (studio, set);
-        expectTrue (writes == 11 && onlyAllowed, "Size apply writes the 11 existing APVTS IDs only");
+        expectTrue (writes == 10 && onlyAllowed, "Size apply writes 10 geometry IDs and does not touch rt60");
     }
 
     expectTrue (std::abs (fr::scaledWallBeta (0.90f, 0.98f) - 0.90f) < 1.0e-5f,
@@ -798,11 +799,11 @@ int main()
                          || std::strcmp (id, "srcZ") == 0
                          || std::strcmp (id, "lisX") == 0 || std::strcmp (id, "lisY") == 0
                          || std::strcmp (id, "lisZ") == 0
-                         || std::strcmp (id, "wallBeta") == 0 || std::strcmp (id, "rt60") == 0;
-            if (! ok)
+                         || std::strcmp (id, "wallBeta") == 0;
+            if (! ok || std::strcmp (id, "rt60") == 0)
                 onlyAllowed = false;
         });
-        expectTrue (writes == 11 && onlyAllowed, "Fan/Wrap apply writes the 11 existing APVTS IDs only");
+        expectTrue (writes == 10 && onlyAllowed, "Fan/Wrap apply writes 10 geometry IDs and does not touch rt60");
     }
 
     // 9.1.6 smoke: speaker table, VBAP, ISM/FDN multi-out. Stereo process stays the default path.
@@ -950,6 +951,178 @@ int main()
             const float sprW = bedSpread (chW, kLateN, 3);
             std::printf ("  lateWidth bed  spread@1=%.3e  spread@1.5=%.3e\n", spr1, sprW);
             expectTrue (sprW > spr1 * 1.05f, "lateWidth 1.5 spreads 9.1.6 bed energy vs width 1");
+        }
+
+        // R4: shared long-line height rows stay correlated until a per-speaker
+        // allpass. LFE is bit-identical. Stereo process() does not call this.
+        {
+            auto pearson = [] (const std::vector<float>& a, const std::vector<float>& b,
+                               int i0, int i1) -> double
+            {
+                const int n = i1 - i0;
+                double sa = 0.0, sb = 0.0;
+                for (int i = i0; i < i1; ++i)
+                {
+                    sa += (double) a[(size_t) i];
+                    sb += (double) b[(size_t) i];
+                }
+                sa /= (double) n;
+                sb /= (double) n;
+                double num = 0.0, da = 0.0, db = 0.0;
+                for (int i = i0; i < i1; ++i)
+                {
+                    const double xa = (double) a[(size_t) i] - sa;
+                    const double xb = (double) b[(size_t) i] - sb;
+                    num += xa * xb;
+                    da += xa * xa;
+                    db += xb * xb;
+                }
+                if (da < 1.0e-18 || db < 1.0e-18)
+                    return 0.0;
+                return num / std::sqrt (da * db);
+            };
+            auto energy = [] (const std::vector<float>& a, int i0, int i1) -> double
+            {
+                double e = 0.0;
+                for (int i = i0; i < i1; ++i)
+                    e += (double) a[(size_t) i] * (double) a[(size_t) i];
+                return e;
+            };
+
+            constexpr int kN = 16384;
+            constexpr int i0 = 2400;
+            constexpr int i1 = 14400;
+            std::vector<float> burst ((size_t) kN, 0.0f);
+            burst[0] = 1.0f;
+
+            auto render = [&] (const float* dec, int nCh, fr::FdnConfig base) {
+                fr::FdnReverb fdn;
+                fdn.prepare (48000.0);
+                fdn.setConfig (base);
+                fdn.setSurroundDecode (dec, nCh);
+                std::vector<std::vector<float>> out ((size_t) nCh, std::vector<float> ((size_t) kN, 0.0f));
+                std::vector<float*> ptr ((size_t) nCh);
+                for (int c = 0; c < nCh; ++c)
+                    ptr[(size_t) c] = out[(size_t) c].data();
+                fdn.processSurround (burst.data(), ptr.data(), nCh, kN);
+                return out;
+            };
+
+            fr::FdnConfig base;
+            base.sampleRate = 48000.0f;
+            base.rt60 = 2.4f;
+            base.handoffSeconds = 0.060f;
+            base.predelaySeconds = 0.0f;
+            base.handoffGain = 0.4f;
+            base.modulation = 0.0f;
+            base.lateWidth = 1.0f;
+
+            auto bed = render (dec, 16, base);
+            const double rawH = std::abs (pearson (bed[10], bed[11], i0, i1));
+            const double rawLR = std::abs (pearson (bed[0], bed[1], i0, i1));
+            const double eH0 = energy (bed[10], i0, i1);
+            std::vector<float> lfe = bed[3];
+            float* ptrsD[16];
+            for (int c = 0; c < 16; ++c)
+                ptrsD[c] = bed[(size_t) c].data();
+            fr::BedLateDiffuser diff;
+            diff.prepare (48000.0);
+            diff.process (ptrsD, 16, kN, 3);
+            const double newH = std::abs (pearson (bed[10], bed[11], i0, i1));
+            const double newLR = std::abs (pearson (bed[0], bed[1], i0, i1));
+            const double eH1 = energy (bed[10], i0, i1);
+            float lfeDelta = 0.0f;
+            for (int i = 0; i < kN; ++i)
+                lfeDelta = std::max (lfeDelta, std::abs (bed[3][(size_t) i] - lfe[(size_t) i]));
+            std::printf ("  bed late Tfl/Tfr |corr| %.3f -> %.3f   L/R %.3f -> %.3f   "
+                         "Tfl energy %.3f   LFE delta %.3e\n",
+                         rawH, newH, rawLR, newLR,
+                         eH0 > 0.0 ? eH1 / eH0 : 0.0, lfeDelta);
+            expectTrue (rawH > 0.28, "9.1.6 Tfl/Tfr late tail is the locked pair before the bed diffuser");
+            expectTrue (newH < 0.18 && newH < rawH * 0.50f,
+                        "bed diffuser drops 9.1.6 Tfl/Tfr tail correlation");
+            expectTrue (newLR < 0.15f, "bed diffuser leaves 9.1.6 L/R late correlation low");
+            expectTrue (eH1 > eH0 * 0.90 && eH1 < eH0 * 1.10,
+                        "bed diffuser keeps Tfl tail energy (unitary allpass)");
+            expectTrue (lfeDelta == 0.0f, "bed diffuser leaves 9.1.6 LFE sample-identical");
+
+            float auroDec[14 * 16];
+            fr::fillFdnDecodeAuro131 (auroDec);
+            auto auro = render (auroDec, 14, base);
+            const double rawA = std::abs (pearson (auro[8], auro[9], i0, i1));
+            const double eA0 = energy (auro[8], i0, i1);
+            std::vector<float> auroLfe = auro[3];
+            float* ptrsA[14];
+            for (int c = 0; c < 14; ++c)
+                ptrsA[c] = auro[(size_t) c].data();
+            fr::BedLateDiffuser diffA;
+            diffA.prepare (48000.0);
+            diffA.process (ptrsA, 14, kN, 3);
+            const double newA = std::abs (pearson (auro[8], auro[9], i0, i1));
+            const double eA1 = energy (auro[8], i0, i1);
+            float auroLfeDelta = 0.0f;
+            for (int i = 0; i < kN; ++i)
+                auroLfeDelta = std::max (auroLfeDelta, std::abs (auro[3][(size_t) i] - auroLfe[(size_t) i]));
+            std::printf ("  bed late Auro HL/HR |corr| %.3f -> %.3f   HL energy %.3f   LFE delta %.3e\n",
+                         rawA, newA, eA0 > 0.0 ? eA1 / eA0 : 0.0, auroLfeDelta);
+            expectTrue (rawA > 0.20, "Auro HL/HR late tail is correlated before the bed diffuser");
+            expectTrue (newA < rawA * 0.50f, "bed diffuser drops Auro HL/HR tail correlation");
+            expectTrue (eA1 > eA0 * 0.90 && eA1 < eA0 * 1.10,
+                        "bed diffuser keeps Auro HL tail energy");
+            expectTrue (auroLfeDelta == 0.0f, "bed diffuser leaves Auro LFE sample-identical");
+
+            // R5: PluginProcessor::processSurround order — tank, then bed diffuser,
+            // one host block at a time. LFE index stays the bypass. HOA/FOA and
+            // stereo process() are the other side of the same predicate.
+            expectTrue (fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::atmos916, 16)
+                        && fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::itu916, 16)
+                        && fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::auro131, 14),
+                        "speaker beds run the late diffuser after processSurround");
+            expectTrue (! fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::stereo, 2)
+                        && ! fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::foa, 4)
+                        && ! fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::hoa2, 9)
+                        && ! fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::hoa3, 16),
+                        "stereo process() and HOA/FOA do not run the bed late diffuser");
+
+            constexpr int kChunk = 480;
+            fr::FdnReverb fdnC;
+            fdnC.prepare (48000.0);
+            fdnC.setConfig (base);
+            fdnC.setSurroundDecode (dec, 16);
+            std::vector<std::vector<float>> chunked ((size_t) 16, std::vector<float> ((size_t) kN, 0.0f));
+            std::vector<float> lfeBefore ((size_t) kN, 0.0f);
+            fr::BedLateDiffuser bedC;
+            bedC.prepare (48000.0);
+            int done = 0;
+            while (done < kN)
+            {
+                const int m = std::min (kChunk, kN - done);
+                float* p[16];
+                for (int c = 0; c < 16; ++c)
+                    p[c] = chunked[(size_t) c].data() + done;
+                fdnC.processSurround (burst.data() + done, p, 16, m);
+                for (int i = 0; i < m; ++i)
+                    lfeBefore[(size_t) (done + i)] = chunked[3][(size_t) (done + i)];
+                if (fr::bedLateDiffuserOnBus (fr::ImmersiveLayout::atmos916, 16))
+                    bedC.process (p, 16, m, /*lfe*/ 3);
+                done += m;
+            }
+            const double chunkH = std::abs (pearson (chunked[10], chunked[11], i0, i1));
+            float chunkLfe = 0.0f;
+            float vsOneShot = 0.0f;
+            for (int i = 0; i < kN; ++i)
+            {
+                chunkLfe = std::max (chunkLfe, std::abs (chunked[3][(size_t) i] - lfeBefore[(size_t) i]));
+                vsOneShot = std::max (vsOneShot, std::abs (chunked[10][(size_t) i] - bed[10][(size_t) i]));
+            }
+            std::printf ("  processSurround blocks  Tfl/Tfr |corr| %.3f  LFE delta %.3e  "
+                         "vs one-shot Tfl %.3e\n",
+                         chunkH, chunkLfe, vsOneShot);
+            expectTrue (chunkH < 0.18 && chunkH < rawH * 0.50f,
+                        "block-sized processSurround still drops 9.1.6 Tfl/Tfr correlation");
+            expectTrue (chunkLfe == 0.0f, "block-sized processSurround still bypasses LFE");
+            expectTrue (vsOneShot < 1.0e-4f,
+                        "block-sized bed path matches the one-shot diffuser on Tfl");
         }
 
         const auto itu = fr::layoutFor (fr::ImmersiveLayout::itu916);
@@ -2313,6 +2486,17 @@ int main()
         for (int i = lateI0; i < lateI1 + 4000; ++i)
             eRt0 += (double) fullOn.fullL[(size_t) i] * fullOn.fullL[(size_t) i]
                   + (double) fullOn.fullR[(size_t) i] * fullOn.fullR[(size_t) i];
+        double f0 = 0, f1 = 0;
+        for (int i = lateI0; i < lateI1 + 4000; ++i)
+        {
+            f0 += (double) fullOn.fdnL[(size_t) i] * fullOn.fdnL[(size_t) i]
+                + (double) fullOn.fdnR[(size_t) i] * fullOn.fdnR[(size_t) i];
+            f1 += (double) rRt.fdnL[(size_t) i] * rRt.fdnL[(size_t) i]
+                + (double) rRt.fdnR[(size_t) i] * rRt.fdnR[(size_t) i];
+        }
+        std::printf ("  RT60 2.50→2.65 full %.3e→%.3e (%.3f)  fdn %.3e→%.3e (%.3f)\n",
+                     eRt0, eRt, eRt / std::max (eRt0, 1.0e-18),
+                     f0, f1, f1 / std::max (f0, 1.0e-18));
         expectTrue (eRt > eRt0 * 0.98, "slightly longer RT60 does not hole the late EDC");
 
         // Snapshot publish: audio thread reads meters from the committed bank.
@@ -2539,6 +2723,283 @@ int main()
         // Same lengths; carpet only tilts HF. Tank not reset (H1).
         expectTrue (std::abs (fdnN.totalDelaySeconds() - fdnC.totalDelaySeconds()) < 1.0e-6f,
                     "T60(f) material tilt does not retune FDN lengths");
+    }
+
+    // Late length: air-band T60 tracks RT60 (HF damping no longer pins it).
+    // Direction: order-1 spec energy and ER blur both fall as scatter rises.
+    {
+        float loA = 0, hiA = 0, loB = 0, hiB = 0, loC = 0, hiC = 0, loD = 0, hiD = 0;
+        fr::lateT60Bands (3.2f, 1.0f, 1.0f, 0.28f, 4.333f, 0.0f, loA, hiA);
+        fr::lateT60Bands (8.0f, 1.0f, 1.0f, 0.28f, 4.333f, 0.0f, loB, hiB);
+        fr::lateT60Bands (8.0f, 1.0f, 1.0f, 0.0f, 4.333f, 0.0f, loC, hiC);
+        fr::lateT60Bands (8.0f, 0.50f, 1.50f, 0.0f, 4.333f, 0.0f, loD, hiD);
+        std::printf ("  T60 bands  rt3.2/hf.28 lo=%.2f hi=%.2f   rt8/hf.28 lo=%.2f hi=%.2f   rt8/hf0 hi=%.2f\n",
+                     loA, hiA, loB, hiB, hiC);
+        expectTrue (std::abs (loA - 3.2f) < 0.05f && std::abs (loB - 8.0f) < 0.05f,
+                    "T60 Low = RT60 when the ratio is 1");
+        expectTrue (hiB > hiA * 2.0f && hiB > 3.5f,
+                    "air-band T60 grows with RT60 at the default HF damping");
+        expectTrue (hiC > hiB && hiC > 7.0f,
+                    "HF damping 0 lets the air band follow RT60");
+        expectTrue (loD < 4.2f && hiD > 11.0f,
+                    "T60 Low 0.5 and T60 High 1.5 both move the bands");
+        expectTrue (fr::fdnRt60Stretch (8.0f) > fr::fdnRt60Stretch (2.5f) + 0.40f
+                    && fr::fdnRt60Stretch (2.5f) < 1.05f,
+                    "long RT60 stretches late gaps; studio RT60 does not");
+        expectTrue (fr::fdnLineStretch (8.0f, 0) <= 1.10f && fr::fdnLineStretch (8.0f, 0) >= 1.0f,
+                    "shortest FDN lines stay near the handoff at RT60 8 s");
+        expectTrue (fr::fdnLineStretch (8.0f, 15) > 1.50f,
+                    "long FDN lines open with RT60 (space, not a longer T60)");
+        expectTrue (fr::lateTailLift (8.0f) > fr::lateTailLift (2.5f) + 0.25f
+                    && fr::lateTailLift (2.5f) < 1.02f,
+                    "long T60 lifts tail level; studio T60 does not");
+
+        // At 96 kHz the room-scale cap fills the old 2.40× buffer, so stretch
+        // used to clip to a no-op. 48 kHz hid it (alloc is sized for 96 kHz).
+        {
+            fr::FdnReverb hall;
+            hall.prepare (96000.0);
+            fr::FdnConfig hc;
+            hc.sampleRate = 96000.0f;
+            hc.roomMean = 18.0f; // 18/4.333 > 2.40
+            hc.rt60 = 2.5f;
+            hc.modulation = 0.0f;
+            hc.handoffSeconds = 0.066f;
+            hc.predelaySeconds = 0.008f;
+            hall.applyRoomScale (hc);
+            float zin[32] = {};
+            float zL[32], zR[32];
+            hall.process (zin, zL, zR, 32); // consume the geometry queue
+            const int s0 = hall.tunedDelaySamples (0);
+            const int s15 = hall.tunedDelaySamples (15);
+            const float sumLo = hall.tunedDelaySeconds();
+            hc.rt60 = 8.0f;
+            hall.setConfig (hc);
+            const int l0 = hall.tunedDelaySamples (0);
+            const int l15 = hall.tunedDelaySamples (15);
+            const double r0 = (double) l0 / std::max (1, s0);
+            const double r15 = (double) l15 / std::max (1, s15);
+            const float want15 = fr::fdnLineStretch (8.0f, 15);
+            const float want0 = fr::fdnLineStretch (8.0f, 0);
+            const double fs = 96000.0;
+            const double minLo = (double) s0 / fs;
+            const double minHi = (double) l0 / fs;
+            const double onset = 0.008 + 0.066; // predelay + handoff used above
+            const double predLo = onset - minLo;
+            const double predHi = onset - minHi;
+            std::printf ("  hall-cap stretch @96k  line0 %d→%d (%.3f, want %.3f)  line15 %d→%d (%.3f, want %.3f)  sum %.3f→%.3f s\n",
+                         s0, l0, r0, want0, s15, l15, r15, want15, sumLo, hall.tunedDelaySeconds());
+            std::printf ("  hall-cap handoff  minLine %.1f→%.1f ms  pred %.1f→%.1f ms\n",
+                         minLo * 1000.0, minHi * 1000.0, predLo * 1000.0, predHi * 1000.0);
+            expectTrue (s15 > 15000, "96 kHz large room actually sits on the long-line cap");
+            expectTrue (r15 > want15 * 0.98 && r15 < want15 * 1.02,
+                        "large-room RT60 8 s takes the full long-line stretch, not a clipped fraction");
+            expectTrue (r0 > want0 * 0.98 && r0 < want0 * 1.02 && r0 < 1.12,
+                        "large-room stretch leaves the shortest line on its 10% handoff budget");
+            expectTrue (hall.tunedDelaySeconds() > sumLo * 1.15f,
+                        "large-room tuned delay sum grows with RT60 (stretch is not clipped)");
+            expectTrue (predLo > 0.008 && predLo < 0.040 && predHi > 0.008 && predHi < 0.040,
+                        "96 kHz hall RT60 8 s keeps the FDN onset inside the handoff, not clamped");
+        }
+
+        fr::IsmConfig o1;
+        o1.lx = 6; o1.ly = 4; o1.lz = 3;
+        o1.src = { 2, 1.5f, 1.6f };
+        o1.lis = { 4.5f, 2.8f, 1.6f };
+        o1.order = 3;
+        o1.beta = 0.98f;
+        o1.randomize = false;
+        o1.sampleRate = 48000;
+        o1.scatter = 0;
+        const auto e0 = fr::ImageSourceEngine::buildTaps (o1);
+        o1.scatter = fr::kDefaultScatter;
+        const auto eS = fr::ImageSourceEngine::buildTaps (o1);
+        auto order1 = [] (const fr::IsmBuildResult& r)
+        {
+            double e = 0;
+            for (int i = 0; i < r.count; ++i)
+                if (r.taps[(size_t) i].order == 1)
+                    e += (double) r.taps[(size_t) i].gainL * r.taps[(size_t) i].gainL
+                       + (double) r.taps[(size_t) i].gainR * r.taps[(size_t) i].gainR;
+            return e;
+        };
+        const double o1a = order1 (e0);
+        const double o1b = order1 (eS);
+        std::printf ("  order-1 spec energy  s=0 %.3e  s=default %.3e  ratio=%.3f\n",
+                     o1a, o1b, o1b / std::max (o1a, 1.0e-18));
+        expectTrue (o1a > 1.0e-8 && o1b < o1a * 0.18,
+                    "default scatter cuts first-order specular energy below 0.18 of s=0");
+        expectTrue (fr::earlyWetGain (fr::kDefaultScatter) < 0.56f
+                    && fr::earlyWetGain (fr::kDefaultScatter) > 0.48f,
+                    "default scatter keeps wet ER share under 0.56");
+
+        fr::ErWetBlur blur;
+        blur.prepare (48000.0);
+        constexpr int kNb = 4096;
+        std::vector<float> bL ((size_t) kNb), bR ((size_t) kNb);
+        uint32_t rng = 1u;
+        for (int i = 0; i < kNb; ++i)
+        {
+            rng = rng * 1664525u + 1013904223u;
+            const float nse = ((int) (rng >> 9) % 2000 - 1000) / 1000.0f;
+            bL[(size_t) i] = nse;
+            bR[(size_t) i] = nse;
+        }
+        blur.process (bL.data(), bR.data(), kNb, fr::erImageBlurAmount (fr::kDefaultScatter));
+        double eL = 0, eR = 0, eLR = 0;
+        for (int i = 800; i < kNb; ++i)
+        {
+            const double L = bL[(size_t) i];
+            const double R = bR[(size_t) i];
+            eL += L * L;
+            eR += R * R;
+            eLR += L * R;
+        }
+        const double corr = eLR / std::sqrt (std::max (1.0e-18, eL * eR));
+        std::printf ("  ER blur corr @ default scatter = %.3f  amount=%.2f\n",
+                     corr, fr::erImageBlurAmount (fr::kDefaultScatter));
+        expectTrue (corr < 0.45, "ER listening blur lowers L/R correlation of a centred burst");
+
+        fr::LateChannelDiffuser lateD;
+        lateD.prepare (48000.0);
+        std::vector<float> sL ((size_t) kNb), sR ((size_t) kNb);
+        rng = 3u;
+        for (int i = 0; i < kNb; ++i)
+        {
+            rng = rng * 1664525u + 1013904223u;
+            const float nse = ((int) (rng >> 9) % 2000 - 1000) / 1000.0f;
+            sL[(size_t) i] = nse;
+            sR[(size_t) i] = nse;
+        }
+        lateD.process (sL.data(), sR.data(), kNb);
+        double cL = 0, cR = 0, cLR = 0;
+        for (int i = 2000; i < kNb; ++i)
+        {
+            cL += (double) sL[(size_t) i] * sL[(size_t) i];
+            cR += (double) sR[(size_t) i] * sR[(size_t) i];
+            cLR += (double) sL[(size_t) i] * sR[(size_t) i];
+        }
+        const double corrLate = cLR / std::sqrt (std::max (1.0e-18, cL * cR));
+        std::printf ("  late L/R diffuser corr of a centred burst = %.3f\n", corrLate);
+        expectTrue (corrLate < 0.32 && corrLate > 0.22,
+                    "late L/R allpasses drop correlation of a centred burst");
+
+        auto tailWin = [] (float rt60)
+        {
+            fr::FdnReverb fdn;
+            fdn.prepare (48000.0);
+            fr::FdnConfig c;
+            c.sampleRate = 48000.0f;
+            c.rt60 = rt60;
+            c.hfDamping = 0.28f;
+            c.predelaySeconds = 0.008f;
+            c.handoffSeconds = 0.060f;
+            c.handoffGain = 0.30f;
+            c.roomMean = 4.333f;
+            c.modulation = 0.0f;
+            fdn.setConfig (c);
+            constexpr int n = 72000;
+            std::vector<float> in ((size_t) n, 0.0f), L ((size_t) n), R ((size_t) n);
+            in[0] = 1.0f;
+            fdn.process (in.data(), L.data(), R.data(), n);
+            double e = 0.0;
+            for (int i = 48000; i < 67200; ++i)
+                e += (double) L[(size_t) i] * L[(size_t) i]
+                   + (double) R[(size_t) i] * R[(size_t) i];
+            return e;
+        };
+        const double e32 = tailWin (3.2f);
+        const double e8 = tailWin (8.0f);
+        std::printf ("  late energy 1.0–1.4 s  RT60 3.2=%.3e  8.0=%.3e  ratio=%.2f\n",
+                     e32, e8, e8 / std::max (e32, 1.0e-30));
+        expectTrue (e8 > e32 * 4.0,
+                    "RT60 8 s holds more energy at 1.0–1.4 s than RT60 3.2 s");
+
+        // Large room + RT60 8: long lines are stretched, so a bare tank
+        // goes sparse. 8 ms frames in the 0.45–1.15 s body should not be
+        // mostly silent (metallic gaps). Lines 6–15 carry a unitary allpass.
+        {
+            fr::FdnReverb hall;
+            hall.prepare (48000.0);
+            fr::FdnConfig hc;
+            hc.sampleRate = 48000.0f;
+            hc.roomMean = 18.0f;
+            hc.rt60 = 2.5f;
+            hc.modulation = 0.0f;
+            hc.hfDamping = 0.28f;
+            hc.handoffSeconds = 0.070f;
+            hc.predelaySeconds = 0.008f;
+            hc.handoffGain = 0.30f;
+            hall.applyRoomScale (hc);
+            float zin[32] = {};
+            float zL[32], zR[32];
+            hall.process (zin, zL, zR, 32);
+            hc.rt60 = 8.0f;
+            hall.setConfig (hc);
+            constexpr int n = 96000;
+            std::vector<float> gin ((size_t) n, 0.0f), gL ((size_t) n), gR ((size_t) n);
+            gin[0] = 1.0f;
+            hall.process (gin.data(), gL.data(), gR.data(), n);
+            constexpr int frame = 384; // 8 ms
+            const int i0 = 21600;      // 0.45 s
+            const int i1 = 55200;      // 1.15 s
+            std::vector<double> frames;
+            for (int i = i0; i + frame <= i1; i += frame)
+            {
+                double e = 0.0;
+                for (int k = 0; k < frame; ++k)
+                    e += (double) gL[(size_t) (i + k)] * gL[(size_t) (i + k)]
+                       + (double) gR[(size_t) (i + k)] * gR[(size_t) (i + k)];
+                frames.push_back (e);
+            }
+            std::vector<double> sorted = frames;
+            std::sort (sorted.begin(), sorted.end());
+            const double med = sorted[sorted.size() / 2];
+            int quiet = 0;
+            for (double e : frames)
+                if (e < med * 0.25)
+                    ++quiet;
+            const double frac = (double) quiet / (double) std::max<size_t> (1, frames.size());
+            std::printf ("  hall RT60 8 gap  frames=%zu  median=%.3e  quiet<0.25med=%.3f\n",
+                         frames.size(), med, frac);
+            expectTrue (med > 1.0e-12 && frac < 0.20,
+                        "large-room RT60 8 s tail is not mostly 8 ms gaps");
+        }
+
+        auto tailHf = [] (float rt60, float t60Hi)
+        {
+            fr::FdnReverb fdn;
+            fdn.prepare (48000.0);
+            fr::FdnConfig c;
+            c.sampleRate = 48000.0f;
+            c.rt60 = rt60;
+            c.hfDamping = 0.0f;
+            c.predelaySeconds = 0.0f;
+            c.handoffSeconds = 0.0f;
+            c.handoffGain = 0.45f;
+            c.roomMean = 4.333f;
+            c.t60LoRatio = 1.0f;
+            c.t60HiRatio = t60Hi;
+            c.modulation = 0.0f;
+            fdn.setConfig (c);
+            constexpr int n = 24000;
+            std::vector<float> in ((size_t) n, 0.0f), L ((size_t) n), R ((size_t) n);
+            in[0] = 1.0f;
+            fdn.process (in.data(), L.data(), R.data(), n);
+            double e = 0;
+            for (int i = 12000; i < 20000; ++i)
+            {
+                const float d = L[(size_t) i] - L[(size_t) i - 1];
+                e += (double) d * d;
+            }
+            return e;
+        };
+        const double hfLo = tailHf (4.0f, 0.50f);
+        const double hfHi = tailHf (4.0f, 1.40f);
+        std::printf ("  air-band tail (first difference 250–420 ms)  T60Hi 0.5=%.3e  1.4=%.3e\n",
+                     hfLo, hfHi);
+        expectTrue (hfHi > hfLo * 1.20,
+                    "T60 High 1.4 keeps more air-band tail than T60 High 0.5");
     }
 
     if (gFails != 0)

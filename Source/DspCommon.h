@@ -160,7 +160,7 @@ inline float scaledWallBeta (float globalBeta, float faceTrim, float defaultBeta
     on tMix. Conservation (ε allowed): in the fade window, faded-ER energy
     plus kEarlyFdnInject² · early (parallel send) tracks the EDR remainder.
     handoffGainFromEdr already compresses bandEnergy, and FDN
-    inputScale_ = 0.50 * handoffGain, so 0.16 is not 1/√2. fdnInject=1
+    inputScale_ = 0.56 * handoffGain, so 0.16 is not 1/√2. fdnInject=1
     keeps this coefficient bit-identical (scatter only dims ER in the wet mix). */
 inline constexpr float kEarlyFdnInject = 0.16f;
 
@@ -178,7 +178,69 @@ inline constexpr float kDefaultModulation   = 0.30f;
 inline float earlyWetGain (float scatter) noexcept
 {
     scatter = clampf (scatter, 0.0f, 1.0f);
-    return 0.70f - 0.28f * scatter; // 0.70 … 0.42
+    // 0.58 at s=0 (still audible), 0.53 at the product default, 0.42 at s=1.
+    // Lower than the 0.70…0.42 curve so the wet bus is less of an image of the source.
+    return 0.58f - 0.16f * scatter;
+}
+
+/** Listening-bus blur of specular ER (not the 0.16 FDN inject).
+    s=0 stays mostly peaky. Product scatter (~0.30) smears ITD so
+    first-order images do not own the wet azimuth. */
+inline float erImageBlurAmount (float scatter) noexcept
+{
+    scatter = clampf (scatter, 0.0f, 1.0f);
+    return 0.42f + 0.50f * scatter; // 0.42 … 0.92
+}
+
+/** Long-line stretch vs RT60. ~1 near 2.5 s, ~1.66 at 8 s, cap 1.85.
+    Allocation is room-scale 2.40× times this cap, so a hall already on
+    the room-scale ceiling can still open lines 6–15. Loop gains use the
+    stretched length, so the knob remains T60. Short lines use
+    fdnLineStretch and stay near the handoff. */
+inline float fdnRt60Stretch (float rt60) noexcept
+{
+    const float t = clampf (rt60, 0.15f, 12.0f);
+    return clampf (1.0f + 0.120f * (t - 2.5f), 0.92f, 1.85f);
+}
+
+/** Line 0–5 stay within ~10% so onset still meets the ISM join.
+    Line 6–15 take the full stretch (mean free path, not a longer T60). */
+inline float fdnLineStretch (float rt60, int line) noexcept
+{
+    const float full = fdnRt60Stretch (rt60);
+    if (line < 6)
+        return clampf (1.0f + 0.22f * (full - 1.0f), 1.0f, 1.10f);
+    return full;
+}
+
+/** Constant output trim. 1 at ≤2.5 s, ~1.45 at 8 s. Does not change
+    the decay slope — a long T60 was decaying from a quiet intercept. */
+inline float lateTailLift (float rt60) noexcept
+{
+    const float t = clampf (rt60, 0.15f, 12.0f);
+    const float u = clampf ((t - 2.5f) / 5.5f, 0.0f, 1.0f);
+    return 1.0f + 0.45f * u;
+}
+
+/** Honest late T60 split. t60Lo = RT60 × T60 Low (1 = identity).
+    t60Hi = RT60 × T60 High, then HF damping, a mild large-room air
+    term, and ceilingColor. HF damping shortens the air band only —
+    it does not freeze that band near 1 s when RT60 is turned up. */
+inline void lateT60Bands (float rt60, float t60LoRatio, float t60HiRatio,
+                          float hfDamping, float roomMean, float ceilingColor,
+                          float& t60Lo, float& t60Hi) noexcept
+{
+    const float t60 = clampf (rt60, 0.15f, 12.0f);
+    const float loR = clampf (t60LoRatio, 0.25f, 2.25f);
+    const float hiR = clampf (t60HiRatio, 0.25f, 2.25f);
+    t60Lo = clampf (t60 * loR, 0.12f, 14.0f);
+    const float hf = clampf (hfDamping, 0.0f, 1.0f);
+    const float hfKeep = 1.0f / (1.0f + 2.6f * hf); // 0 → 1, 0.28 → ~0.58, 1 → ~0.28
+    const float room = std::max (roomMean, 1.5f);
+    const float roomDark = clampf (0.18f * std::log10 (room / 4.333f), 0.0f, 0.22f);
+    const float roomKeep = 1.0f / (1.0f + roomDark * (1.0f - 0.55f * hf));
+    const float ceilKeep = std::max (0.55f, 1.0f - clampf (ceilingColor, 0.0f, 0.12f) * 2.2f);
+    t60Hi = clampf (t60 * hiR * hfKeep * roomKeep * ceilKeep, 0.08f, 14.0f);
 }
 
 /** Fraction of last-order IS energy treated as leftover that would have

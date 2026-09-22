@@ -45,7 +45,7 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
-    /** Factory Size preset → room / positions / β / RT60, plus shoe-box (or corridor) drawing. */
+    /** Factory Size preset → room / positions / β (not RT60), plus shoe-box (or corridor) drawing. */
     void applyRoomSizePreset (int index);
     /** Fan / Wrap Size row → same float IDs plus planShape / ceilingType (both geometry-dirty). */
     void applyFanWrapPreset (int index);
@@ -63,10 +63,22 @@ private:
     void setChoiceIndex (const char* id, int index);
     void applyImmersiveRouting() noexcept;
     void processSurround (juce::AudioBuffer<float>&, int n, int nIn, int nOut);
+    void pushPeaks (float inP, float outP, float erP, float lateP) noexcept;
+
+public:
+    float peakIn() const noexcept   { return peakIn_.load (std::memory_order_relaxed); }
+    float peakOut() const noexcept  { return peakOut_.load (std::memory_order_relaxed); }
+    float peakEr() const noexcept   { return peakEr_.load (std::memory_order_relaxed); }
+    float peakLate() const noexcept { return peakLate_.load (std::memory_order_relaxed); }
+
+private:
 
     fr::ImageSourceEngine ism_;
     fr::FdnReverb fdn_;
     fr::ScatterSmear smear_;
+    fr::ErWetBlur erBlur_;
+    fr::LateChannelDiffuser lateDiff_;
+    fr::BedLateDiffuser bedDiff_;
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> dryWetSm_;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mixSm_;
@@ -91,6 +103,7 @@ private:
     bool hoaMimo_ = false;
     fr::ImmersiveLayout immersiveKind_ { fr::ImmersiveLayout::stereo };
 
+    std::atomic<float> peakIn_ { 0.0f }, peakOut_ { 0.0f }, peakEr_ { 0.0f }, peakLate_ { 0.0f };
     std::atomic<bool> geometryDirty_ { true };
     std::atomic<bool> lateDirty_ { true };
     double sampleRate_ = 48000.0;

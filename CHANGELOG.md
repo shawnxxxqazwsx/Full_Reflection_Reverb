@@ -1,5 +1,82 @@
 # Changelog
 
+## 1.2.10 — Round 5 closeout: bed late path matches processSurround
+
+Stereo `process()` is still the stereo entry. Needs a Mac A/B. **Listening is not claimed fixed.** No new DSP feature. P2 allocation and the Round 3 / Round 4 allpasses are unchanged.
+
+- `bedLateDiffuserOnBus` is the same predicate `processSurround` uses: speaker beds only (`nOut > 2` and not HOA/FOA). Stereo stays on `LateChannelDiffuser`. LFE is still the caller's bypass index.
+- Offline coverage now runs the 9.1.6 tank and the bed diffuser in 480-sample blocks, the way the processor does, and checks that path against the one-shot diffuser. `IsmSanityCheck` prints the block correlation, the LFE delta, and the one-shot match.
+
+## 1.2.9 — Optional polish, not a review round
+
+Kept. Not Round 3, not Round 6. Round 3 remains 1.2.7.
+
+Stereo `process()` is still the stereo entry. Needs a Mac A/B. Not a listening-fixed claim. Allocation and the 96 kHz hall stretch from 1.2.5 stay (line 15 still 18946→31450, ×1.660). Size still does not write RT60. The four-hero corner console is unchanged.
+
+- **Order-1 push** `0.66+0.24·s` → `0.78+0.14·s`. At scatter 0.30 a wall tap was still about 0.79, under the 0.93 cap. `s=0` is still the old specular path. Power-complementary split is unchanged.
+- **Stereo late diffuser mix** 0.58 → 0.60. Mix 0.63 landed at correlation 0.202, on the 0.20 floor. Side decode (`kSideW`) is not wider.
+- Offline `IsmSanityCheck` (not a listening claim): order-1 specular energy at default scatter is **0.139×** s=0 (was 0.209). ER blur correlation stays **0.292**. Late L/R diffuser correlation **0.264** (was 0.309). FDN late correlation stays **0.571**, modulated **0.528**. Handoff EDC step stays **0.369 dB**. Large-room RT60 8 s gap fraction stays **0.000**. Late energy 1.0–1.4 s at RT60 8 vs 3.2 stays **55.69×**.
+
+## 1.2.8 — Speaker-bed late is not one overhead image
+
+Stereo `process()` is still the stereo entry. HOA / FOA are unchanged. Needs a Mac A/B.
+
+- **9.1.6 front heights were the locked pair.** On a 48 kHz impulse (RT60 2.4 s, Late Width 1, no modulation) the tail from 50–300 ms had Tfl/Tfr correlation **0.429**, while L/R was **0.031**. The decode adds the same long lines to both heights, and the tank lines are already mixed, so splitting those weights barely moved the number (0.429 → 0.377).
+- **Bed late output** now runs one unitary Schroeder allpass per speaker (`BedLateDiffuser`, g = 0.52, delays about 3–12 ms, different per slot). LFE is copied. `|H|=1`. Atmos, ITU, and Auro share it. Ambisonic buses do not. Stereo keeps `LateChannelDiffuser` and does not take this path.
+- Offline `IsmSanityCheck` (not a listening claim): Tfl/Tfr |corr| **0.429 → 0.117**, Tfl energy ratio 0.989, LFE sample delta 0. L/R stays 0.031 → 0.027. Auro HL/HR **0.305 → 0.090**, HL energy 0.994, LFE delta 0. Stereo contracts from 1.2.7 are unchanged (FDN corr 0.571, EDC step 0.369 dB).
+
+## 1.2.7 — Less order-1 image, denser long-line tail
+
+README parameter table now matches `DspCommon.h`: RT60 **3.20 s**, Early/Late **0.70**, Scatter **0.30**, Late Width **1.20**, Dry/Wet **38%**. Size rows stay suggestions and still do not write `rt60`. Shipped editor text is the knobs console, not Plan.
+
+Stereo `process()` is still the stereo entry. Needs a Mac A/B. UI from 1.2.6 is unchanged.
+
+- **Order-1 images lose more energy to the diffuse bus** when scatter &gt; 0 (`ImageSourceEngine`, push `0.66+0.24·s`, still capped at 0.93, still identity at s=0). Wet ER gain is `0.58−0.16·s` (0.53 at the default 0.30, was 0.62). Listening ER blur mix is higher (`0.42+0.50·s`) with slightly lower allpass g, so the centred-burst correlation falls instead of riding the common −g·x term. The stereo late diffuser mix is 0.58.
+- **Lines 6–15 pass a unitary Schroeder allpass** (about 1.3–4.6 ms, `|H|=1`) after the absorber and before the Hadamard, in stereo, speaker-bed, and HOA. Loop gain is unchanged, so the knob is still T60. Lines 0–5 stay bare so the 18–28 ms join does not move. This is the density fix once RT60 stretch has opened those lines.
+- FDN Mid/Side decode is untouched (`kSideW` / `inMix_` stay). A wider Side was already on the correlation floor.
+- Offline `IsmSanityCheck` (not a listening claim): order-1 specular energy at default scatter is 0.209× the s=0 field (was ~0.33). ER blur correlation of a centred burst is 0.292 (was ~0.53). Late L/R diffuser correlation is 0.309 (was ~0.55). FDN late correlation stays 0.571, modulated 0.528. Handoff EDC step 0.369 dB. Large-room RT60 8 s, 8 ms frames from 0.45–1.15 s: none under 0.25× the median. 96 kHz hall stretch is unchanged (line 15 ×1.66).
+
+## 1.2.6 — Four-hero console (RT60 · Dry/Wet · Early/Late · Scatter)
+
+Look only. DSP is unchanged from 1.2.5. Needs a Mac A/B.
+
+- **Always visible:** large RT60 (left, gold) and Dry/Wet (right, teal), with Early/Late and Scatter directly under them. They do not move when the tab changes. Early/Late draws a gold-to-teal arc. Dry/Wet reads out in percent.
+- **Centre:** vertical sample-peak bars In / Out / ER / Late (In neutral gold, Out teal, ER gold, Late teal). Not loudness. Five tabs sit under the bridge: Master, Character, Low, Advanced, Reflections.
+- **Master** is Pre-Delay, HF Damping, Output, Modulation, and Stereo Width (`lateWidth`). There is no separate late-level parameter, so none was added.
+- **Character** is Width (`roomWidth`, metres), Height, Ceiling Focus, Ceiling Aim, plus Shape / Size / Ceiling. Size still does not write RT60.
+- **Low** is T60 Low and T60 High only.
+- **Advanced** is ISM Order, Depth, FDN Inject, Randomize ISM, Binaural Monitor, and source / listener XYZ.
+- **Reflections** is Wall Beta, Air Absorption, the six face trims, and face materials.
+- Flat silk-screen, STRICT tokens (`#121820`, `#1c222a`, `#242a32`, gold `#c8a874`, teal `#78a8a4`). No Plan canvas. Mix stays a rotary.
+
+## 1.2.5 — Large-room RT60 stretch is not clipped
+
+Stereo `process()` is still the stereo entry. Needs a Mac A/B. Heroes stay the four rotaries (no Plan). The corner console — RT60 over Early/Late, Dry/Wet over Scatter — is 1.2.6.
+
+- **Room scale and RT60 stretch no longer share one 2.40× buffer.** `length_[]` still caps at 2.40× for a large hall. Lines 6–15 then multiply by `fdnLineStretch` (~1.66 at 8 s, cap 1.85) into a buffer allocated at 2.40×1.85. Lines 0–5 stay within 10%, so the 18–28 ms join is unchanged. Gains use the stretched integer length. `totalDelaySeconds()` still reports room scale only (material tilt does not retune it).
+
+## 1.2.4 — Longer late gaps, Side smear, four hero knobs
+
+Still knobs-only. Stereo `process()` is still the stereo entry. Needs a Mac A/B. Offline numbers are in `IsmSanityCheck`.
+
+- **Long FDN lines open with RT60** (`fdnLineStretch`). Lines 6–15 go to ~1.66× at 8 s (cap 1.85). Lines 0–5 stay within 10% so the 18–28 ms join does not hole. Gains follow the integer length, so the knob is still T60.
+- **Tail level rises with RT60** (`lateTailLift`, 1 at 2.5 s, ~1.45 at 8 s). The slope is unchanged. A long T60 was decaying from a quiet intercept.
+- **Late L/R allpasses** on the stereo listening bus only (different lengths, mix 0.48). A centred tank no longer stays a point image. Surround / HOA do not get it. Decode Side weight 0.142 → 0.168. Mono inject difference 0.34 → 0.46. Σ b² stays 16.
+- **ER blur** adds a third, longer L/R allpass. Amount 0.26 + 0.66·scatter.
+- **Editor (this version):** four rotary heroes left to right — RT60, Early/Late, Scatter, Dry/Wet. The shipped console is **1.2.6**: RT60 over Early/Late on the left, Dry/Wet over Scatter on the right, vertical In/Out/ER/Late peaks in the centre. Tabs stay Master, Character, Low, Advanced, Reflections. No Plan. Room Width is metres; Late Width is the stereo Side knob. Size does not write RT60. Colours: bg `#121820`, gold `#c8a874`, teal `#78a8a4`.
+
+## 1.2.3 — Late length, less ER lock, Size no longer writes RT60
+
+Stereo `process()` is still the stereo entry (not the HOA tank). No Scheme L, no convolution, no Plan canvas. Needs a Mac A/B before anyone calls the listening complaints fixed. Offline checks below are what this tree actually measured.
+
+- **Air-band T60 tracks RT60.** The old in-loop one-pole (`0.80 × HF`) added a delay-length-dependent loss that held the top end near ~1 s even at RT60 = 8. Loop gain is now a complementary split around 4 kHz: body = `RT60 × T60 Low`, air = `RT60 × T60 High × HF damping` (plus a mild large-room / ceilingColor darkening). `T60 High` above 1 does something; it used to clamp to zero extra. `T60 Low` multiplies RT60 directly (the old `0.55 + 0.45×ratio` map was quieter than the label).
+- **Late gaps open a little with RT60** (`fdnRt60Stretch`, ~1 at 2.5 s, ~1.26 at 8 s), rounded to whole samples. Gains use that length, so the knob stays T60. A fractional Lagrange read inside the feedback loop was lossy and is not used for the steady delay. Onset subtracts the same stretched line, so the join does not open a hole. No tank clear. A hard RT60 jump can tick once. At this version a hall already on the 2.40× room-scale cap could not stretch further. **1.2.5** allocates 2.40×1.85 and applies `fdnLineStretch` on top of that cap (96 kHz line 15: 18946→31450, ×1.66 at RT60 8 s). Short lines stay within 10% so the handoff does not move out of the join.
+- **Mono FDN inject is no longer all-ones.** Same drive energy (`Σ b² = 16`), with a zero-mean side component so the first late pass is less of a Mid blob. Stereo Pearson contract is unchanged (Mid > 2× Side, correlation in range).
+- **First-order ER:** when `scatter > 0`, more of that energy moves onto the diffuse bus (still power-complementary). `scatter = 0` is the old specular path. Listening ER (after the 0.16 inject is summed) runs a short L/R allpass blur; the inject itself is not blurred.
+- **FDN input scale** `0.50 → 0.56 × handoffGain` so the tail is not buried once ER precedence drops. `kEarlyFdnInject` stays 0.16.
+- **Size / Fan-Wrap no longer write `rt60`.** The table value is a suggestion (editor: "Suggests RT60 x.xx s — not applied"). Geometry, positions, and Wall Beta still apply. This was wiping listening-test RT60.
+- Knobs-only layout: Dry/Wet, Early/Late, Output, RT60, Scatter, Late Width, HF, Modulation, Pre-Delay sit on one rotary row. Advanced face β / T60 / inject / air are rotaries, not faders. IDs unchanged.
+
 ## 1.2.2 — Listening mix / spaciousness (knobs-only)
 
 Product defaults only (saved sessions / Size rows keep their stored values). Stereo `process()` contract unchanged. No Scheme L / architecture swap / convolution.
