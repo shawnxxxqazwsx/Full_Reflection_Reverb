@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.11 — Knobs console polish (UI only)
+
+UI only. No DSP file, parameter ID, range, default or APVTS layout changed; stereo and immersive paths untouched. Size still does not write RT60.
+
+- **Top row locked:** RT60 · Early/Late · meter bridge · Scatter · Dry/Wet. RT60 and Dry/Wet are 152 px, Early/Late and Scatter 132 px (1.15×); page knobs are 76 px (primary) or 44 px (compact). Early/Late draws the gold/teal split at the pointer and reads `E 30 · 70 L`.
+- **Knob family:** flat face, ±135° value ring with a same-hue dark track, thin light pointer, ticks on heroes only. Every knob has a fixed readout cell with units (`s`, `ms`, `%`, `dB`, `m`, `×`, `/m`). Vertical drag, Shift (or Ctrl/Cmd) fine-drag at 1/5 speed, mouse wheel, double-click resets to the APVTS default, hover brightens the track, keyboard focus ring, accessibility title and value.
+- **Meter bridge:** IN / OUT / ER / LATE, -60…+6 dBFS in 2 dB segments, instant attack, 35 dB/s release, 1.5 s peak hold, numeric hold readout, idle segments visible at silence. Reads the processor's existing lock-free peaks from a 30 Hz editor timer; no processor change. Shows `BYPASSED` while bypassed.
+- **Tabs:** Master, Character, Low, Advanced, Reflections. Selected tab has a gold frame and underline plus bold text. Each page has one honest note line (no Late level exists; Low has no bass EQ; Size never writes RT60).
+- **Footer help strip:** hovered (or focused) control name, value with unit, and one sentence.
+- **Scaling:** 1100×640 design size in fixed steps 75 / 100 / 125 / 150 % (header `UI` button). One transform scales geometry and fonts.
+- **Palette:** all colours in `Source/UiTokens.h`; derived colours are brightness shades or tints of a token. No alpha blends across hues.
+- **Honesty:** `binauralMonitor` is not read by the processor, so its toggle is labelled `Binaural (unused)`. Fixed `Â·` mojibake in the header subtitle and `★` in Size names.
+- The archived Plan / Elevation editor moved to `PlanEditor.*` and still builds with `-DFRR_LISTENING_DEBUG_UI=OFF`.
+- New optional `FrrUiSnapshot` tool (`-DFRR_BUILD_UI_SNAPSHOT=ON`) renders the editor to PNG and self-tests the knob interactions. Screenshots in `docs/ui/`.
+
 ## 1.2.10 — Round 5 closeout: bed late path matches processSurround
 
 Stereo `process()` is still the stereo entry. Needs a Mac A/B. **Listening is not claimed fixed.** No new DSP feature. P2 allocation and the Round 3 / Round 4 allpasses are unchanged.
