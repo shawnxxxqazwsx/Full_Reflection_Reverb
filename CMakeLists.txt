@@ -5,7 +5,7 @@ if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
 endif()
 
-project(FullReflectionReverb VERSION 1.2.10 LANGUAGES C CXX)
+project(FullReflectionReverb VERSION 1.2.11 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,6 +16,7 @@ option(FULLREFLECTION_BUILD_TESTS "Build console ISM/FDN sanity checks" ON)
 option(FULLREFLECTION_BUILD_PLUGIN "Fetch JUCE and build VST3/AU/Standalone" ON)
 option(FRR_LISTENING_DEBUG_UI "Knobs-only listening editor (Plan stays compiled; OFF restores v7e Plan)" ON)
 option(FRR_DEV_DEBUG_UI "Hidden dev page (image counts / EDC / Focus metadata); ship OFF" OFF)
+option(FRR_BUILD_UI_SNAPSHOT "Headless editor PNG snapshot tool (docs/ui), needs JUCE" OFF)
 
 set(FR_DSP_SOURCES
     Source/ImageSourceEngine.cpp
@@ -80,16 +81,25 @@ if(FULLREFLECTION_BUILD_PLUGIN)
         MICROPHONE_PERMISSION_ENABLED FALSE
     )
 
+    set(FR_PLUGIN_SOURCES
+        Source/PluginProcessor.cpp
+        Source/PluginEditor.cpp
+        Source/PlanEditor.cpp
+        Source/ConsoleLook.cpp
+        Source/ConsoleKnob.cpp
+        Source/MeterBridge.cpp
+        Source/RoomPlanComponent.cpp
+        Source/ElevationComponent.cpp
+        Source/RoomPlanPanel.cpp
+        ${FR_DSP_SOURCES}
+    )
+
     target_sources(FullReflectionReverb
         PRIVATE
-            Source/PluginProcessor.cpp
-            Source/PluginEditor.cpp
-            Source/RoomPlanComponent.cpp
-            Source/ElevationComponent.cpp
-            Source/RoomPlanPanel.cpp
-            ${FR_DSP_SOURCES}
+            ${FR_PLUGIN_SOURCES}
             Source/PluginProcessor.h
             Source/PluginEditor.h
+            Source/PlanEditor.h
             Source/Parameters.h
             Source/RoomSizePresets.h
             Source/FanWrapPresets.h
@@ -108,6 +118,10 @@ if(FULLREFLECTION_BUILD_PLUGIN)
             Source/ScatterSmear.h
             Source/UiMode.h
             Source/UiCatalog.h
+            Source/UiTokens.h
+            Source/ConsoleLook.h
+            Source/ConsoleKnob.h
+            Source/MeterBridge.h
     )
 
     target_include_directories(FullReflectionReverb PRIVATE Source)
@@ -130,4 +144,25 @@ if(FULLREFLECTION_BUILD_PLUGIN)
             juce::juce_recommended_config_flags
             juce::juce_recommended_lto_flags
     )
+
+    # Headless editor → PNG (docs/ui screenshots). Run under Xvfb on Linux.
+    if(FRR_BUILD_UI_SNAPSHOT)
+        juce_add_console_app(FrrUiSnapshot PRODUCT_NAME "FrrUiSnapshot")
+        target_sources(FrrUiSnapshot PRIVATE Tools/UiSnapshot.cpp ${FR_PLUGIN_SOURCES})
+        target_include_directories(FrrUiSnapshot PRIVATE Source)
+        target_compile_definitions(FrrUiSnapshot
+            PRIVATE
+                JUCE_WEB_BROWSER=0
+                JUCE_USE_CURL=0
+                JUCE_MODAL_LOOPS_PERMITTED=1
+                FRR_LISTENING_DEBUG_UI=$<BOOL:${FRR_LISTENING_DEBUG_UI}>
+                FRR_DEV_DEBUG_UI=$<BOOL:${FRR_DEV_DEBUG_UI}>
+        )
+        target_link_libraries(FrrUiSnapshot
+            PRIVATE
+                juce::juce_audio_utils
+                juce::juce_dsp
+                juce::juce_recommended_config_flags
+        )
+    endif()
 endif()

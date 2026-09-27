@@ -1,5 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "PlanEditor.h"
+#include "UiMode.h"
 #include "FanWrapPresets.h"
 #include "Materials.h"
 #include "PlanGeometry.h"
@@ -914,7 +916,10 @@ void FullReflectionReverbProcessor::setStateInformation (const void* data, int s
 
 juce::AudioProcessorEditor* FullReflectionReverbProcessor::createEditor()
 {
-    return new FullReflectionReverbEditor (*this);
+    if constexpr (fr::kProductPlanUi)
+        return new PlanEditor (*this);
+    else
+        return new FullReflectionReverbEditor (*this);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

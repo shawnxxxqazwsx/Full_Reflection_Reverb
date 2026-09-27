@@ -1,9 +1,17 @@
 #pragma once
 
+#include "ConsoleKnob.h"
+#include "ConsoleLook.h"
+#include "MeterBridge.h"
 #include "PluginProcessor.h"
-#include "RoomPlanPanel.h"
-#include "UiMode.h"
 
+#include <functional>
+#include <vector>
+
+/** Knobs-only console (FRR_LISTENING_DEBUG_UI ON). Top row, left to right:
+    RT60 · Early/Late · meter bridge · Scatter · Dry/Wet. Five tabs below.
+    Laid out once at 1100 × 640 design units; the whole console is scaled by
+    a single transform in fixed steps (75 / 100 / 125 / 150 %). */
 class FullReflectionReverbEditor final : public juce::AudioProcessorEditor,
                                          private juce::Timer
 {
@@ -11,98 +19,132 @@ public:
     explicit FullReflectionReverbEditor (FullReflectionReverbProcessor&);
     ~FullReflectionReverbEditor() override;
 
-    void paint (juce::Graphics&) override;
     void resized() override;
-    void timerCallback() override;
+
+    void setUiScalePercent (int percent);
+    int getUiScalePercent() const noexcept { return scalePercent_; }
+
+    void showTab (int index);
 
 private:
-    class Look : public juce::LookAndFeel_V4
+    using Knob = fr::ui::ConsoleKnob;
+    using Tier = fr::ui::Tier;
+    using Accent = fr::ui::Accent;
+
+    struct Console final : juce::Component
     {
-    public:
-        Look();
-        void drawRotarySlider (juce::Graphics&, int, int, int, int,
-                               float, float, float, juce::Slider&) override;
-        void drawLinearSlider (juce::Graphics&, int, int, int, int,
-                               float, float, float, juce::Slider::SliderStyle, juce::Slider&) override;
-        void drawToggleButton (juce::Graphics&, juce::ToggleButton&,
-                               bool, bool) override;
-        void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&,
-                                   bool highlighted, bool down) override;
-        juce::Font getTextButtonFont (juce::TextButton&, int) override;
-        juce::Font getLabelFont (juce::Label&) override;
-        juce::Label* createSliderTextBox (juce::Slider&) override;
+        explicit Console (FullReflectionReverbEditor& e) : owner (e) {}
+        void paint (juce::Graphics& g) override { owner.paintConsole (g); }
+        FullReflectionReverbEditor& owner;
     };
 
-    struct Knob
+    struct Page final : juce::Component
     {
-        juce::Slider slider;
-        juce::Label  title;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attach;
-
-        void setup (FullReflectionReverbProcessor& proc, const juce::String& id,
-                    const juce::String& name, Look& lf, int decimals = 2);
+        std::function<void (juce::Graphics&)> painter;
+        void paint (juce::Graphics& g) override { if (painter) painter (g); }
     };
 
-    struct Meter
+    struct Help
     {
-        juce::Slider slider;
-        juce::Label  title;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attach;
-
-        void setup (FullReflectionReverbProcessor& proc, const juce::String& id,
-                    const juce::String& name, Look& lf, int decimals = 2);
+        juce::Component* target;
+        juce::String name;
+        juce::String sentence;
+        std::function<juce::String()> value;
+        juce::Colour colour;
     };
+
+    void timerCallback() override;
+    void paintConsole (juce::Graphics&);
+    void paintFooter (juce::Graphics&, juce::Rectangle<int>);
+
+    void setupHeader();
+    void setupHeroes();
+    void setupPages();
+    void setupKnob (Knob&, Page&, const char* id, Knob::Readout, const juce::String& help);
+    void setupCombo (juce::ComboBox&, Page&, const char* id, const juce::StringArray& items,
+                     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>&);
+    void setupToggle (juce::ToggleButton&, juce::Component& parent, const char* id,
+                      std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>&);
+    void addHelp (juce::Component&, const juce::String& name, const juce::String& sentence,
+                  std::function<juce::String()> value, juce::Colour);
+    const Help* helpFor (juce::Component*) const;
+
+    void layoutConsole();
+    void layoutPages();
+    void applySizeMenu (int comboId);
+    juce::String sizeHint() const;
+    void showScaleMenu();
 
     FullReflectionReverbProcessor& proc_;
-    Look look_;
+    fr::ui::ConsoleLook look_;
+    Console console_ { *this };
 
-    Knob order_, beta_, scatter_, focus_, aim_;
-    Knob roomW_, roomD_, roomH_;
-    Knob srcX_, srcY_, srcZKnob_;
-    Knob lisX_, lisY_, lisZKnob_;
-    Knob preDelay_, hfDamp_, outGain_;
-    Knob dryWet_, rt60_, mix_, lateWidth_, modulation_;
-    Meter srcZ_, lisZ_;
+    // Top row heroes (always visible).
+    Knob rt60_      { "RT60",       Tier::hero,      Accent::teal };
+    Knob earlyLate_ { "Early/Late", Tier::heroSmall, Accent::split };
+    Knob scatter_   { "Scatter",    Tier::heroSmall, Accent::gold };
+    Knob dryWet_    { "Dry/Wet",    Tier::hero,      Accent::teal };
+    fr::ui::MeterBridge meters_;
 
-    // v7e Plan / Elevation always constructed so the path stays compiled.
-    // Ship (FRR_LISTENING_DEBUG_UI ON): hidden. OFF restores the canvas.
-    // DSP does not read this flag — UI show/hide cannot change a render checksum.
-    RoomPlanPanel planPanel_;
-    juce::ComboBox shapeBox_, sizeBox_, ceilBox_;
-    juce::Label shapeLab_, sizeLab_, ceilLab_;
-    juce::TooltipWindow tips_ { this, 450 };
-
-    juce::ToggleButton randomize_ { "Randomize ISM" };
-    juce::ToggleButton bypass_ { "Bypass" };
+    Page pages_[5];
     juce::TextButton tabs_[5];
     int tab_ = 0;
-    float meterIn_ = 0.0f, meterOut_ = 0.0f, meterEr_ = 0.0f, meterLate_ = 0.0f;
 
-    juce::ToggleButton advanced_ { "Advanced / Materials" };
-    juce::ToggleButton binaural_ { "Binaural Monitor" };
-    juce::Label sizeHint_;
-    Knob wallL_, wallR_, wallF_, wallB_, wallFl_, wallC_;
-    Knob t60Lo_, t60Hi_, fdnInject_, air_;
+    // Master
+    Knob preDelay_    { "Pre-Delay",    Tier::primary, Accent::teal };
+    Knob hfDamp_      { "HF Damping",   Tier::primary, Accent::teal };
+    Knob output_      { "Output",       Tier::primary, Accent::teal };
+    Knob modulation_  { "Modulation",   Tier::primary, Accent::teal };
+    Knob stereoWidth_ { "Stereo Width", Tier::primary, Accent::teal };
+
+    // Character
+    Knob roomW_ { "Width",         Tier::primary, Accent::gold };
+    Knob roomH_ { "Height",        Tier::primary, Accent::gold };
+    Knob focus_ { "Ceiling Focus", Tier::primary, Accent::gold };
+    Knob aim_   { "Ceiling Aim",   Tier::primary, Accent::gold };
+    juce::ComboBox sizeBox_, shapeBox_, ceilBox_;
+    int sizeChoice_ = 0;
+
+    // Low
+    Knob t60Lo_ { "T60 Low",  Tier::primary, Accent::teal };
+    Knob t60Hi_ { "T60 High", Tier::primary, Accent::teal };
+
+    // Advanced
+    Knob order_  { "ISM Order",  Tier::compact, Accent::gold };
+    Knob roomD_  { "Depth",      Tier::compact, Accent::gold };
+    Knob inject_ { "FDN Inject", Tier::compact, Accent::teal };
+    Knob srcX_ { "Src X", Tier::compact, Accent::gold };
+    Knob srcY_ { "Src Y", Tier::compact, Accent::gold };
+    Knob srcZ_ { "Src Z", Tier::compact, Accent::gold };
+    Knob lisX_ { "Lis X", Tier::compact, Accent::gold };
+    Knob lisY_ { "Lis Y", Tier::compact, Accent::gold };
+    Knob lisZ_ { "Lis Z", Tier::compact, Accent::gold };
+    juce::ToggleButton randomize_ { "Randomize ISM" };
+    juce::ToggleButton binaural_  { "Binaural (unused)" };
+
+    // Reflections
+    Knob wallBeta_ { "Wall Beta",      Tier::compact, Accent::gold };
+    Knob air_      { "Air Absorption", Tier::compact, Accent::gold };
+    Knob wallL_  { "Left",    Tier::compact, Accent::gold };
+    Knob wallR_  { "Right",   Tier::compact, Accent::gold };
+    Knob wallF_  { "Front",   Tier::compact, Accent::gold };
+    Knob wallB_  { "Back",    Tier::compact, Accent::gold };
+    Knob wallFl_ { "Floor",   Tier::compact, Accent::gold };
+    Knob wallC_  { "Ceiling", Tier::compact, Accent::gold };
     juce::ComboBox matL_, matR_, matF_, matB_, matFl_, matC_;
-    juce::Label matLLab_, matRLab_, matFLab_, matBLab_, matFlLab_, matCLab_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> randomizeAt_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAt_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> binauralAt_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAt_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> ceilAt_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> matLAt_, matRAt_,
-        matFAt_, matBAt_, matFlAt_, matCAt_;
 
-    void setupSizeMenu();
-    void applySizeMenu (int comboId);
-    void updateSizeHint (int comboId);
-    void setupAdvanced();
-    void applyAdvancedVisibility();
-    void layoutAdvanced();
-    void showTab (int index);
-    void layoutListening();
-    void paintMeter (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& name,
-                     float peak, juce::Colour fill) const;
+    juce::TextButton scaleBtn_;
+    juce::ToggleButton bypass_ { "Bypass" };
+
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> randomizeAt_, binauralAt_, bypassAt_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAt_, ceilAt_,
+        matLAt_, matRAt_, matFAt_, matBAt_, matFlAt_, matCAt_;
+
+    std::vector<Help> help_;
+    const Help* shownHelp_ = nullptr;
+    juce::String shownFooter_;
+    int scalePercent_ = fr::ui::kDefaultScale;
+    double lastTickMs_ = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FullReflectionReverbEditor)
 };
