@@ -11,9 +11,11 @@
 #include <juce_events/juce_events.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <thread>
 #include <vector>
 
 namespace
@@ -193,6 +195,47 @@ int main()
         expectTrue (std::abs (mean) < 5.0e-3, "an 8 Hz loop blocker kills a DC drive");
     }
 
+    // L/R correlation on the same FDN impulse IsmSanityCheck uses.
+    // Unmodulated ~0.570, modulated (0.22) ~0.512, both above 0.50.
+    {
+        auto pearson = [] (float modulation) -> double
+        {
+            fr::FdnReverb fdn;
+            fr::FdnConfig sc;
+            sc.sampleRate = 48000.0f;
+            sc.rt60 = 2.5f;
+            sc.hfDamping = 0.35f;
+            sc.predelaySeconds = 0.0f;
+            sc.handoffSeconds = 0.0f;
+            sc.handoffGain = 0.5f;
+            sc.roomMean = 4.333f;
+            sc.modulation = modulation;
+            sc.lateWidth = 1.0f;
+            fdn.prepare (48000.0);
+            fdn.setConfig (sc);
+            constexpr int kNs = 24000;
+            std::vector<float> xin ((size_t) kNs, 0.0f), lch ((size_t) kNs), rch ((size_t) kNs);
+            xin[0] = 1.0f;
+            fdn.process (xin.data(), lch.data(), rch.data(), kNs);
+            double eL = 0.0, eR = 0.0, eLR = 0.0;
+            for (int i = 3000; i < kNs; ++i)
+            {
+                const double L = (double) lch[(size_t) i];
+                const double R = (double) rch[(size_t) i];
+                eL += L * L;
+                eR += R * R;
+                eLR += L * R;
+            }
+            return eLR / std::sqrt (std::max (1.0e-30, eL * eR));
+        };
+        const double unmod = pearson (0.0f);
+        const double mod = pearson (0.22f);
+        std::printf ("  corr  unmodulated %.3f  modulated %.3f  floor 0.50\n", unmod, mod);
+        expectTrue (unmod > 0.50 && mod > 0.50, "L/R correlation stays above 0.50");
+        expectTrue (std::abs (unmod - 0.570) < 0.015, "unmodulated L/R correlation is 0.570");
+        expectTrue (std::abs (mod - 0.512) < 0.015, "modulated L/R correlation is 0.512");
+    }
+
     // 2. H1 ISM crossfade when the source moves.
     {
         constexpr int n = 48000;
@@ -351,6 +394,115 @@ int main()
         expectTrue (z > 0 && d8 > z && d50 > d8, "ER onset moves later as Pre-Delay rises");
         expectTrue (ms8 > 5.0 && ms8 < 12.0, "default 8 ms Pre-Delay also delays the ER path");
         expectTrue (ms50 > 45.0 && ms50 < 56.0, "50 ms Pre-Delay shifts the ER onset by about 50 ms");
+
+        // Retarget mid-fade: 0 → 80 ms, then 5 ms at 8 ms into the 20 ms fade.
+        // The impulse is placed after the restarted fade has settled. If the
+        // second target were ignored until the first fade ended, the onset
+        // would still be tens of milliseconds late.
+        // Change points sit on the 128-sample block grid. A sample index
+        // that is not a block start never reaches setParam.
+        constexpr int kPrime = 2048;
+        constexpr int kToward = 384;
+        constexpr int kSettle = 1536;
+        constexpr int kAt = kPrime + kToward + kSettle;
+        constexpr int kTot = kAt + 8000;
+        auto impulseOnset = [] (bool retarget) -> int
+        {
+            auto q = std::make_unique<FullReflectionReverbProcessor>();
+            setParam (*q, IDs::preDelay, 0.0f);
+            setParam (*q, IDs::earlyLateMix, 0.0f);
+            setParam (*q, IDs::dryWet, 1.0f);
+            setParam (*q, IDs::modulation, 0.0f);
+            setParam (*q, IDs::randomizeIsm, 0.0f);
+            setParam (*q, IDs::outputGain, 0.0f);
+            q->prepareToPlay (48000.0, 128);
+            juce::AudioBuffer<float> b (2, kTot);
+            b.clear();
+            b.setSample (0, kAt, 1.0f);
+            b.setSample (1, kAt, 1.0f);
+            juce::MidiBuffer midi;
+            int done = 0;
+            while (done < kTot)
+            {
+                if (done == kPrime)
+                    setParam (*q, IDs::preDelay, 80.0f);
+                if (retarget && done == kPrime + kToward)
+                    setParam (*q, IDs::preDelay, 5.0f);
+                const int m = std::min (128, kTot - done);
+                juce::AudioBuffer<float> chunk (2, m);
+                for (int c = 0; c < 2; ++c)
+                    chunk.copyFrom (c, 0, b, c, done, m);
+                q->processBlock (chunk, midi);
+                for (int c = 0; c < 2; ++c)
+                    b.copyFrom (c, done, chunk, c, 0, m);
+                done += m;
+            }
+            return firstAbove (b.getReadPointer (0), kTot, kAt, 1.0e-4f);
+        };
+        auto held = std::make_unique<FullReflectionReverbProcessor>();
+        setParam (*held, IDs::preDelay, 5.0f);
+        setParam (*held, IDs::earlyLateMix, 0.0f);
+        setParam (*held, IDs::dryWet, 1.0f);
+        setParam (*held, IDs::modulation, 0.0f);
+        setParam (*held, IDs::randomizeIsm, 0.0f);
+        setParam (*held, IDs::outputGain, 0.0f);
+        held->prepareToPlay (48000.0, 128);
+        juce::AudioBuffer<float> heldBuf (2, kTot);
+        heldBuf.clear();
+        heldBuf.setSample (0, kAt, 1.0f);
+        heldBuf.setSample (1, kAt, 1.0f);
+        renderInto (*held, heldBuf, 128);
+        const int onsetHeld = firstAbove (heldBuf.getReadPointer (0), kTot, kAt, 1.0e-4f);
+        const int onsetMove = impulseOnset (true);
+        std::printf ("  predelay retarget onset %d  held-5 ms onset %d\n", onsetMove, onsetHeld);
+        expectTrue (onsetMove > 0 && onsetHeld > 0
+                    && std::abs (onsetMove - onsetHeld) < 16,
+                    "a mid-fade Pre-Delay change settles on the new delay");
+
+        // 1 kHz is an integer number of cycles in 80 ms, so a restart that
+        // jumps to one delay (the old destination, or the energy-weighted
+        // single tap) steps. Freezing the blend that is already playing does not.
+        auto sine = std::make_unique<FullReflectionReverbProcessor>();
+        setParam (*sine, IDs::preDelay, 0.0f);
+        setParam (*sine, IDs::earlyLateMix, 0.0f);
+        setParam (*sine, IDs::dryWet, 1.0f);
+        setParam (*sine, IDs::modulation, 0.0f);
+        setParam (*sine, IDs::randomizeIsm, 0.0f);
+        setParam (*sine, IDs::outputGain, 0.0f);
+        sine->prepareToPlay (48000.0, 128);
+        constexpr int kSine = 6000;
+        constexpr int kTo80 = 2048;
+        constexpr int kTo10 = 2048 + 384;
+        juce::AudioBuffer<float> sb (2, kSine);
+        for (int i = 0; i < kSine; ++i)
+        {
+            const float s = 0.35f * std::sin (2.0f * 3.14159265f * 1000.0f * (float) i / 48000.0f);
+            sb.setSample (0, i, s);
+            sb.setSample (1, i, s);
+        }
+        juce::MidiBuffer sineMidi;
+        int sineDone = 0;
+        while (sineDone < kSine)
+        {
+            if (sineDone == kTo80)
+                setParam (*sine, IDs::preDelay, 80.0f);
+            if (sineDone == kTo10)
+                setParam (*sine, IDs::preDelay, 10.0f);
+            const int m = std::min (128, kSine - sineDone);
+            juce::AudioBuffer<float> chunk (2, m);
+            for (int c = 0; c < 2; ++c)
+                chunk.copyFrom (c, 0, sb, c, sineDone, m);
+            sine->processBlock (chunk, sineMidi);
+            for (int c = 0; c < 2; ++c)
+                sb.copyFrom (c, sineDone, chunk, c, 0, m);
+            sineDone += m;
+        }
+        const float during = maxAdjacent (sb, 2200, 2400);
+        const float atRetarget = maxAdjacent (sb, kTo10 - 2, kTo10 + 256);
+        std::printf ("  predelay retarget adjacent  during-fade=%.4f  at-retarget=%.4f\n",
+                     during, atRetarget);
+        expectTrue (during > 1.0e-6f && atRetarget < during * 4.0f,
+                    "retargeting Pre-Delay mid-fade does not step");
     }
 
     // 5. H2 BFS vs truncated DFS.
@@ -443,6 +595,54 @@ int main()
         expectTrue (st.occludedDropped > 0 && nL > 0,
                     "L-shape drops occluded images (segment blocking, not a full concave ISM)");
         expectTrue (sharedHits > 0, "duplicate cardinal walls are counted on the global β");
+
+        // Two threads, one BFS table each. A shared static node array would
+        // interleave the walks and fail this equality check.
+        {
+            const float bx = 10.0f, by = 8.0f;
+            const float bsx = 2.5f, bsy = 6.0f, blx = 3.0f, bly = 5.0f;
+            auto take = [&] ()
+            {
+                std::vector<fr::planGeo::PlanImage> imgs (256);
+                const int n = fr::planGeo::collectPlanImagesBfs (fr::PlanShape::lShape, bx, by,
+                                                                 bsx, bsy, blx, bly,
+                                                                 3, imgs.data(), (int) imgs.size(),
+                                                                 4096, nullptr);
+                imgs.resize ((size_t) std::max (0, n));
+                return imgs;
+            };
+            const auto ref = take();
+            std::atomic<int> bad { 0 };
+            auto worker = [&] ()
+            {
+                for (int k = 0; k < 12; ++k)
+                {
+                    const auto got = take();
+                    if (got.size() != ref.size())
+                    {
+                        bad.fetch_add (1);
+                        continue;
+                    }
+                    for (size_t i = 0; i < got.size(); ++i)
+                    {
+                        const float dx = got[i].x - ref[i].x;
+                        const float dy = got[i].y - ref[i].y;
+                        if (dx * dx + dy * dy > 1.0e-8f || got[i].order != ref[i].order
+                            || got[i].hitsShared != ref[i].hitsShared)
+                            bad.fetch_add (1);
+                    }
+                }
+            };
+            std::thread t0 (worker), t1 (worker);
+            t0.join();
+            t1.join();
+            const auto again = take();
+            const bool mainOk = again.size() == ref.size();
+            std::printf ("  H2  concurrent BFS images=%d  mismatches=%d\n",
+                         (int) ref.size(), bad.load());
+            expectTrue (ref.size() > 4 && bad.load() == 0 && mainOk,
+                        "two threads recomputing BFS geometry match a sequential walk");
+        }
     }
 
     // 6. binauralMonitor does not move the main bus.
@@ -467,6 +667,17 @@ int main()
                 maxD = std::max (maxD, (double) std::abs (ba.getSample (c, i) - bb.getSample (c, i)));
         std::printf ("  binauralMonitor on/off max|diff|=%.3e\n", maxD);
         expectTrue (maxD == 0.0, "binauralMonitor does not change processBlock");
+        auto* bp = a->apvts.getParameter (IDs::binauralMonitor);
+        const bool notAuto = bp != nullptr && ! bp->isAutomatable();
+        const auto pname = bp != nullptr ? bp->getName (64) : juce::String();
+        std::printf ("  binauralMonitor automatable=%d  name=%s\n",
+                     bp != nullptr && bp->isAutomatable() ? 1 : 0,
+                     pname.toRawUTF8());
+        expectTrue (notAuto && pname.contains ("unused"),
+                    "binauralMonitor stays non-automatable and is named unused");
+        auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (bp);
+        expectTrue (withId != nullptr && withId->paramID == "binauralMonitor",
+                    "binauralMonitor APVTS id is unchanged");
     }
 
     // 7. HOA dry per ACN, processor T30 bands, EDC continuity, loudness print.
@@ -644,6 +855,108 @@ int main()
         }
         std::printf ("  EDC  max adjacent 10 ms jump in 20–160 ms = %.2f dB\n", maxJump);
         expectTrue (maxJump < 8.0, "processor EDC has no step across the handoff");
+    }
+
+    // Default-mix peak cell the docs quote: HOA3, RT60 8 s, true 2×2×2 m
+    // (positions clamped, wall β left at 0.98), input −8 dBFS RMS, 100% wet.
+    // Output 0 and Output +12. The +12 number is what README / CHANGELOG cite.
+    {
+        constexpr int kN = 48000 * 3;
+        constexpr float kTargetRms = 0.12589254117f;
+        constexpr float kPlus10 = 3.16227766f;
+        auto pink = [] (int n, uint32_t seed)
+        {
+            std::vector<float> x ((size_t) n);
+            double b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+            uint32_t rng = seed;
+            double e = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                rng = rng * 1664525u + 1013904223u;
+                const double w = ((int) (rng >> 9) % 20001 - 10000) / 10000.0;
+                b0 = 0.99886 * b0 + w * 0.0555179;
+                b1 = 0.99332 * b1 + w * 0.0750759;
+                b2 = 0.96900 * b2 + w * 0.1538520;
+                b3 = 0.86650 * b3 + w * 0.3104856;
+                b4 = 0.55000 * b4 + w * 0.5329522;
+                b5 = -0.7616 * b5 - w * 0.0168980;
+                const double p = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
+                b6 = w * 0.115926;
+                x[(size_t) i] = (float) p;
+                e += p * p;
+            }
+            const float g = kTargetRms / (float) std::sqrt (e / (double) n);
+            for (float& s : x)
+                s *= g;
+            return x;
+        };
+        const auto baseL = pink (kN, 1u);
+        const auto baseR = pink (kN, 2u);
+        auto peakDb = [&] (float outDb) -> double
+        {
+            auto p = std::make_unique<FullReflectionReverbProcessor>();
+            expectTrue (setLayout (*p, juce::AudioChannelSet::stereo(),
+                                   juce::AudioChannelSet::ambisonic (3)),
+                        "HOA3 peak-cell layout accepted");
+            setParam (*p, IDs::dryWet, 1.0f);
+            setParam (*p, IDs::rt60, 8.0f);
+            setParam (*p, IDs::roomWidth, 2.0f);
+            setParam (*p, IDs::roomDepth, 2.0f);
+            setParam (*p, IDs::roomHeight, 2.0f);
+            setParam (*p, IDs::outputGain, outDb);
+            p->prepareToPlay (48000.0, 256);
+            const int nOut = p->getTotalNumOutputChannels();
+            juce::AudioBuffer<float> buf (nOut, kN);
+            buf.clear();
+            int done = 0;
+            juce::MidiBuffer midi;
+            double pk = 0.0;
+            bool finite = true;
+            while (done < kN)
+            {
+                const int m = std::min (256, kN - done);
+                juce::AudioBuffer<float> chunk (nOut, m);
+                chunk.clear();
+                for (int i = 0; i < m; ++i)
+                {
+                    chunk.setSample (0, i, baseL[(size_t) (done + i)] * kPlus10);
+                    if (chunk.getNumChannels() > 1)
+                        chunk.setSample (1, i, baseR[(size_t) (done + i)] * kPlus10);
+                }
+                p->processBlock (chunk, midi);
+                for (int c = 0; c < nOut; ++c)
+                {
+                    const float* x = chunk.getReadPointer (c);
+                    for (int i = 0; i < m; ++i)
+                    {
+                        if (! std::isfinite (x[i]))
+                            finite = false;
+                        pk = std::max (pk, (double) std::abs (x[i]));
+                    }
+                }
+                done += m;
+            }
+            expectTrue (finite, "HOA3 2x2x2 peak cell is finite");
+            return 20.0 * std::log10 (std::max (pk, 1.0e-20));
+        };
+        const double out0 = peakDb (0.0f);
+        const double out12 = peakDb (12.0f);
+        std::printf ("  peak-cell HOA3 2x2x2 RT60 8 in -8  out0 %.2f dBFS  out+12 %.2f dBFS\n",
+                     out0, out12);
+        expectTrue (std::abs ((out12 - out0) - 12.0) < 0.05,
+                    "Output +12 dB is 12 dB above Output 0 on the 2x2x2 cell");
+        // Locked to this render. README and CHANGELOG quote the same pair.
+        constexpr double kDocOut0 = 8.28;
+        constexpr double kDocOut12 = 20.28;
+        char msg[160];
+        std::snprintf (msg, sizeof msg,
+                       "2x2x2 Output 0 peak %.2f dBFS matches the documented %.2f",
+                       out0, kDocOut0);
+        expectTrue (std::abs (out0 - kDocOut0) < 1.0, msg);
+        std::snprintf (msg, sizeof msg,
+                       "2x2x2 Output +12 peak %.2f dBFS matches the documented %.2f",
+                       out12, kDocOut12);
+        expectTrue (std::abs (out12 - kDocOut12) < 1.0, msg);
     }
 
     if (gFails == 0)

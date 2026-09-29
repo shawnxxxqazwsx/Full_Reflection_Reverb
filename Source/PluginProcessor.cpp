@@ -1,4 +1,6 @@
 #include "PluginProcessor.h"
+
+#include <algorithm>
 #if ! defined (FRR_DSP_BATCH1_TEST)
 #include "PluginEditor.h"
 #include "PlanEditor.h"
@@ -750,6 +752,8 @@ void FullReflectionReverbProcessor::ErPredelay::prepare (double sampleRate) noex
     write = 0;
     primed = false;
     fadeLeft = 0;
+    fromG = 1.0f;
+    auxG = 0.0f;
 }
 
 void FullReflectionReverbProcessor::ErPredelay::reset() noexcept
@@ -758,6 +762,8 @@ void FullReflectionReverbProcessor::ErPredelay::reset() noexcept
     write = 0;
     primed = false;
     fadeLeft = 0;
+    fromG = 1.0f;
+    auxG = 0.0f;
 }
 
 void FullReflectionReverbProcessor::ErPredelay::process (float** ch, int nCh, int n, float delaySec) noexcept
@@ -768,12 +774,53 @@ void FullReflectionReverbProcessor::ErPredelay::process (float** ch, int nCh, in
     if (! primed)
     {
         fromS = toS = target;
+        fromG = 1.0f;
+        auxG = 0.0f;
         primed = true;
         fadeLeft = 0;
+    }
+    else if (fadeLeft > 0 && std::abs (target - toS) > 0.5f)
+    {
+        // The fade is a blend of two reads. Restarting from only the
+        // energy-weighted delay (or from the old destination) does not
+        // match that blend, so the next sample steps. Freeze the blend
+        // that is playing now and crossfade from it to the new target.
+        const float t = 1.0f - (float) fadeLeft / (float) std::max (1, fadeLen);
+        const float gF = std::cos (t * 1.5707963f);
+        const float gT = std::sin (t * 1.5707963f);
+        const float wAux = gF * auxG;
+        const float wFrom = gF * fromG;
+        const float wTo = gT;
+        struct Tap { float d, w; };
+        Tap taps[3] = { { auxS, wAux }, { fromS, wFrom }, { toS, wTo } };
+        if (std::abs (taps[0].w) < std::abs (taps[1].w)) std::swap (taps[0], taps[1]);
+        if (std::abs (taps[1].w) < std::abs (taps[2].w)) std::swap (taps[1], taps[2]);
+        if (std::abs (taps[0].w) < std::abs (taps[1].w)) std::swap (taps[0], taps[1]);
+        if (std::abs (taps[2].w) < 1.0e-4f)
+        {
+            auxS = taps[0].d;
+            auxG = taps[0].w;
+            fromS = taps[1].d;
+            fromG = taps[1].w;
+        }
+        else
+        {
+            const float e1 = taps[1].w * taps[1].w;
+            const float e2 = taps[2].w * taps[2].w;
+            const float es = std::max (1.0e-12f, e1 + e2);
+            auxS = taps[0].d;
+            auxG = taps[0].w;
+            fromS = (taps[1].d * e1 + taps[2].d * e2) / es;
+            fromG = std::sqrt (es);
+        }
+        toS = target;
+        fadeLeft = fadeLen;
     }
     else if (fadeLeft <= 0 && std::abs (target - toS) > 0.5f)
     {
         fromS = toS;
+        fromG = 1.0f;
+        auxG = 0.0f;
         toS = target;
         fadeLeft = fadeLen;
     }
@@ -818,8 +865,18 @@ void FullReflectionReverbProcessor::ErPredelay::process (float** ch, int nCh, in
             line[write] = x;
             float y = gTo * readAt (line, d1);
             if (gFrom > 0.0f)
-                y += gFrom * readAt (line, d0);
+            {
+                y += gFrom * fromG * readAt (line, d0);
+                if (auxG != 0.0f)
+                    y += gFrom * auxG * readAt (line, auxS);
+            }
             ch[c][i] = y;
+        }
+        if (fadeLeft == 0)
+        {
+            fromS = toS;
+            fromG = 1.0f;
+            auxG = 0.0f;
         }
         write = (write + 1) & mask;
     }

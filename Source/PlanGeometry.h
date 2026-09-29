@@ -866,8 +866,13 @@ inline void collectBfs (CollectCtx& ctx) noexcept
         int hits[4] {};
         int hitsShared = 0;
     };
-    // Heap, not the audio thread. A 4096-node table is too large for the stack.
-    static Node* nodes = nullptr;
+    // Heap, not the audio thread, and one table per thread. A 4096-node
+    // table is too large for the stack. Geometry rebuild is off the audio
+    // thread, but two plug-in instances can rebuild at once: a function-local
+    // static would be shared and the two walks would overwrite each other's
+    // nodes. collectBfs is not re-entered on the same thread, so this table
+    // is not nested.
+    thread_local Node* nodes = nullptr;
     if (nodes == nullptr)
         nodes = new Node[kMaxFrontier];
     nodes[0].x = ctx.images[0].x;

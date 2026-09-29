@@ -140,8 +140,11 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     p.push_back (floatParam (IDs::ceilingAim,   "Ceiling Aim",   0.0f, 1.0f, 0.40f, "", 1.0f, 2));
     p.push_back (floatParam (IDs::scatter,   "Scatter",    0.0f, 1.0f, fr::kDefaultScatter, "", 1.0f, 2));
     p.push_back (floatParam (IDs::fdnInject, "FDN Inject", 0.0f, 1.0f, 1.00f, "", 1.0f, 2));
+    // ID stays binauralMonitor so saved sessions load. The processor does
+    // not read it. Non-automatable, and the name says so in a host list.
     p.push_back (std::make_unique<AudioParameterBool> (
-        ParameterID { IDs::binauralMonitor, 1 }, "Binaural Monitor", false));
+        ParameterID { IDs::binauralMonitor, 1 }, "Binaural Monitor (unused)", false,
+        AudioParameterBoolAttributes().withAutomatable (false)));
     p.push_back (floatParam (IDs::t60Lo, "T60 Low",  0.50f, 1.50f, 1.00f, "", 1.0f, 2));
     p.push_back (floatParam (IDs::t60Hi, "T60 High", 0.50f, 1.50f, 1.00f, "", 1.0f, 2));
 

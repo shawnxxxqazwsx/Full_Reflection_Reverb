@@ -109,6 +109,9 @@ private:
         double sr = 48000.0;
         float fromS = 0.0f;
         float toS = 0.0f;
+        float fromG = 1.0f;
+        float auxS = 0.0f;
+        float auxG = 0.0f;
         int fadeLeft = 0;
         int fadeLen = 1;
         bool primed = false;

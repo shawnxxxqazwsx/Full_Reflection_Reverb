@@ -198,7 +198,10 @@ enum class WetTrimBus : int
 /** Makeup after the 25 Hz wet high-pass. The Hadamard +1 eigenvector
     circulates with only the absorption loss, so a DC resonance builds in
     the tank. An 8 Hz one-pole high-pass inside the loop absorption removes
-    that mode; this high-pass and the trims stay as the safety net. The
+    that mode; this high-pass and the trims stay as the safety net. At RT60
+    3.2 s that one-pole shortens T60 by about 15% at 31.5 Hz (about 2.71 s)
+    and about 4% at 63 Hz. From 125 Hz up the cost is negligible. There is
+    no extra absorption to hide it; mid-band T60 stays on the knob. The
     gains were fit at trim = 1 after the 25 Hz high-pass (pink, each channel
     −18 dBFS RMS, 48 kHz, shipped defaults, steady 3–6 s): stereo −20.36 LU,
     9.1.6 and ITU −22.03, Auro −22.13, FOA −23.91, HOA2 −24.22, HOA3 −24.37.
