@@ -64,6 +64,15 @@ public:
     [[nodiscard]] float currentRt60() const noexcept { return cfg_.rt60; }
     /** Live tank config (after setConfig / the geometry queue). For offline tests. */
     [[nodiscard]] const FdnConfig& config() const noexcept { return cfg_; }
+    /** Per-line loop attenuation after setConfig. `t60` is the low shelf
+        between the two T60 knobs. `hf` is HF damping (plus room/ceiling
+        keep) and is unity when that shortening is off. */
+    struct LineAttenuation
+    {
+        FdnShelfCoeffs t60 {};
+        FdnShelfCoeffs hf {};
+    };
+    [[nodiscard]] LineAttenuation lineAttenuation (int line) const noexcept;
     /** Sum of length_[] (room scale only). Stretch lives in delayNow_. */
     [[nodiscard]] float totalDelaySeconds() const noexcept;
     /** Sum of the delays the tank is actually reading (room scale × RT60 stretch). */
@@ -74,6 +83,7 @@ public:
 
 private:
     void updateGains() noexcept;
+    void rebuildLoopShelves() noexcept;
     void updateDelayTargets() noexcept;
     void beginBlock (int numSamples) noexcept;
     void advanceModulation() noexcept;
@@ -118,10 +128,9 @@ private:
     std::array<int, kLines> allocated_ {};
     std::array<int, kLines> length_ {};
     std::array<int, kLines> write_ {};
-    std::array<float, kLines> gain_ {};      // low-band loop gain (T60 Low)
-    std::array<float, kLines> gainHi_ {};   // air-band loop gain (T60 High × HF)
-    std::array<float, kLines> lp_ {};       // retained; pole lives in dampPole_
-    std::array<float, kLines> lpState_ {};
+    std::array<float, kLines> gain_ {};      // smoothed shelf DC gain (T60 Low)
+    std::array<float, kLines> gainHi_ {};   // smoothed shelf Nyquist gain (T60 High knob)
+    std::array<float, kLines> gainHf_ {};   // smoothed HF-shelf Nyquist gain (DC is 1)
     std::array<float, kLines> delayNow_ {};
     std::array<float, kLines> delayTarget_ {};
     std::array<float, kLines> delayFadeFrom_ {};
@@ -130,6 +139,12 @@ private:
     bool heardAudio_ = false;
     std::array<float, kLines> gainTarget_ {};
     std::array<float, kLines> gainHiTarget_ {};
+    std::array<float, kLines> gainHfTarget_ {};
+    std::array<FdnShelfCoeffs, kLines> t60Shelf_ {};
+    std::array<FdnShelfCoeffs, kLines> hfShelf_ {};
+    std::array<float, kLines> shelfZ_ {};
+    std::array<float, kLines> hfZ_ {};
+    float bridgeBlend_ = 0.6f; // one-pole weight kept for the velvet bridge only
     float gainSmoothCoeff_ = 1.0f;
     std::array<float, kLines> dcX_ {};
     std::array<float, kLines> dcY_ {};
@@ -151,7 +166,6 @@ private:
     std::array<int, kLines> apD_ {};
     std::array<float, kLines> apG_ {};
     std::array<float, kLines> inMix_ {};    // mono inject, energy-matched, not all-ones
-    float dampPole_ = 0.6f;
     std::array<float, kLines> outL_ {};
     std::array<float, kLines> outR_ {};
     std::array<float, kLines> modPhase_ {};
