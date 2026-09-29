@@ -55,9 +55,8 @@ namespace
         return cache.emplace (key, std::move (img)).first->second;
     }
 
-    // Baby Audio fine-grain texture for the near-black knob disc:
-    // A very fine, sparse, low-contrast speckle simulating matte injection-molded plastic.
-    // Cached per face radius to avoid re-generating on every repaint.
+    // Regular grid of identical round dots on the near-black knob face.
+    // Cached per face radius. Drawn only inside the disc, never on the rim.
     const juce::Image& knobDiscTexture (float faceRadius)
     {
         const int key = juce::roundToInt (faceRadius * 4.0f);
@@ -66,55 +65,34 @@ namespace
             return found->second;
 
         const float face = (float) key / 4.0f;
-        const int dim = juce::jmax (1, (int) std::ceil (face * 2.0f));
+        constexpr int scale = 4;
+        // Even pitch in screen pixels, same dot size on every face.
+        constexpr float pitchPx = 3.6f;
+        constexpr float dotRPx = 0.72f;
+        const int dim = juce::jmax (1, (int) std::ceil (face * 2.0f * (float) scale));
         juce::Image img (juce::Image::ARGB, dim, dim, true);
 
         const float cx = (float) dim * 0.5f;
         const float cy = (float) dim * 0.5f;
-        const float rLimitSq = (face - 0.5f) * (face - 0.5f);
+        const float faceS = face * (float) scale;
+        const float pitch = pitchPx * (float) scale;
+        const float dotR = dotRPx * (float) scale;
+        // Keep each dot fully inside the black face so it cannot touch the rim.
+        const float limit = juce::jmax (0.0f, faceS - dotR - 0.5f * (float) scale);
+        const float limitSq = limit * limit;
 
-        // Deterministic PRNG using PCG-like integer hash
-        auto hash2d = [] (uint32_t x, uint32_t y) -> uint32_t
+        juce::Graphics ig (img);
+        ig.setColour (juce::Colour (0xff4A4C54));
+        const int n = (int) std::ceil (faceS / pitch) + 1;
+        for (int iy = -n; iy <= n; ++iy)
         {
-            uint32_t h = x * 374761393u + y * 668265263u + 0x9E3779B9u;
-            h = (h ^ (h >> 13)) * 1274126177u;
-            return h ^ (h >> 16);
-        };
-
-        juce::Image::BitmapData bdata (img, juce::Image::BitmapData::readWrite);
-        for (int y = 0; y < dim; ++y)
-        {
-            const float dy = (float) y + 0.5f - cy;
-            for (int x = 0; x < dim; ++x)
+            const float gy = (float) iy * pitch;
+            for (int ix = -n; ix <= n; ++ix)
             {
-                const float dx = (float) x + 0.5f - cx;
-                if (dx * dx + dy * dy >= rLimitSq)
+                const float gx = (float) ix * pitch;
+                if (gx * gx + gy * gy > limitSq)
                     continue;
-
-                uint32_t h = hash2d ((uint32_t) x, (uint32_t) y);
-                // Sparse speckle: ~14% probability of a speckle
-                const uint32_t prob = h % 1000;
-                if (prob < 140)
-                {
-                    // Extremely subtle, low-contrast matte speckle:
-                    // mostly slight lift/light speckles (alpha 0.04 ~ 0.09, warm light grey)
-                    // or subtle dark speckles (alpha 0.04 ~ 0.08, black)
-                    if (prob < 105)
-                    {
-                        // Light speckle: very fine, low-contrast
-                        const float alpha = 0.040f + 0.050f * ((float) (h >> 16 & 0xFF) / 255.0f);
-                        const uint8_t a = (uint8_t) juce::roundToInt (alpha * 255.0f);
-                        const uint8_t lum = (uint8_t) (190 + (h >> 24 & 0x3F)); // 190..253
-                        bdata.setPixelColour (x, y, juce::Colour (lum, lum, lum, a));
-                    }
-                    else
-                    {
-                        // Dark micro-speckle
-                        const float alpha = 0.040f + 0.040f * ((float) (h >> 16 & 0xFF) / 255.0f);
-                        const uint8_t a = (uint8_t) juce::roundToInt (alpha * 255.0f);
-                        bdata.setPixelColour (x, y, juce::Colour ((uint8_t) 0, (uint8_t) 0, (uint8_t) 0, a));
-                    }
-                }
+                ig.fillEllipse (cx + gx - dotR, cy + gy - dotR, dotR * 2.0f, dotR * 2.0f);
             }
         }
 
@@ -207,16 +185,13 @@ void ConsoleLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int 
     const float arcR = R * 0.64f;
     paintRaisedBevel (g, c, R);
 
-    // Baby Audio fine-grain texture applied ONLY inside the near-black knob disc,
-    // UNDER the colored arc, tick, and pointer so those stay crisp.
+    // Regular dot grid ONLY inside the near-black knob disc, under the arc and pointer.
     {
         const float rimThickness = (R >= 120.0f) ? 12.0f : juce::jlimit (3.4f, 13.0f, R * 0.145f);
         const float face = juce::jmax (1.0f, R - rimThickness);
         const auto& tex = knobDiscTexture (face);
         g.drawImage (tex,
-                     c.x - (float) tex.getWidth() * 0.5f,
-                     c.y - (float) tex.getHeight() * 0.5f,
-                     (float) tex.getWidth(), (float) tex.getHeight(),
+                     c.x - face, c.y - face, face * 2.0f, face * 2.0f,
                      0, 0, tex.getWidth(), tex.getHeight());
     }
 
