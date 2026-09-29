@@ -37,13 +37,18 @@ namespace
         return juce::GlyphArrangement::getStringWidth (f, s);
     }
 
-    void groupRule (juce::Graphics& g, float x0, float x1, float y, const juce::String& title)
+    void groupRule (juce::Graphics& g, float x0, float x1, float y, const juce::String& title = {})
     {
+        g.setColour (text().withAlpha (0.55f));
+        if (title.isEmpty())
+        {
+            g.drawLine (x0, y, x1, y, 1.2f);
+            return;
+        }
         auto f = font (11.0f, Weight::bold, Family::display).withExtraKerningFactor (2.2f / 11.0f);
         const float tw = textWidth (f, title);
         const float mid = (x0 + x1) * 0.5f;
         const float gap = tw * 0.5f + 12.0f;
-        g.setColour (text().withAlpha (0.55f));
         g.drawLine (x0, y, mid - gap, y, 1.2f);
         g.drawLine (mid + gap, y, x1, y, 1.2f);
         g.setFont (f);
@@ -314,7 +319,8 @@ void FullReflectionReverbEditor::setupPages()
 
     master.painter = [] (juce::Graphics& g)
     {
-        groupRule (g, 36.0f, 352.0f, 382.0f, "TAIL");
+        groupRule (g, 36.0f, 352.0f, 348.0f, "TAIL");
+        groupRule (g, 36.0f, 352.0f, 590.0f);
         groupRule (g, 404.0f, 696.0f, 402.0f, "T60");
     };
     character.painter = [] (juce::Graphics& g)
@@ -467,9 +473,9 @@ void FullReflectionReverbEditor::layoutConsole()
     }
 
     preDelay_.place (264, 204);
-    hfDamp_.place (92, 464);
-    modulation_.place (194, 464);
-    stereoWidth_.place (296, 464);
+    hfDamp_.place (114, 450);
+    modulation_.place (264, 396);
+    stereoWidth_.place (264, 504);
     t60Lo_.place (482, 488);
     t60Hi_.place (618, 488);
 
