@@ -422,9 +422,14 @@ int main()
         const auto dry = fr::ImageSourceEngine::buildTaps (air0);
         bool polesOff = true;
         for (int i = 0; i < dry.count; ++i)
-            if (dry.taps[(size_t) i].airPoleL > 1.0e-6f || dry.taps[(size_t) i].airPoleR > 1.0e-6f)
+        {
+            const auto& tap = dry.taps[(size_t) i];
+            if (tap.airPoleL > 1.0e-6f || tap.airPoleR > 1.0e-6f
+                || ! fr::airShelfIsIdentity (tap.airShelfL)
+                || ! fr::airShelfIsIdentity (tap.airShelfR))
                 polesOff = false;
-        expectTrue (polesOff, "airAbsorption=0 leaves one-poles bypassed");
+        }
+        expectTrue (polesOff, "airAbsorption=0 leaves one-poles and the HF shelf bypassed");
 
         fr::IsmConfig airOn = air0;
         airOn.airAbsorption = 0.0012f;
@@ -448,17 +453,78 @@ int main()
         expectTrue (std::abs (a1 - 0.004665f) < 5.0e-5f, "ISO 9613-1 at 1 kHz is 0.004665 dB/m");
         expectTrue (std::abs (a8 - 0.105291f) < 5.0e-4f, "ISO 9613-1 at 8 kHz is 0.105291 dB/m");
         const auto filt = fr::airFilterFromDistance (10.0f, 48000.0f, 0.0012f);
-        const float m1 = fr::airOnePoleMag (filt.pole, 1000.0f, 48000.0f) * filt.gain;
-        const float m8 = fr::airOnePoleMag (filt.pole, 8000.0f, 48000.0f) * filt.gain;
+        const float m1 = fr::airFilterMag (filt, 1000.0f, 48000.0f);
+        const float m8 = fr::airFilterMag (filt, 8000.0f, 48000.0f);
         const float e1 = std::pow (10.0f, -a1 * 10.0f / 20.0f);
         const float e8 = std::pow (10.0f, -a8 * 10.0f / 20.0f);
-        std::printf ("  10 m default knob  |H|·g  1 kHz %.5f (ISO %.5f)  8 kHz %.5f (ISO %.5f)\n",
+        std::printf ("  10 m default knob  |H|  1 kHz %.5f (ISO %.5f)  8 kHz %.5f (ISO %.5f)\n",
                      m1, e1, m8, e8);
         expectTrue (std::abs (m1 - e1) < 1.0e-4f && std::abs (m8 - e8) < 1.0e-4f,
-                    "10 m one-pole matches ISO 9613-1 at 1 kHz and 8 kHz");
+                    "10 m air filter matches ISO 9613-1 at 1 kHz and 8 kHz");
         const auto bypass = fr::airFilterFromDistance (10.0f, 48000.0f, 0.0f);
-        expectTrue (bypass.pole == 0.0f && std::abs (bypass.gain - 1.0f) < 1.0e-6f,
-                    "airAbsorption 0 keeps Habets gain and bypasses the pole");
+        expectTrue (bypass.pole == 0.0f && std::abs (bypass.gain - 1.0f) < 1.0e-6f
+                    && fr::airShelfIsIdentity (bypass.shelf),
+                    "airAbsorption 0 keeps Habets gain and bypasses pole and shelf");
+
+        // Batch 3 one-pole was short above 8 kHz (about +7 dB at 40 m / 16 kHz
+        // and +16 dB at 80 m / 16 kHz). The shelf has to close that without
+        // moving 1 kHz or 8 kHz.
+        const float freqs[] = { 1000.0f, 4000.0f, 8000.0f, 10000.0f, 12000.0f, 16000.0f, 20000.0f };
+        const float dists[] = { 10.0f, 40.0f, 80.0f };
+        for (float dist : dists)
+        {
+            const auto now = fr::airFilterFromDistance (dist, 48000.0f, 0.0012f);
+            const auto old = fr::airOnePoleOnlyFromDistance (dist, 48000.0f, 0.0012f);
+            std::printf ("  air %5.0f m  dB vs ISO (one-pole -> shelf)\n", dist);
+            for (float hz : freqs)
+            {
+                const float isoLin = std::pow (10.0f, -fr::iso9613AlphaDbPerM (hz) * dist / 20.0f);
+                const float oldM = old.gain * fr::airOnePoleMag (old.pole, hz, 48000.0f);
+                const float newM = fr::airFilterMag (now, hz, 48000.0f);
+                const float oldDb = 20.0f * std::log10 (std::max (oldM, 1.0e-12f) / std::max (isoLin, 1.0e-12f));
+                const float newDb = 20.0f * std::log10 (std::max (newM, 1.0e-12f) / std::max (isoLin, 1.0e-12f));
+                std::printf ("    %5.0f Hz  %+7.2f -> %+7.2f\n", hz, oldDb, newDb);
+            }
+            const float iso1 = std::pow (10.0f, -fr::iso9613AlphaDbPerM (1000.0f) * dist / 20.0f);
+            const float iso8 = std::pow (10.0f, -fr::iso9613AlphaDbPerM (8000.0f) * dist / 20.0f);
+            const float iso16 = std::pow (10.0f, -fr::iso9613AlphaDbPerM (16000.0f) * dist / 20.0f);
+            const float iso12 = std::pow (10.0f, -fr::iso9613AlphaDbPerM (12000.0f) * dist / 20.0f);
+            const auto dbErr = [] (float model, float isoLin)
+            {
+                return 20.0f * std::log10 (std::max (model, 1.0e-12f) / std::max (isoLin, 1.0e-12f));
+            };
+            const float eDb1 = dbErr (fr::airFilterMag (now, 1000.0f, 48000.0f), iso1);
+            const float eDb8 = dbErr (fr::airFilterMag (now, 8000.0f, 48000.0f), iso8);
+            const float eDb12 = dbErr (fr::airFilterMag (now, 12000.0f, 48000.0f), iso12);
+            const float eDb16 = dbErr (fr::airFilterMag (now, 16000.0f, 48000.0f), iso16);
+            expectTrue (std::abs (eDb1) < 0.05f && std::abs (eDb8) < 0.05f,
+                        "long-path air stays on ISO at 1 kHz and 8 kHz");
+            expectTrue (std::abs (eDb16) < 0.50f,
+                        "40-80 m air at 16 kHz is within 0.5 dB of ISO 9613-1");
+            expectTrue (std::abs (eDb12) < 1.00f,
+                        "40-80 m air at 12 kHz is within 1 dB of ISO 9613-1");
+        }
+
+        // Knob 0.02 on a 12 m path is the 200 m design clamp. A shelf dark
+        // enough to hit ISO at 16 kHz there lifts the lows once 1 kHz is
+        // restored. The fit refuses that and leaves 16 kHz short.
+        const auto clampF = fr::airFilterFromDistance (12.0f, 48000.0f, 0.02f);
+        const float c1k = fr::airFilterMag (clampF, 1000.0f, 48000.0f);
+        const float c100 = fr::airFilterMag (clampF, 100.0f, 48000.0f);
+        const float c16 = fr::airFilterMag (clampF, 16000.0f, 48000.0f);
+        const float bassDb = 20.0f * std::log10 (std::max (c100, 1.0e-12f) / std::max (c1k, 1.0e-12f));
+        const float isoClamp1 = std::pow (10.0f, -fr::iso9613AlphaDbPerM (1000.0f) * 200.0f / 20.0f);
+        const float isoClamp16 = std::pow (10.0f, -fr::iso9613AlphaDbPerM (16000.0f) * 200.0f / 20.0f);
+        const float eClamp1 = 20.0f * std::log10 (std::max (c1k, 1.0e-12f) / std::max (isoClamp1, 1.0e-12f));
+        const float eClamp16 = 20.0f * std::log10 (std::max (c16, 1.0e-12f) / std::max (isoClamp16, 1.0e-12f));
+        std::printf ("  air clamp x=200 m  gain %.3f  100 Hz vs 1 kHz %+.2f dB  1 kHz %+.2f dB  16 kHz %+.2f dB\n",
+                     clampF.gain, bassDb, eClamp1, eClamp16);
+        expectTrue (bassDb < 1.5f && bassDb > -1.5f,
+                    "200 m air clamp does not boost the lows");
+        expectTrue (clampF.gain > 0.5f && clampF.gain < 2.0f,
+                    "200 m air clamp gain stays near the 1 kHz loss");
+        expectTrue (std::abs (eClamp1) < 0.05f,
+                    "200 m air clamp stays on ISO at 1 kHz");
     }
 
     // Handoff smoke: 50–80 ms window, EDR gain finite, hybrid join not hollow/boomy.

@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased: DSP batch 4
+
+No version bump. Parameter IDs and ranges are unchanged. `dryWet` stays default 1.0. Size still does not write RT60. The five K-weight trims and the bus ratios \(R\) are not refit. There is no limiter and no soft clip. This branch stacks on the squash of batches 1–3 (`5a7cdf7`). The loudness window stays **−4.50…+2.15 LU**. HOA W-only stays **−3…+0.25 LU**. It was not widened.
+
+- **Air, second stage.** The batch 3 one-pole matched ISO 9613-1 only at 1 kHz and 8 kHz and under-absorbed above that. At the default knob (0.0012 = 1× ISO, 48 kHz) the error in dB, positive meaning under-absorbed, was:
+
+  | Path | 16 kHz one-pole | 16 kHz shelf |
+  | ---: | ---: | ---: |
+  | 10 m | +1.07 | −0.03 |
+  | 40 m | +6.89 | −0.00 |
+  | 80 m | +16.40 | −0.01 |
+
+  The running filter is that one-pole plus an RBJ high shelf and a broadband gain. 1 kHz and 8 kHz stay on ISO (10 m |H|·g is still **0.99464** and **0.88584**; α is still **0.004665** and **0.105291 dB/m**). Full default-knob table, one-pole → shelf:
+
+  | | 10 m | 40 m | 80 m |
+  | --- | ---: | ---: | ---: |
+  | 1 kHz | +0.00 → +0.00 | +0.00 → +0.00 | −0.00 → −0.00 |
+  | 4 kHz | −0.03 → −0.00 | −0.43 → −0.09 | −1.75 → −0.67 |
+  | 8 kHz | +0.00 → +0.00 | +0.00 → +0.00 | +0.00 → −0.00 |
+  | 10 kHz | +0.12 → +0.00 | +1.01 → +0.13 | +2.78 → −0.08 |
+  | 12 kHz | +0.33 → −0.00 | +2.55 → +0.20 | +6.56 → −0.27 |
+  | 16 kHz | +1.07 → −0.03 | +6.89 → −0.00 | +16.40 → −0.01 |
+  | 20 kHz | +2.22 → +0.15 | +12.47 → +0.58 | +28.27 → +0.26 |
+
+  The knob stays `airAbsorption`, 0…0.02, default 0.0012, host unit **1/m**. It is a scale, not α in dB/m. 0 still bypasses. Air is still applied on the early taps only. The FDN loop gain is unchanged. A shelf dark enough to follow ISO at the 200 m design clamp (knob 0.02 on a 12 m path, x = 200 m) restores 1 kHz with a broadband gain and lifts the lows. The fit rejects that: measured gain **1.013**, 100 Hz versus 1 kHz **+1.04 dB**, 1 kHz **+0.00 dB** versus ISO, 16 kHz **+32.51 dB** short. That shortfall is the limit of this two-stage fit. It is not closed by boosting bass.
+
+- **Wet setting gain, anchors refit.** Compensation stays parameter-derived. Shipped defaults still return exactly 1. The one-knob curves are unchanged. Two corners were off: stacking RT60 8 s, Scatter 0 and HF 0 over-predicted late power (Auro full-late Vocal Booth **−4.38 LU**), and the stereo cathedral early corner was **+1.93 LU** after the shelf (batch 3 one-pole was **+2.01 LU**). The late power is now divided by \(1 + 3.98 \cdot \mathrm{excess}\), where excess is the product of how far each of those three factors sits above 1. Any one of them on its default leaves the divisor at 1. Stereo cathedral early power is **0.080** instead of **0.041** (other buses stay 0.041). Gated BS.1770 versus encoded dry, pink −18 dBFS RMS, 48 kHz, steady 3–6 s. Before is batch 3; after is this tree:
+
+  | Layout | Default before | Default after | Spread before | Spread after |
+  | --- | ---: | ---: | ---: | ---: |
+  | Stereo | −1.04 (38% −0.26) | −1.05 (38% −0.26) | −4.17…+2.01 | −1.85…−0.46 |
+  | 9.1.6 | −0.79 (−0.19) | −0.81 (−0.20) | −3.77…−0.35 | −1.05…−0.39 |
+  | ITU | −0.68 (−0.17) | −0.70 (−0.17) | −3.73…+0.02 | −0.94…+0.02 |
+  | Auro | −1.33 (−0.32) | −1.35 (−0.32) | −4.38…−0.40 | −1.53…−0.40 |
+  | FOA | −0.64 (−0.17) | −0.68 (−0.18) | −4.10…−0.54 | −1.07…−0.60 |
+  | HOA2 | −0.63 (−0.17) | −0.68 (−0.18) | −4.06…−0.53 | −1.07…−0.59 |
+  | HOA3 | −0.61 (−0.16) | −0.66 (−0.17) | −4.02…−0.50 | −1.20…−0.55 |
+
+  W-only after: FOA **−0.31**, HOA2 **0.00**, HOA3 **+0.15** (before −0.27 / +0.04 / +0.19). Air is not a factor in the formula. Stereo cells at the knob ends, same window: air 0 default **−0.95 LU**, air 0 cathedral early **−0.12**, air 0.02 default **−1.28**, air 0.02 cathedral early **−2.59**. Stereo level-linearity stays **−1.05 LU**. Transient **−0.36 LU**. 44.1 kHz **−0.99 LU**, T30 **3.148 s**; 96 kHz **−1.14 LU**, T30 **3.192 s**. Processor mid T30 **3.146 s**, broadband **2.569 s**.
+
+- **Peaks, remeasured, no limiter.** Full-early combined corner stayed within 0.02 dB of the batch 3 locks: stereo **+18.75**, 9.1.6 **+14.85**, ITU **+16.52**, Auro **+14.09**, FOA **+20.50**, HOA2 **+20.98**, HOA3 **+21.15 dBFS**. Default Early/Late 0.70 HOA3 cell: Output 0 **+9.03**, Output +12 **+21.03**. FDN delay-crossfade ratio stays **0.72** (steady 0.4468, jump 0.3212).
+
 ## Unreleased: DSP batch 3
 
 No version bump. Parameter IDs and ranges are unchanged. `dryWet` stays default 1.0. Size still does not write RT60. The five K-weight trims and the bus ratios \(R\) are not refit. This branch stacks on DSP batch 2.

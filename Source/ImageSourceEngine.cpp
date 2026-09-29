@@ -74,6 +74,8 @@ void fillTapFromImage (IsmTap& tap, const IsmConfig& cfg,
     packLagrange3 (std::max (1.0f, (rR / c) * fs), tap.delayIntR, tap.hR);
     tap.airPoleL = airL.pole;
     tap.airPoleR = airR.pole;
+    tap.airShelfL = airL.shelf;
+    tap.airShelfR = airR.shelf;
     tap.gainL = betaProd * airL.gain * inv4pi / rL;
     tap.gainR = betaProd * airR.gain * inv4pi / rR;
     const float dx = ix - cfg.lis.x;
@@ -594,6 +596,14 @@ void ImageSourceEngine::prepare (double sampleRate, float maxDelaySeconds)
     airStateR_.fill (0.0f);
     airFadeL_.fill (0.0f);
     airFadeR_.fill (0.0f);
+    airShelfL1_.fill (0.0f);
+    airShelfL2_.fill (0.0f);
+    airShelfR1_.fill (0.0f);
+    airShelfR2_.fill (0.0f);
+    airShelfFadeL1_.fill (0.0f);
+    airShelfFadeL2_.fill (0.0f);
+    airShelfFadeR1_.fill (0.0f);
+    airShelfFadeR2_.fill (0.0f);
     spare_ = 2;
     writeSlot_ = 1;
     fadeFrom_ = -1;
@@ -610,6 +620,14 @@ void ImageSourceEngine::reset() noexcept
     airStateR_.fill (0.0f);
     airFadeL_.fill (0.0f);
     airFadeR_.fill (0.0f);
+    airShelfL1_.fill (0.0f);
+    airShelfL2_.fill (0.0f);
+    airShelfR1_.fill (0.0f);
+    airShelfR2_.fill (0.0f);
+    airShelfFadeL1_.fill (0.0f);
+    airShelfFadeL2_.fill (0.0f);
+    airShelfFadeR1_.fill (0.0f);
+    airShelfFadeR2_.fill (0.0f);
     fadeFrom_ = -1;
     queued_ = -1;
     fadePos_ = 0;
@@ -724,8 +742,16 @@ void ImageSourceEngine::beginFadeAudio (int newIndex) noexcept
     }
     airFadeL_ = airStateL_;
     airFadeR_ = airStateR_;
+    airShelfFadeL1_ = airShelfL1_;
+    airShelfFadeL2_ = airShelfL2_;
+    airShelfFadeR1_ = airShelfR1_;
+    airShelfFadeR2_ = airShelfR2_;
     airStateL_.fill (0.0f);
     airStateR_.fill (0.0f);
+    airShelfL1_.fill (0.0f);
+    airShelfL2_.fill (0.0f);
+    airShelfR1_.fill (0.0f);
+    airShelfR2_.fill (0.0f);
     fadeFrom_ = heard;
     publishedIndex_.store (newIndex, std::memory_order_release);
     const int third = 0 + 1 + 2 - fadeFrom_ - newIndex;
@@ -807,6 +833,10 @@ void ImageSourceEngine::finishFadeIfNeeded() noexcept
     fadeFrom_ = -1;
     airFadeL_.fill (0.0f);
     airFadeR_.fill (0.0f);
+    airShelfFadeL1_.fill (0.0f);
+    airShelfFadeL2_.fill (0.0f);
+    airShelfFadeR1_.fill (0.0f);
+    airShelfFadeR2_.fill (0.0f);
     if (queued_ >= 0)
     {
         const int next = queued_;
@@ -893,6 +923,7 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
     const float maxDelay = (float) mask - 4.0f;
 
     auto accum = [&] (const IsmBuildResult& b, float* airL, float* airR,
+                      float* shL1, float* shL2, float* shR1, float* shR2,
                       float& accL, float& accR, float& accDL, float& accDR,
                       float& accLL, float& accLR)
     {
@@ -903,20 +934,8 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
             const int dR = clampi (tap.delayIntR, 1, (int) maxDelay - 2);
             float xL = applyLagrange3 (buf, mask, w, dL, tap.hL);
             float xR = applyLagrange3 (buf, mask, w, dR, tap.hR);
-            const float gL = tap.airPoleL;
-            if (gL > 1.0e-6f)
-            {
-                float& s = airL[t];
-                s += (1.0f - gL) * (xL - s);
-                xL = s;
-            }
-            const float gR = tap.airPoleR;
-            if (gR > 1.0e-6f)
-            {
-                float& s = airR[t];
-                s += (1.0f - gR) * (xR - s);
-                xR = s;
-            }
+            xL = applyAirSample (xL, tap.airPoleL, tap.airShelfL, airL[t], shL1[t], shL2[t]);
+            xR = applyAirSample (xR, tap.airPoleR, tap.airShelfR, airR[t], shR1[t], shR2[t]);
             accL += xL * tap.gainL;
             accR += xR * tap.gainR;
             if (diffL != nullptr)
@@ -936,12 +955,17 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
     {
         buf[w] = in[n];
         float accL = 0.0f, accR = 0.0f, accDL = 0.0f, accDR = 0.0f, accLL = 0.0f, accLR = 0.0f;
-        accum (bank, airStateL_.data(), airStateR_.data(), accL, accR, accDL, accDR, accLL, accLR);
+        accum (bank, airStateL_.data(), airStateR_.data(),
+               airShelfL1_.data(), airShelfL2_.data(), airShelfR1_.data(), airShelfR2_.data(),
+               accL, accR, accDL, accDR, accLL, accLR);
         float gTo = 1.0f, gFrom = 0.0f;
         if (fading)
         {
             float bL = 0.0f, bR = 0.0f, bDL = 0.0f, bDR = 0.0f, bLL = 0.0f, bLR = 0.0f;
-            accum (banks_[fromIdx], airFadeL_.data(), airFadeR_.data(), bL, bR, bDL, bDR, bLL, bLR);
+            accum (banks_[fromIdx], airFadeL_.data(), airFadeR_.data(),
+                   airShelfFadeL1_.data(), airShelfFadeL2_.data(),
+                   airShelfFadeR1_.data(), airShelfFadeR2_.data(),
+                   bL, bR, bDL, bDR, bLL, bLR);
             const float t = (float) fadePos_ / (float) std::max (1, fadeLen_);
             gFrom = std::cos (t * 1.5707963f);
             gTo = std::sin (t * 1.5707963f);
@@ -1002,6 +1026,7 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
     const int chUse = nCh < kMaxSpeakers ? nCh : kMaxSpeakers;
 
     auto accum = [&] (const IsmBuildResult& b, float* airL, float* airR,
+                      float* shL1, float* shL2, float* shR1, float* shR2,
                       float* acc, float& accD, float& accLate, float& accEr)
     {
         for (int t = 0; t < b.count; ++t)
@@ -1009,13 +1034,7 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
             const auto& tap = b.taps[(size_t) t];
             const int d = clampi (tap.delayIntL, 1, (int) maxDelay - 2);
             float x = applyLagrange3 (buf, mask, w, d, tap.hL);
-            const float g = tap.airPoleL;
-            if (g > 1.0e-6f)
-            {
-                float& s = airL[t];
-                s += (1.0f - g) * (x - s);
-                x = s;
-            }
+            x = applyAirSample (x, tap.airPoleL, tap.airShelfL, airL[t], shL1[t], shL2[t]);
             for (int k = 0; k < kMaxHoaChannels; ++k)
             {
                 const int c = (int) tap.spkIndex[k];
@@ -1030,13 +1049,7 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
             {
                 const int dR = clampi (tap.delayIntR, 1, (int) maxDelay - 2);
                 float xR = applyLagrange3 (buf, mask, w, dR, tap.hR);
-                const float gR = tap.airPoleR;
-                if (gR > 1.0e-6f)
-                {
-                    float& sR = airR[t];
-                    sR += (1.0f - gR) * (xR - sR);
-                    xR = sR;
-                }
+                xR = applyAirSample (xR, tap.airPoleR, tap.airShelfR, airR[t], shR1[t], shR2[t]);
                 accEr += 0.5f * (x * tap.gainL + xR * tap.gainR);
             }
         }
@@ -1047,12 +1060,17 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
         buf[w] = in[n];
         float acc[kMaxSpeakers] {};
         float accD = 0.0f, accLate = 0.0f, accEr = 0.0f;
-        accum (bank, airStateL_.data(), airStateR_.data(), acc, accD, accLate, accEr);
+        accum (bank, airStateL_.data(), airStateR_.data(),
+               airShelfL1_.data(), airShelfL2_.data(), airShelfR1_.data(), airShelfR2_.data(),
+               acc, accD, accLate, accEr);
         if (fading)
         {
             float bAcc[kMaxSpeakers] {};
             float bD = 0.0f, bLate = 0.0f, bEr = 0.0f;
-            accum (banks_[fromIdx], airFadeL_.data(), airFadeR_.data(), bAcc, bD, bLate, bEr);
+            accum (banks_[fromIdx], airFadeL_.data(), airFadeR_.data(),
+                   airShelfFadeL1_.data(), airShelfFadeL2_.data(),
+                   airShelfFadeR1_.data(), airShelfFadeR2_.data(),
+                   bAcc, bD, bLate, bEr);
             const float t = (float) fadePos_ / (float) std::max (1, fadeLen_);
             const float gFrom = std::cos (t * 1.5707963f);
             const float gTo = std::sin (t * 1.5707963f);

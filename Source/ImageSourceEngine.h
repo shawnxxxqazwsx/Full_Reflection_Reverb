@@ -75,6 +75,8 @@ struct IsmTap
     float lateGainR = 0.0f;
     float airPoleL = 0.0f; // 0 = bypass (unity DC)
     float airPoleR = 0.0f;
+    AirShelfCoeffs airShelfL {}; // identity until a path needs the HF shelf
+    AirShelfCoeffs airShelfR {};
     int   order = 0;
     float betaProd = 1.0f; // Habets per-wall product, for tests
     float dirX = 0.0f;     // listener → image, room axes (stereo unused)
@@ -202,6 +204,16 @@ private:
     std::array<float, IsmBuildResult::kMaxTaps> airStateR_ {};
     std::array<float, IsmBuildResult::kMaxTaps> airFadeL_ {};
     std::array<float, IsmBuildResult::kMaxTaps> airFadeR_ {};
+    // Second stage (high shelf) state. Same lifetime as the one-pole state:
+    // prepared once, copied onto the fade bank, never allocated in process().
+    std::array<float, IsmBuildResult::kMaxTaps> airShelfL1_ {};
+    std::array<float, IsmBuildResult::kMaxTaps> airShelfL2_ {};
+    std::array<float, IsmBuildResult::kMaxTaps> airShelfR1_ {};
+    std::array<float, IsmBuildResult::kMaxTaps> airShelfR2_ {};
+    std::array<float, IsmBuildResult::kMaxTaps> airShelfFadeL1_ {};
+    std::array<float, IsmBuildResult::kMaxTaps> airShelfFadeL2_ {};
+    std::array<float, IsmBuildResult::kMaxTaps> airShelfFadeR1_ {};
+    std::array<float, IsmBuildResult::kMaxTaps> airShelfFadeR2_ {};
     std::atomic<int> publishedIndex_ { 0 };
     std::atomic<uint32_t> publishedGen_ { 0 };
     std::atomic<uint32_t> audioGen_ { 0 };
