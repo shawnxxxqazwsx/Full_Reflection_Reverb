@@ -3274,7 +3274,8 @@ int main()
 
         // Measured air-band decay (not the parameter). Large dome room, HF 0
         // must track the knob; HF 0.28 is the restored a915317 shortening.
-        auto measureAir = [&] (float hf, float mod, float room, float ceiling, float rt) -> double
+        auto measureAir = [&] (float hf, float mod, float room, float ceiling, float rt,
+                               double* broadOut) -> double
         {
             fr::FdnReverb fdn;
             fdn.prepare (fs);
@@ -3317,18 +3318,27 @@ int main()
             fr::lateT60Bands (rt, 1.0f, 1.0f, hf, room, ceiling, loP, hiP);
             std::printf ("  DSP batch1 measured  hf=%.2f mod=%.2f room=%.3f ceil=%.3f  broad=%.3f  air6-10k=%.3f  t60Hi=%.3f\n",
                          hf, mod, room, ceiling, tBroad, tAir, hiP);
+            if (broadOut != nullptr)
+                *broadOut = tBroad;
             return tAir;
         };
         const float domeRoom = (20.0f + 14.0f + 12.0f) / 3.0f; // fanArena
         const float domeCeil = fr::ceilingFdnColor (fr::CeilingType::dome);
-        const double airHf0 = measureAir (0.0f, 0.0f, domeRoom, domeCeil, knob);
-        const double airHf28 = measureAir (0.28f, 0.0f, domeRoom, domeCeil, knob);
-        const double defBroadProbe = measureAir (0.28f, 0.30f, 4.333f, 0.0f, knob);
-        (void) defBroadProbe;
+        const double airHf0 = measureAir (0.0f, 0.0f, domeRoom, domeCeil, knob, nullptr);
+        const double airHf28 = measureAir (0.28f, 0.0f, domeRoom, domeCeil, knob, nullptr);
+        double factoryBroad = -1.0;
+        measureAir (0.28f, 0.30f, 4.333f, 0.0f, knob, &factoryBroad);
         expectTrue (airHf0 > 0.0 && std::abs (airHf0 - knob) / knob < 0.12,
                     "HF 0 dome air-band T30 stays near the RT60 knob");
         expectTrue (airHf28 > 0.0 && airHf28 < airHf0 * 0.85f,
                     "HF 0.28 dome air-band T30 is shorter than HF 0");
+        // Factory point: body stays on the 3.20 s knob, air band is hfKeep≈0.58
+        // (t60Hi 1.852 s). The −5…−35 dB full-band fit lands between them.
+        char msgFactory[160];
+        std::snprintf (msgFactory, sizeof msgFactory,
+                       "factory HF 0.28 mod 30%% broadband T30 is %.3f s (window 2.60-2.72)",
+                       factoryBroad);
+        expectTrue (factoryBroad > 2.60 && factoryBroad < 2.72, msgFactory);
     }
 
     if (gFails != 0)
