@@ -63,13 +63,21 @@ private:
     void setChoiceIndex (const char* id, int index);
     void applyImmersiveRouting() noexcept;
     void processSurround (juce::AudioBuffer<float>&, int n, int nIn, int nOut);
+    void processBypass (juce::AudioBuffer<float>&, int n, int nIn, int nOut);
+    /** Same dry sample processSurround writes at dry/wet 0. */
+    float dryAtHost (int host, int nIn, float in0, float in1, float passthrough) const noexcept;
     void pushPeaks (float inP, float outP, float erP, float lateP) noexcept;
+    fr::WetTrimBus wetTrimBus() const noexcept;
+    float wetSettingTarget() const noexcept;
 
 public:
     float peakIn() const noexcept   { return peakIn_.load (std::memory_order_relaxed); }
     float peakOut() const noexcept  { return peakOut_.load (std::memory_order_relaxed); }
     float peakEr() const noexcept   { return peakEr_.load (std::memory_order_relaxed); }
     float peakLate() const noexcept { return peakLate_.load (std::memory_order_relaxed); }
+
+    /** Tank config currently loaded (APVTS late knobs after prepare / process). */
+    const fr::FdnConfig& lateFdnConfig() const noexcept { return fdn_.config(); }
 
 private:
 
@@ -83,12 +91,39 @@ private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> dryWetSm_;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mixSm_;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> gainSm_;
+    /** Knob-derived wet loudness compensation. 30 ms, same as output gain. */
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> settingSm_;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> bypassSm_;
+    float kEarlySm_ = 0.532f;
+    float injSm_ = 0.16f;
+    float audioSmooth_ = 1.0f;
+
+    struct ErPredelay
+    {
+        void prepare (double sr) noexcept;
+        void reset() noexcept;
+        void process (float** ch, int nCh, int n, float delaySec) noexcept;
+        std::vector<float> buf;
+        int mask = 0;
+        int write = 0;
+        double sr = 48000.0;
+        float fromS = 0.0f;
+        float toS = 0.0f;
+        float fromG = 1.0f;
+        float auxS = 0.0f;
+        float auxG = 0.0f;
+        int fadeLeft = 0;
+        int fadeLen = 1;
+        bool primed = false;
+    };
+    ErPredelay erPredelay_;
 
     std::array<float, 4096> inScratch_ {};
     std::array<float, 4096> earlyL_ {};
     std::array<float, 4096> earlyR_ {};
     std::array<float, 4096> lateL_ {};
     std::array<float, 4096> lateR_ {};
+    std::array<float, 4096> erMono_ {}; // pre-pan specular ER for speaker-bed FDN inject
     std::array<float, 4096> diffL_ {};
     std::array<float, 4096> diffR_ {};
     std::array<float, 4096> lastL_ {};
@@ -98,6 +133,12 @@ private:
     std::array<std::array<float, 4096>, fr::kMaxHoaChannels> hoaIn_ {};
     std::array<int, fr::kMaxSpeakers> hostMap_ {};
     std::array<float, 64> inMixW_ {};
+    std::array<float, fr::kMaxSpeakers> dryMono_ {};
+    std::array<float, fr::kMaxSpeakers> dryL_ {};
+    std::array<float, fr::kMaxSpeakers> dryR_ {};
+    fr::WetHighpass wetHp_ {};
+    std::array<fr::WetHighpass::State, fr::kMaxSpeakers> wetHpState_ {};
+    bool dryEncoded_ = false;
     int layoutCount_ = 0;
     int lfeIndex_ = -1;
     bool hoaMimo_ = false;

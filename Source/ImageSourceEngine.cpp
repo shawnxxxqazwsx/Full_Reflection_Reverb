@@ -4,6 +4,7 @@
 #include "ScatterSmear.h"
 
 #include <cmath>
+#include <memory>
 
 namespace fr {
 
@@ -64,18 +65,17 @@ void fillTapFromImage (IsmTap& tap, const IsmConfig& cfg,
 {
     const float rL = std::max (0.05f, dist3 (ix, iy, iz, earLx, cfg.lis.y, cfg.lis.z));
     const float rR = std::max (0.05f, dist3 (ix, iy, iz, earRx, cfg.lis.y, cfg.lis.z));
-    const float alphaLf = 0.20f * cfg.airAbsorption;
-    const float airL = std::exp (-alphaLf * rL);
-    const float airR = std::exp (-alphaLf * rR);
+    const AirFilter airL = airFilterFromDistance (rL, fs, cfg.airAbsorption);
+    const AirFilter airR = airFilterFromDistance (rR, fs, cfg.airAbsorption);
     tap.order = order;
     tap.betaProd = betaProd;
     tap.delaySeconds = 0.5f * (rL + rR) / c;
     packLagrange3 (std::max (1.0f, (rL / c) * fs), tap.delayIntL, tap.hL);
     packLagrange3 (std::max (1.0f, (rR / c) * fs), tap.delayIntR, tap.hR);
-    tap.airPoleL = airPoleFromDistance (rL, fs, cfg.airAbsorption);
-    tap.airPoleR = airPoleFromDistance (rR, fs, cfg.airAbsorption);
-    tap.gainL = betaProd * airL * inv4pi / rL;
-    tap.gainR = betaProd * airR * inv4pi / rR;
+    tap.airPoleL = airL.pole;
+    tap.airPoleR = airR.pole;
+    tap.gainL = betaProd * airL.gain * inv4pi / rL;
+    tap.gainR = betaProd * airR.gain * inv4pi / rR;
     const float dx = ix - cfg.lis.x;
     const float dy = iy - cfg.lis.y;
     const float dz = iz - cfg.lis.z;
@@ -259,6 +259,7 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                                       * materialBetaScale ((FaceMaterial) cfg.faceMaterial[2]), (float) im.hits[2])
                           * std::pow (cfg.wallBeta[(int) WallFace::Back]
                                       * materialBetaScale ((FaceMaterial) cfg.faceMaterial[3]), (float) im.hits[3])
+                          * std::pow (cfg.beta, (float) im.hitsShared)
                           * std::pow (cfg.wallBeta[(int) WallFace::Floor]
                                       * materialBetaScale ((FaceMaterial) cfg.faceMaterial[4]), (float) hitsZ0)
                           * std::pow (cfg.wallBeta[(int) WallFace::Ceiling]
@@ -464,6 +465,31 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     }
     tMix = clampf (tMix, 0.050f, 0.080f);
 
+    // Late bridge starts where the specular bins have fallen ~6 dB from the
+    // peak, at least 8 ms after that peak, and never after the D3 fade opens.
+    float peakE = 0.0f;
+    int peakB = 0;
+    for (int b = 0; b < kBins; ++b)
+    {
+        if (binE[b] > peakE)
+        {
+            peakE = binE[b];
+            peakB = b;
+        }
+    }
+    int takeB = std::min (kBins - 1, peakB + 2);
+    if (peakE > 1.0e-12f)
+    {
+        for (int b = peakB + 2; b < kBins; ++b)
+        {
+            if (binE[b] <= 0.25f * peakE)
+            {
+                takeB = b;
+                break;
+            }
+        }
+    }
+
     const float fade = fadeSecondsFromRoom (cfg.lx, cfg.ly, cfg.lz);
     const float fade0 = tMix - 0.5f * fade;
     const float fade1 = tMix + 0.5f * fade;
@@ -525,6 +551,8 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     // FDN target onset is fade0; with the default 8 ms predelay this lands near tMix
     // so the tank overlaps the ISM fade instead of starting after it.
     out.lateHandoffSeconds = fade0;
+    out.takeoverSeconds = clampf ((float) takeB * kBin, 0.012f,
+                                  std::max (0.012f, fade0 - 0.004f));
     out.handoffBandEnergy = bandEnergy;
     out.lateHandoffGain = handoffGainFromEdr (tMix, bandEnergy, cfg.rt60);
     out.fadeSeconds = fade;
@@ -547,16 +575,31 @@ void ImageSourceEngine::prepare (double sampleRate, float maxDelaySeconds)
     delay_.assign ((size_t) need, 0.0f);
     delayMask_ = need - 1;
     writePos_ = 0;
+    banks_.assign (kBanks, {});
     banks_[0] = {};
     banks_[1] = {};
+    banks_[2] = {};
     publishedIndex_.store (0, std::memory_order_relaxed);
     publishedGen_.store (0, std::memory_order_relaxed);
     audioGen_.store (0, std::memory_order_relaxed);
+    posted_.store (-1, std::memory_order_relaxed);
+    metaSeq_.store (0, std::memory_order_relaxed);
+    pendSeq_.store (0, std::memory_order_relaxed);
+    pendingFresh_.store (0, std::memory_order_relaxed);
+    meta_ = {};
+    pending_ = std::make_unique<IsmBuildResult>();
     lastAirGen_ = 0;
     lastAirCount_ = -1;
     airStateL_.fill (0.0f);
     airStateR_.fill (0.0f);
-    writeBank_ = 1;
+    airFadeL_.fill (0.0f);
+    airFadeR_.fill (0.0f);
+    spare_ = 2;
+    writeSlot_ = 1;
+    fadeFrom_ = -1;
+    queued_ = -1;
+    fadePos_ = 0;
+    primed_ = false;
 }
 
 void ImageSourceEngine::reset() noexcept
@@ -565,21 +608,260 @@ void ImageSourceEngine::reset() noexcept
     writePos_ = 0;
     airStateL_.fill (0.0f);
     airStateR_.fill (0.0f);
+    airFadeL_.fill (0.0f);
+    airFadeR_.fill (0.0f);
+    fadeFrom_ = -1;
+    queued_ = -1;
+    fadePos_ = 0;
+    primed_ = false;
+    spare_ = 2;
+    writeSlot_ = 1;
+    posted_.store (-1, std::memory_order_relaxed);
+    pendingFresh_.store (0, std::memory_order_relaxed);
+}
+
+void ImageSourceEngine::publishMeta (const IsmBuildResult& built) noexcept
+{
+    const uint32_t s = metaSeq_.load (std::memory_order_relaxed);
+    metaSeq_.store (s + 1, std::memory_order_release);
+    meta_.count = built.count;
+    meta_.lateHandoffSeconds = built.lateHandoffSeconds;
+    meta_.lateHandoffGain = built.lateHandoffGain;
+    meta_.handoffBandEnergy = built.handoffBandEnergy;
+    meta_.injectScale = built.injectScale > 1.0e-8f ? built.injectScale : kEarlyFdnInject;
+    meta_.lastOrderEnergy = built.lastOrderEnergy;
+    meta_.scatteredEnergy = built.scatteredEnergy;
+    meta_.injectEnergy = built.injectEnergy;
+    meta_.fadeSeconds = built.fadeSeconds > 1.0e-6f ? built.fadeSeconds : 0.018f;
+    meta_.takeoverSeconds = built.takeoverSeconds;
+    metaSeq_.store (s + 2, std::memory_order_release);
+}
+
+template <typename T>
+T ImageSourceEngine::readMeta (T CommitMeta::* member, T fallback) const noexcept
+{
+    for (int n = 0; n < 8; ++n)
+    {
+        const uint32_t s1 = metaSeq_.load (std::memory_order_acquire);
+        if ((s1 & 1u) != 0)
+            continue;
+        const T v = meta_.*member;
+        const uint32_t s2 = metaSeq_.load (std::memory_order_acquire);
+        if (s1 == s2 && (s2 & 1u) == 0)
+            return v;
+    }
+    return fallback;
+}
+
+void ImageSourceEngine::reclaimWriteSlot() noexcept
+{
+    if (writeSlot_ >= 0)
+        return;
+    int v = posted_.load (std::memory_order_acquire);
+    if (v < kSlotReturn || v >= kSlotReturn + kBanks)
+        return;
+    if (posted_.compare_exchange_strong (v, -1, std::memory_order_acq_rel, std::memory_order_acquire))
+        writeSlot_ = v - kSlotReturn;
+}
+
+void ImageSourceEngine::storePending (const IsmBuildResult& built) noexcept
+{
+    if (pending_ == nullptr)
+        return;
+    const uint32_t s = pendSeq_.load (std::memory_order_relaxed);
+    pendSeq_.store (s + 1, std::memory_order_release);
+    *pending_ = built;
+    pendSeq_.store (s + 2, std::memory_order_release);
+    pendingFresh_.store (1, std::memory_order_release);
+}
+
+bool ImageSourceEngine::copyPendingInto (int slot) noexcept
+{
+    if (pending_ == nullptr || slot < 0 || slot >= kBanks)
+        return false;
+    for (int n = 0; n < 8; ++n)
+    {
+        const uint32_t s1 = pendSeq_.load (std::memory_order_acquire);
+        if ((s1 & 1u) != 0)
+            continue;
+        banks_[(size_t) slot] = *pending_;
+        const uint32_t s2 = pendSeq_.load (std::memory_order_acquire);
+        if (s1 == s2 && (s2 & 1u) == 0)
+        {
+            pendingFresh_.store (0, std::memory_order_release);
+            return true;
+        }
+    }
+    return false;
+}
+
+void ImageSourceEngine::giveBackSpare() noexcept
+{
+    if (spare_ < 0 || spare_ >= kBanks)
+        return;
+    int expect = -1;
+    if (posted_.compare_exchange_strong (expect, spare_ + kSlotReturn,
+                                         std::memory_order_release,
+                                         std::memory_order_relaxed))
+        spare_ = -1;
+}
+
+void ImageSourceEngine::beginFadeAudio (int newIndex) noexcept
+{
+    // Audio thread only. This is the only place that writes fadeFrom_ after prepare.
+    if (newIndex < 0 || newIndex >= kBanks)
+        return;
+    const int heard = publishedIndex_.load (std::memory_order_relaxed);
+    if (newIndex == heard || newIndex == fadeFrom_)
+        return;
+    if (fadeFrom_ >= 0)
+    {
+        if (queued_ >= 0 && queued_ != newIndex && spare_ < 0)
+            spare_ = queued_;
+        queued_ = newIndex;
+        giveBackSpare();
+        return;
+    }
+    airFadeL_ = airStateL_;
+    airFadeR_ = airStateR_;
+    airStateL_.fill (0.0f);
+    airStateR_.fill (0.0f);
+    fadeFrom_ = heard;
+    publishedIndex_.store (newIndex, std::memory_order_release);
+    const int third = 0 + 1 + 2 - fadeFrom_ - newIndex;
+    // `third` may already belong to the message thread (its write slot).
+    // Only hand back a bank this thread still holds.
+    if (spare_ == third)
+        giveBackSpare();
+    else if (spare_ == newIndex || spare_ == fadeFrom_)
+        spare_ = -1;
+    fadeLen_ = std::max (1, (int) std::lround (0.020 * (double) sampleRate_));
+    fadePos_ = 0;
+    queued_ = -1;
+    primed_ = true;
+    publishedGen_.fetch_add (1, std::memory_order_release);
+}
+
+void ImageSourceEngine::adoptPosted() noexcept
+{
+    // Called at the start of process(), while audioBusy_ is still 0.
+    const int heard = publishedIndex_.load (std::memory_order_relaxed);
+    if (pendingFresh_.load (std::memory_order_acquire) != 0)
+    {
+        int slot = -1;
+        const int posted = posted_.load (std::memory_order_acquire);
+        int postedKind = 0; // 1 = adopt index, 2 = returned index
+        if (posted >= 0 && posted < kBanks && posted != heard && posted != fadeFrom_)
+        {
+            slot = posted;
+            postedKind = 1;
+        }
+        else if (spare_ >= 0 && spare_ != heard && spare_ != fadeFrom_)
+            slot = spare_;
+        else if (posted >= kSlotReturn && posted < kSlotReturn + kBanks)
+        {
+            const int b = posted - kSlotReturn;
+            if (b != heard && b != fadeFrom_)
+            {
+                slot = b;
+                postedKind = 2;
+            }
+        }
+        if (slot >= 0 && copyPendingInto (slot))
+        {
+            if (slot == spare_)
+                spare_ = -1;
+            if (postedKind != 0)
+            {
+                int expect = posted;
+                posted_.compare_exchange_strong (expect, -1, std::memory_order_acq_rel,
+                                                 std::memory_order_acquire);
+            }
+            beginFadeAudio (slot);
+            return;
+        }
+    }
+    int v = posted_.exchange (-1, std::memory_order_acq_rel);
+    if (v >= 0 && v < kBanks)
+        beginFadeAudio (v);
+    else if (v >= kSlotReturn && v < kSlotReturn + kBanks)
+    {
+        // Put a returned slot back. The message thread owns reclaim; if we
+        // stole it, hand it back with the same encoding.
+        int expect = -1;
+        if (! posted_.compare_exchange_strong (expect, v, std::memory_order_release,
+                                               std::memory_order_relaxed))
+        {
+            if (spare_ < 0)
+                spare_ = v - kSlotReturn;
+        }
+    }
+    giveBackSpare();
+}
+
+void ImageSourceEngine::finishFadeIfNeeded() noexcept
+{
+    if (fadeFrom_ < 0 || fadePos_ < fadeLen_)
+        return;
+    const int oldFrom = fadeFrom_;
+    fadeFrom_ = -1;
+    airFadeL_.fill (0.0f);
+    airFadeR_.fill (0.0f);
+    if (queued_ >= 0)
+    {
+        const int next = queued_;
+        queued_ = -1;
+        if (spare_ < 0)
+            spare_ = oldFrom;
+        beginFadeAudio (next);
+    }
+    else
+    {
+        spare_ = oldFrom;
+        giveBackSpare();
+    }
 }
 
 void ImageSourceEngine::publish (const IsmBuildResult& built) noexcept
 {
-    const uint32_t live = publishedGen_.load (std::memory_order_acquire);
-    int spins = 0;
-    while (audioGen_.load (std::memory_order_acquire) != live && spins < 4000)
+    // Message thread. Never writes fadeFrom_. On a busy audio thread the
+    // geometry stays in the pending slot and is applied from process()
+    // while audioBusy_ is still 0. The live tap bank is not written.
+    publishMeta (built);
+    if (! primed_)
     {
-        ++spins;
+        if (audioBusy_.load (std::memory_order_acquire) != 0)
+        {
+            storePending (built);
+            return;
+        }
+        banks_[0] = built;
+        publishedIndex_.store (0, std::memory_order_release);
+        primed_ = true;
+        publishedGen_.fetch_add (1, std::memory_order_release);
+        return;
     }
 
-    banks_[writeBank_] = built;
-    publishedIndex_.store (writeBank_, std::memory_order_release);
-    publishedGen_.store (live + 1, std::memory_order_release);
-    writeBank_ = 1 - writeBank_;
+    reclaimWriteSlot();
+    if (writeSlot_ < 0 || audioBusy_.load (std::memory_order_acquire) != 0)
+    {
+        // Timeout / no free bank: do not touch fade state or a bank the
+        // audio thread might be reading. writeSlot_ is the only bank this
+        // thread owns; if the audio thread is inside process(), even that
+        // handoff waits.
+        storePending (built);
+        return;
+    }
+
+    banks_[(size_t) writeSlot_] = built;
+    pendingFresh_.store (0, std::memory_order_release);
+    const int prev = posted_.exchange (writeSlot_, std::memory_order_release);
+    if (prev >= 0 && prev < kBanks)
+        writeSlot_ = prev;
+    else if (prev >= kSlotReturn && prev < kSlotReturn + kBanks)
+        writeSlot_ = prev - kSlotReturn;
+    else
+        writeSlot_ = -1;
 }
 
 void ImageSourceEngine::process (const float* in, float* outL, float* outR, int numSamples) noexcept
@@ -594,61 +876,47 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
     if (delay_.empty() || in == nullptr || outL == nullptr || outR == nullptr)
         return;
 
+    adoptPosted();
+    audioBusy_.store (1, std::memory_order_release);
     const int idx = publishedIndex_.load (std::memory_order_acquire);
     const auto& bank = banks_[idx];
+    const int fromIdx = fadeFrom_;
+    const bool fading = fromIdx >= 0 && fromIdx < kBanks && fromIdx != idx;
     const uint32_t gen = publishedGen_.load (std::memory_order_acquire);
     audioGen_.store (gen, std::memory_order_release);
-
-    if (gen != lastAirGen_)
-    {
-        // Same tap count (typical s-only rebuild): keep air state — no click.
-        if (bank.count != lastAirCount_)
-        {
-            airStateL_.fill (0.0f);
-            airStateR_.fill (0.0f);
-        }
-        lastAirCount_ = bank.count;
-        lastAirGen_ = gen;
-    }
+    lastAirCount_ = bank.count;
+    lastAirGen_ = gen;
 
     float* buf = delay_.data();
     const int mask = delayMask_;
     int w = writePos_;
-    const int nTaps = bank.count;
     const float maxDelay = (float) mask - 4.0f;
 
-    for (int n = 0; n < numSamples; ++n)
+    auto accum = [&] (const IsmBuildResult& b, float* airL, float* airR,
+                      float& accL, float& accR, float& accDL, float& accDR,
+                      float& accLL, float& accLR)
     {
-        buf[w] = in[n];
-
-        float accL = 0.0f;
-        float accR = 0.0f;
-        float accDL = 0.0f, accDR = 0.0f;
-        float accLL = 0.0f, accLR = 0.0f;
-
-        for (int t = 0; t < nTaps; ++t)
+        for (int t = 0; t < b.count; ++t)
         {
-            const auto& tap = bank.taps[(size_t) t];
+            const auto& tap = b.taps[(size_t) t];
             const int dL = clampi (tap.delayIntL, 1, (int) maxDelay - 2);
             const int dR = clampi (tap.delayIntR, 1, (int) maxDelay - 2);
             float xL = applyLagrange3 (buf, mask, w, dL, tap.hL);
             float xR = applyLagrange3 (buf, mask, w, dR, tap.hR);
-
             const float gL = tap.airPoleL;
             if (gL > 1.0e-6f)
             {
-                float& s = airStateL_[(size_t) t];
+                float& s = airL[t];
                 s += (1.0f - gL) * (xL - s);
                 xL = s;
             }
             const float gR = tap.airPoleR;
             if (gR > 1.0e-6f)
             {
-                float& s = airStateR_[(size_t) t];
+                float& s = airR[t];
                 s += (1.0f - gR) * (xR - s);
                 xR = s;
             }
-
             accL += xL * tap.gainL;
             accR += xR * tap.gainR;
             if (diffL != nullptr)
@@ -662,7 +930,30 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
                 accLR += xR * tap.lateGainR;
             }
         }
+    };
 
+    for (int n = 0; n < numSamples; ++n)
+    {
+        buf[w] = in[n];
+        float accL = 0.0f, accR = 0.0f, accDL = 0.0f, accDR = 0.0f, accLL = 0.0f, accLR = 0.0f;
+        accum (bank, airStateL_.data(), airStateR_.data(), accL, accR, accDL, accDR, accLL, accLR);
+        float gTo = 1.0f, gFrom = 0.0f;
+        if (fading)
+        {
+            float bL = 0.0f, bR = 0.0f, bDL = 0.0f, bDR = 0.0f, bLL = 0.0f, bLR = 0.0f;
+            accum (banks_[fromIdx], airFadeL_.data(), airFadeR_.data(), bL, bR, bDL, bDR, bLL, bLR);
+            const float t = (float) fadePos_ / (float) std::max (1, fadeLen_);
+            gFrom = std::cos (t * 1.5707963f);
+            gTo = std::sin (t * 1.5707963f);
+            accL = gFrom * bL + gTo * accL;
+            accR = gFrom * bR + gTo * accR;
+            accDL = gFrom * bDL + gTo * accDL;
+            accDR = gFrom * bDR + gTo * accDR;
+            accLL = gFrom * bLL + gTo * accLL;
+            accLR = gFrom * bLR + gTo * accLR;
+            if (fadePos_ < fadeLen_)
+                ++fadePos_;
+        }
         outL[n] = accL;
         outR[n] = accR;
         if (diffL != nullptr)
@@ -677,58 +968,51 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
     }
 
     writePos_ = w;
+    finishFadeIfNeeded();
+    audioBusy_.store (0, std::memory_order_release);
 }
 
 void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int nCh, int numSamples) noexcept
 {
-    processSpeakers (in, out, nCh, nullptr, nullptr, numSamples);
+    processSpeakers (in, out, nCh, nullptr, nullptr, numSamples, nullptr);
 }
 
 void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int nCh,
-                                         float* diffMono, float* lateMono, int numSamples) noexcept
+                                         float* diffMono, float* lateMono, int numSamples,
+                                         float* erMono) noexcept
 {
     if (delay_.empty() || in == nullptr || out == nullptr || nCh <= 0)
         return;
 
+    adoptPosted();
+    audioBusy_.store (1, std::memory_order_release);
     const int idx = publishedIndex_.load (std::memory_order_acquire);
     const auto& bank = banks_[idx];
+    const int fromIdx = fadeFrom_;
+    const bool fading = fromIdx >= 0 && fromIdx < kBanks && fromIdx != idx;
     const uint32_t gen = publishedGen_.load (std::memory_order_acquire);
     audioGen_.store (gen, std::memory_order_release);
-
-    if (gen != lastAirGen_)
-    {
-        if (bank.count != lastAirCount_)
-        {
-            airStateL_.fill (0.0f);
-            airStateR_.fill (0.0f);
-        }
-        lastAirCount_ = bank.count;
-        lastAirGen_ = gen;
-    }
+    lastAirCount_ = bank.count;
+    lastAirGen_ = gen;
 
     float* buf = delay_.data();
     const int mask = delayMask_;
     int w = writePos_;
-    const int nTaps = bank.count;
     const float maxDelay = (float) mask - 4.0f;
     const int chUse = nCh < kMaxSpeakers ? nCh : kMaxSpeakers;
 
-    for (int n = 0; n < numSamples; ++n)
+    auto accum = [&] (const IsmBuildResult& b, float* airL, float* airR,
+                      float* acc, float& accD, float& accLate, float& accEr)
     {
-        buf[w] = in[n];
-
-        float acc[kMaxSpeakers] {};
-        float accD = 0.0f, accLate = 0.0f;
-
-        for (int t = 0; t < nTaps; ++t)
+        for (int t = 0; t < b.count; ++t)
         {
-            const auto& tap = bank.taps[(size_t) t];
+            const auto& tap = b.taps[(size_t) t];
             const int d = clampi (tap.delayIntL, 1, (int) maxDelay - 2);
             float x = applyLagrange3 (buf, mask, w, d, tap.hL);
             const float g = tap.airPoleL;
             if (g > 1.0e-6f)
             {
-                float& s = airStateL_[(size_t) t];
+                float& s = airL[t];
                 s += (1.0f - g) * (x - s);
                 x = s;
             }
@@ -738,13 +1022,48 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
                 if (c >= 0 && c < chUse && tap.spkGain[k] != 0.0f)
                     acc[c] += x * tap.spkGain[k];
             }
-            // D′ buses stay mono pressure — not an early HOA encode (that's E).
             if (diffMono != nullptr)
                 accD += x * 0.5f * (tap.diffGainL + tap.diffGainR);
             if (lateMono != nullptr)
                 accLate += x * 0.5f * (tap.lateGainL + tap.lateGainR);
+            if (erMono != nullptr)
+            {
+                const int dR = clampi (tap.delayIntR, 1, (int) maxDelay - 2);
+                float xR = applyLagrange3 (buf, mask, w, dR, tap.hR);
+                const float gR = tap.airPoleR;
+                if (gR > 1.0e-6f)
+                {
+                    float& sR = airR[t];
+                    sR += (1.0f - gR) * (xR - sR);
+                    xR = sR;
+                }
+                accEr += 0.5f * (x * tap.gainL + xR * tap.gainR);
+            }
         }
+    };
 
+    for (int n = 0; n < numSamples; ++n)
+    {
+        buf[w] = in[n];
+        float acc[kMaxSpeakers] {};
+        float accD = 0.0f, accLate = 0.0f, accEr = 0.0f;
+        accum (bank, airStateL_.data(), airStateR_.data(), acc, accD, accLate, accEr);
+        if (fading)
+        {
+            float bAcc[kMaxSpeakers] {};
+            float bD = 0.0f, bLate = 0.0f, bEr = 0.0f;
+            accum (banks_[fromIdx], airFadeL_.data(), airFadeR_.data(), bAcc, bD, bLate, bEr);
+            const float t = (float) fadePos_ / (float) std::max (1, fadeLen_);
+            const float gFrom = std::cos (t * 1.5707963f);
+            const float gTo = std::sin (t * 1.5707963f);
+            for (int c = 0; c < chUse; ++c)
+                acc[c] = gFrom * bAcc[c] + gTo * acc[c];
+            accD = gFrom * bD + gTo * accD;
+            accLate = gFrom * bLate + gTo * accLate;
+            accEr = gFrom * bEr + gTo * accEr;
+            if (fadePos_ < fadeLen_)
+                ++fadePos_;
+        }
         for (int c = 0; c < chUse; ++c)
             if (out[c] != nullptr)
                 out[c][n] = acc[c];
@@ -752,67 +1071,88 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
             diffMono[n] = accD;
         if (lateMono != nullptr)
             lateMono[n] = accLate;
-
+        if (erMono != nullptr)
+            erMono[n] = accEr;
         w = (w + 1) & mask;
     }
 
     writePos_ = w;
+    finishFadeIfNeeded();
+    audioBusy_.store (0, std::memory_order_release);
 }
 
 int ImageSourceEngine::activeTapCount() const noexcept
 {
-    const int idx = publishedIndex_.load (std::memory_order_acquire);
-    return banks_[idx].count;
+    return readMeta (&CommitMeta::count, 0);
 }
 
 float ImageSourceEngine::publishedHandoffSeconds() const noexcept
 {
-    const int idx = publishedIndex_.load (std::memory_order_acquire);
-    return banks_[idx].lateHandoffSeconds;
+    return readMeta (&CommitMeta::lateHandoffSeconds, 0.0f);
 }
 
 float ImageSourceEngine::publishedHandoffGain() const noexcept
 {
-    const int idx = publishedIndex_.load (std::memory_order_acquire);
-    return banks_[idx].lateHandoffGain;
+    return readMeta (&CommitMeta::lateHandoffGain, 0.0f);
 }
 
 float ImageSourceEngine::publishedHandoffBandEnergy() const noexcept
 {
-    const int idx = publishedIndex_.load (std::memory_order_acquire);
-    return banks_[idx].handoffBandEnergy;
+    return readMeta (&CommitMeta::handoffBandEnergy, 0.0f);
 }
 
 float ImageSourceEngine::publishedInjectScale() const noexcept
 {
-    const int idx = publishedIndex_.load (std::memory_order_acquire);
-    const float s = banks_[idx].injectScale;
-    return s > 1.0e-8f ? s : kEarlyFdnInject;
+    return readMeta (&CommitMeta::injectScale, kEarlyFdnInject);
 }
 
 float ImageSourceEngine::publishedLastOrderEnergy() const noexcept
 {
-    const int idx = publishedIndex_.load (std::memory_order_acquire);
-    return banks_[idx].lastOrderEnergy;
+    return readMeta (&CommitMeta::lastOrderEnergy, 0.0f);
 }
 
 float ImageSourceEngine::publishedScatteredEnergy() const noexcept
 {
-    const int idx = publishedIndex_.load (std::memory_order_acquire);
-    return banks_[idx].scatteredEnergy;
+    return readMeta (&CommitMeta::scatteredEnergy, 0.0f);
 }
 
 float ImageSourceEngine::publishedInjectEnergy() const noexcept
 {
-    const int idx = publishedIndex_.load (std::memory_order_acquire);
-    return banks_[idx].injectEnergy;
+    return readMeta (&CommitMeta::injectEnergy, 0.0f);
 }
 
 float ImageSourceEngine::publishedFadeSeconds() const noexcept
 {
+    return readMeta (&CommitMeta::fadeSeconds, 0.018f);
+}
+
+float ImageSourceEngine::publishedTakeoverSeconds() const noexcept
+{
+    return readMeta (&CommitMeta::takeoverSeconds, 0.020f);
+}
+
+void ImageSourceEngine::debugSetAudioBusy (bool busy) noexcept
+{
+    audioBusy_.store (busy ? 1 : 0, std::memory_order_release);
+}
+
+double ImageSourceEngine::debugHeardBankStamp() const noexcept
+{
+    if (banks_.empty())
+        return -1.0;
     const int idx = publishedIndex_.load (std::memory_order_acquire);
-    const float s = banks_[idx].fadeSeconds;
-    return s > 1.0e-6f ? s : 0.018f;
+    if (idx < 0 || idx >= kBanks)
+        return -1.0;
+    const auto& bank = banks_[(size_t) idx];
+    double s = (double) bank.count * 1.0e6;
+    const int n = bank.count < 64 ? bank.count : 64;
+    for (int i = 0; i < n; ++i)
+    {
+        const auto& tap = bank.taps[(size_t) i];
+        s += (double) tap.delaySeconds * 1.0e3;
+        s += (double) tap.gainL + (double) tap.gainR;
+    }
+    return s;
 }
 
 } // namespace fr

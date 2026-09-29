@@ -439,6 +439,26 @@ int main()
                     && farT->airPoleL > nearT->airPoleL + 1.0e-4f,
                     "farther ISM path has a darker air one-pole");
         expectTrue (nearT != nullptr && nearT->airPoleL > 0.0f, "default air model engages per path");
+
+        // ISO 9613-1:1993 at 20 °C, 50 % RH, 101.325 kPa. The knob's default
+        // 0.0012 is 1× these coefficients, not α itself.
+        const float a1 = fr::iso9613AlphaDbPerM (1000.0f);
+        const float a8 = fr::iso9613AlphaDbPerM (8000.0f);
+        std::printf ("  ISO 9613-1  1 kHz %.6f dB/m  8 kHz %.6f dB/m\n", a1, a8);
+        expectTrue (std::abs (a1 - 0.004665f) < 5.0e-5f, "ISO 9613-1 at 1 kHz is 0.004665 dB/m");
+        expectTrue (std::abs (a8 - 0.105291f) < 5.0e-4f, "ISO 9613-1 at 8 kHz is 0.105291 dB/m");
+        const auto filt = fr::airFilterFromDistance (10.0f, 48000.0f, 0.0012f);
+        const float m1 = fr::airOnePoleMag (filt.pole, 1000.0f, 48000.0f) * filt.gain;
+        const float m8 = fr::airOnePoleMag (filt.pole, 8000.0f, 48000.0f) * filt.gain;
+        const float e1 = std::pow (10.0f, -a1 * 10.0f / 20.0f);
+        const float e8 = std::pow (10.0f, -a8 * 10.0f / 20.0f);
+        std::printf ("  10 m default knob  |H|·g  1 kHz %.5f (ISO %.5f)  8 kHz %.5f (ISO %.5f)\n",
+                     m1, e1, m8, e8);
+        expectTrue (std::abs (m1 - e1) < 1.0e-4f && std::abs (m8 - e8) < 1.0e-4f,
+                    "10 m one-pole matches ISO 9613-1 at 1 kHz and 8 kHz");
+        const auto bypass = fr::airFilterFromDistance (10.0f, 48000.0f, 0.0f);
+        expectTrue (bypass.pole == 0.0f && std::abs (bypass.gain - 1.0f) < 1.0e-6f,
+                    "airAbsorption 0 keeps Habets gain and bypasses the pole");
     }
 
     // Handoff smoke: 50–80 ms window, EDR gain finite, hybrid join not hollow/boomy.
@@ -2550,7 +2570,7 @@ int main()
         expectTrue (std::abs (fr::kDefaultEarlyLateMix - 0.70f) < 1.0e-6f
                     && std::abs (fr::kDefaultScatter - 0.30f) < 1.0e-6f
                     && std::abs (fr::kDefaultLateWidth - 1.20f) < 1.0e-6f
-                    && std::abs (fr::kDefaultDryWet - 0.38f) < 1.0e-6f
+                    && std::abs (fr::kDefaultDryWet - 1.0f) < 1.0e-6f
                     && std::abs (fr::kDefaultRt60 - 3.20f) < 1.0e-6f
                     && std::abs (fr::kDefaultHfDamping - 0.28f) < 1.0e-6f
                     && std::abs (fr::kDefaultModulation - 0.30f) < 1.0e-6f,
@@ -2677,17 +2697,10 @@ int main()
         // F: downmix table + binaural OFF does not change a main-bus hash.
         float hoaFront[16] {};
         fr::encodeHoaAcnSn3d (3, 0.0f, -1.0f, 0.0f, hoaFront);
-        float dL = 0, dR = 0, bL = 0, bR = 0;
+        float dL = 0, dR = 0;
         fr::hoaDownmixStereo (3, hoaFront, dL, dR);
-        fr::hoaBinauralMonitor (3, hoaFront, bL, bR);
         expectTrue (std::abs (dL - dR) < 0.08f && (dL * dL + dR * dR) > 0.2f,
                     "HOA host downmix: front source is near-centre with energy");
-        const uint32_t busA = fr::bufferChecksum (fullOn.fullL.data(), kNe);
-        const uint32_t busB = fr::bufferChecksum (fullUi.fullL.data(), kNe);
-        expectTrue (busA == busB,
-                    "binaural monitor default OFF: main-bus hash unchanged");
-        expectTrue (std::abs (bL) + std::abs (bR) > 0.1f,
-                    "binaural monitor helper is available when explicitly called");
 
         // G: per-face materials / T60(f) distinct from ceilingColor / Focus / Aim.
         fr::IsmConfig gN = d;
@@ -3000,6 +3013,469 @@ int main()
                      hfLo, hfHi);
         expectTrue (hfHi > hfLo * 1.20,
                     "T60 High 1.4 keeps more air-band tail than T60 High 0.5");
+    }
+
+    // D3: HF damping 0% does not shorten the air band via roomKeep / ceilKeep.
+    {
+        float lo = 0.0f, hi = 0.0f;
+        fr::lateT60Bands (3.20f, 1.0f, 1.0f, 0.0f, 14.0f, 0.080f, lo, hi);
+        std::printf ("  HF0 large+dome  t60Hi=%.3f  (knob 3.20, ratio %.3f)\n", hi, hi / 3.20f);
+        expectTrue (std::abs (hi - 3.20f) < 0.02f,
+                    "HF damping 0% does not shorten a large-room dome air band");
+        fr::lateT60Bands (8.0f, 1.0f, 1.0f, 0.0f, 18.0f, 0.080f, lo, hi);
+        std::printf ("  HF0 hall+dome   t60Hi=%.3f  (knob 8.00, ratio %.3f)\n", hi, hi / 8.0f);
+        expectTrue (hi > 7.95f, "HF damping 0% leaves hall+dome T60 high on the knob");
+        fr::lateT60Bands (8.0f, 1.0f, 1.0f, 0.28f, 18.0f, 0.080f, lo, hi);
+        expectTrue (hi < 6.5f, "HF damping above 0 still shortens the air band");
+
+        // HF = 0.28 (the default) must match a915317 roomKeep/ceilKeep on dome presets.
+        auto bandsA915317 = [] (float rt60, float hfDamping, float roomMean, float ceilingColor,
+                                float& t60Lo, float& t60Hi)
+        {
+            const float t60 = fr::clampf (rt60, 0.15f, 12.0f);
+            t60Lo = fr::clampf (t60, 0.12f, 14.0f);
+            const float hf = fr::clampf (hfDamping, 0.0f, 1.0f);
+            const float hfKeep = 1.0f / (1.0f + 2.6f * hf);
+            const float room = std::max (roomMean, 1.5f);
+            const float roomDark = fr::clampf (0.18f * std::log10 (room / 4.333f), 0.0f, 0.22f);
+            const float roomKeep = 1.0f / (1.0f + roomDark * (1.0f - 0.55f * hf));
+            const float ceilKeep = std::max (0.55f, 1.0f - fr::clampf (ceilingColor, 0.0f, 0.12f) * 2.2f);
+            t60Hi = fr::clampf (t60 * hfKeep * roomKeep * ceilKeep, 0.08f, 14.0f);
+        };
+        int domeN = 0;
+        for (int i = 0; i < fr::kNumFanWrapPresets; ++i)
+        {
+            const auto& preset = fr::kFanWrapPresets[i];
+            if (preset.ceiling != fr::CeilingType::dome)
+                continue;
+            ++domeN;
+            const float room = (preset.width + preset.depth + preset.height) / 3.0f;
+            const float ceilC = fr::ceilingFdnColor (preset.ceiling);
+            float loN = 0, hiN = 0, loO = 0, hiO = 0;
+            fr::lateT60Bands (preset.rt60, 1.0f, 1.0f, 0.28f, room, ceilC, loN, hiN);
+            bandsA915317 (preset.rt60, 0.28f, room, ceilC, loO, hiO);
+            std::printf ("  HF0.28 dome %-14s roomMean=%.3f  t60Hi=%.6f  a915317=%.6f\n",
+                         preset.key, room, hiN, hiO);
+            char msg[128];
+            std::snprintf (msg, sizeof msg,
+                           "HF 0.28 dome %s matches a915317 air-band T60", preset.key);
+            expectTrue (std::abs (hiN - hiO) < 1.0e-5f, msg);
+            fr::lateT60Bands (preset.rt60, 1.0f, 1.0f, 0.0f, room, ceilC, loN, hiN);
+            expectTrue (std::abs (hiN - preset.rt60) < 0.02f,
+                        "HF 0 dome preset does not shorten the air band");
+        }
+        expectTrue (domeN >= 4, "Fan/Wrap dome presets are covered");
+    }
+
+    // H5: Ambisonic processSurround uses HOA width (W untouched), not the bed mean.
+    {
+        float dec[16 * 16];
+        fr::fillFdnDecodeHoa (3, dec);
+        auto field = [&] (bool hoaWidth, float width, double& eW, double& eY)
+        {
+            fr::FdnReverb fdn;
+            fdn.prepare (48000.0);
+            fr::FdnConfig c;
+            c.sampleRate = 48000.0f;
+            c.rt60 = 1.20f;
+            c.hfDamping = 0.0f;
+            c.modulation = 0.0f;
+            c.lateWidth = width;
+            c.predelaySeconds = 0.0f;
+            c.handoffSeconds = 0.020f;
+            c.handoffGain = 0.40f;
+            fdn.setConfig (c);
+            fdn.setSurroundDecode (dec, 16);
+            fdn.setLateWidthAmbisonic (hoaWidth);
+            constexpr int n = 8192;
+            std::vector<float> in ((size_t) n, 0.0f);
+            in[0] = 1.0f;
+            std::array<std::vector<float>, 16> ch {};
+            float* ptr[16];
+            for (int k = 0; k < 16; ++k)
+            {
+                ch[(size_t) k].assign ((size_t) n, 0.0f);
+                ptr[k] = ch[(size_t) k].data();
+            }
+            fdn.processSurround (in.data(), ptr, 16, n);
+            eW = eY = 0.0;
+            for (int i = 0; i < n; ++i)
+            {
+                eW += (double) ch[0][(size_t) i] * ch[0][(size_t) i];
+                eY += (double) ch[1][(size_t) i] * ch[1][(size_t) i];
+            }
+        };
+        double wRef = 0, yRef = 0, wHoa = 0, yHoa = 0, wBed = 0, yBed = 0;
+        field (true, 1.0f, wRef, yRef);
+        field (true, 1.20f, wHoa, yHoa);
+        field (false, 1.20f, wBed, yBed);
+        const double wRatio = wHoa / std::max (1.0e-18, wRef);
+        const double yRatio = yHoa / std::max (1.0e-18, yRef);
+        const double wBedRatio = wBed / std::max (1.0e-18, wRef);
+        std::printf ("  HOA width  W@1.2/W@1=%.4f  Y@1.2/Y@1=%.4f  bedW@1.2/W@1=%.4f\n",
+                     wRatio, yRatio, wBedRatio);
+        expectTrue (std::abs (wRatio - 1.0) < 0.03,
+                    "HOA lateWidth 1.2 leaves W energy alone");
+        expectTrue (yRatio > 1.30, "HOA lateWidth 1.2 raises Y");
+        expectTrue (std::abs (wBedRatio - 1.0) > std::abs (wRatio - 1.0) + 0.02,
+                    "bed lateWidth would have moved W; HOA path does not");
+    }
+
+    // C2: unitary feedback. Measured T30 (Schroeder, −5…−35 dB) stays on the RT60 knob
+    // with modulation off, at the 30% default, and at 100%. HF damping is 0 so the
+    // air band is the same T60 (D3); the knob is then the full-band decay.
+    {
+        struct Biquad
+        {
+            float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+            float tick (float x) noexcept
+            {
+                const float y = b0 * x + z1;
+                z1 = b1 * x - a1 * y + z2;
+                z2 = b2 * x - a2 * y;
+                return y;
+            }
+        };
+        auto butterLow = [] (float fc, float fs)
+        {
+            const float k = std::tan (3.14159265358979323846f * fc / fs);
+            const float s2 = 1.41421356237f;
+            const float norm = 1.0f / (1.0f + s2 * k + k * k);
+            Biquad b;
+            b.b0 = k * k * norm;
+            b.b1 = 2.0f * b.b0;
+            b.b2 = b.b0;
+            b.a1 = 2.0f * (k * k - 1.0f) * norm;
+            b.a2 = (1.0f - s2 * k + k * k) * norm;
+            return b;
+        };
+        auto butterHigh = [] (float fc, float fs)
+        {
+            const float k = std::tan (3.14159265358979323846f * fc / fs);
+            const float s2 = 1.41421356237f;
+            const float norm = 1.0f / (1.0f + s2 * k + k * k);
+            Biquad b;
+            b.b0 = norm;
+            b.b1 = -2.0f * norm;
+            b.b2 = norm;
+            b.a1 = 2.0f * (k * k - 1.0f) * norm;
+            b.a2 = (1.0f - s2 * k + k * k) * norm;
+            return b;
+        };
+        auto t60Of = [] (const std::vector<float>& power, double fs) -> double
+        {
+            const int n = (int) power.size();
+            std::vector<double> sch ((size_t) n);
+            double acc = 0.0;
+            for (int i = n - 1; i >= 0; --i)
+            {
+                acc += (double) power[(size_t) i];
+                sch[(size_t) i] = acc;
+            }
+            if (sch[0] <= 1.0e-30)
+                return -1.0;
+            double sw = 0, st = 0, sd = 0, stt = 0, std_ = 0;
+            int count = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                if (sch[(size_t) i] <= 0.0)
+                    break;
+                const double db = 10.0 * std::log10 (sch[(size_t) i] / sch[0]);
+                if (db > -5.0)
+                    continue;
+                if (db < -35.0)
+                    break;
+                const double t = (double) i / fs;
+                sw += 1.0;
+                st += t;
+                sd += db;
+                stt += t * t;
+                std_ += t * db;
+                ++count;
+            }
+            if (count < 200)
+                return -1.0;
+            const double denom = sw * stt - st * st;
+            const double slope = (sw * std_ - st * sd) / denom;
+            return slope < 0.0 ? -60.0 / slope : -1.0;
+        };
+
+        constexpr double fs = 48000.0;
+        constexpr float knob = 3.20f;
+        constexpr int n = 48000 * 6;
+        const float mods[] = { 0.0f, 0.30f, 1.0f };
+        double airAtMod[3] = {};
+        int modIndex = 0;
+        for (float mod : mods)
+        {
+            fr::FdnReverb fdn;
+            fdn.prepare (fs);
+            fr::FdnConfig c;
+            c.sampleRate = (float) fs;
+            c.rt60 = knob;
+            c.hfDamping = 0.0f;
+            c.predelaySeconds = 0.0f;
+            c.handoffSeconds = 0.0f;
+            c.handoffGain = 0.50f;
+            c.roomMean = 4.333f;
+            c.ceilingColor = 0.0f;
+            c.t60LoRatio = 1.0f;
+            c.t60HiRatio = 1.0f;
+            c.modulation = mod;
+            c.lateWidth = 1.0f;
+            fdn.setConfig (c);
+            std::vector<float> in ((size_t) n, 0.0f), L ((size_t) n), R ((size_t) n);
+            in[0] = 1.0f;
+            fdn.process (in.data(), L.data(), R.data(), n);
+
+            std::vector<float> broad ((size_t) n), band ((size_t) n);
+            for (int i = 0; i < n; ++i)
+                broad[(size_t) i] = L[(size_t) i] * L[(size_t) i] + R[(size_t) i] * R[(size_t) i];
+
+            auto hpL1 = butterHigh (500.0f, (float) fs);
+            auto hpL2 = butterHigh (500.0f, (float) fs);
+            auto lpL1 = butterLow (1000.0f, (float) fs);
+            auto lpL2 = butterLow (1000.0f, (float) fs);
+            auto hpR1 = butterHigh (500.0f, (float) fs);
+            auto hpR2 = butterHigh (500.0f, (float) fs);
+            auto lpR1 = butterLow (1000.0f, (float) fs);
+            auto lpR2 = butterLow (1000.0f, (float) fs);
+            for (int i = 0; i < n; ++i)
+            {
+                float yL = lpL2.tick (lpL1.tick (hpL2.tick (hpL1.tick (L[(size_t) i]))));
+                float yR = lpR2.tick (lpR1.tick (hpR2.tick (hpR1.tick (R[(size_t) i]))));
+                band[(size_t) i] = yL * yL + yR * yR;
+            }
+            const double tBroad = t60Of (broad, fs);
+            const double tBand = t60Of (band, fs);
+
+            auto hpA1 = butterHigh (6000.0f, (float) fs);
+            auto hpA2 = butterHigh (6000.0f, (float) fs);
+            auto lpA1 = butterLow (10000.0f, (float) fs);
+            auto lpA2 = butterLow (10000.0f, (float) fs);
+            auto hpB1 = butterHigh (6000.0f, (float) fs);
+            auto hpB2 = butterHigh (6000.0f, (float) fs);
+            auto lpB1 = butterLow (10000.0f, (float) fs);
+            auto lpB2 = butterLow (10000.0f, (float) fs);
+            std::vector<float> air ((size_t) n);
+            for (int i = 0; i < n; ++i)
+            {
+                const float yL = lpA2.tick (lpA1.tick (hpA2.tick (hpA1.tick (L[(size_t) i]))));
+                const float yR = lpB2.tick (lpB1.tick (hpB2.tick (hpB1.tick (R[(size_t) i]))));
+                air[(size_t) i] = yL * yL + yR * yR;
+            }
+            const double tAir = t60Of (air, fs);
+            airAtMod[modIndex++] = tAir;
+            std::printf ("  DSP batch1 T60  mod=%.2f  broad=%.3f  band500-1k=%.3f  air6-10k=%.3f  knob=%.2f\n",
+                         mod, tBroad, tBand, tAir, knob);
+            const bool broadOk = tBroad > 0.0 && std::abs (tBroad - knob) / knob < 0.10;
+            const bool bandOk = tBand > 0.0 && std::abs (tBand - knob) / knob < 0.10;
+            char msgB[96], msgN[96];
+            std::snprintf (msgB, sizeof msgB, "broadband T60 within 10%% of RT60 at modulation %.2f", mod);
+            std::snprintf (msgN, sizeof msgN, "500 Hz–1 kHz T60 within 10%% of RT60 at modulation %.2f", mod);
+            expectTrue (broadOk, msgB);
+            expectTrue (bandOk, msgN);
+        }
+        std::printf ("  DSP batch1 air6-10k  mod0=%.3f  mod0.30=%.3f (%.1f%%)  mod1=%.3f (%.1f%%)\n",
+                     airAtMod[0], airAtMod[1],
+                     100.0 * (airAtMod[1] - airAtMod[0]) / std::max (1.0e-9, airAtMod[0]),
+                     airAtMod[2],
+                     100.0 * (airAtMod[2] - airAtMod[0]) / std::max (1.0e-9, airAtMod[0]));
+        expectTrue (airAtMod[0] > 1.0 && airAtMod[1] > 0.0
+                        && std::abs (airAtMod[1] - airAtMod[0]) / airAtMod[0] < 0.10,
+                    "6–10 kHz T30 at modulation 0.30 stays within 10% of modulation 0");
+
+        // Measured air-band decay (not the parameter). Large dome room, HF 0
+        // must track the knob; HF 0.28 is the restored a915317 shortening.
+        auto measureAir = [&] (float hf, float mod, float room, float ceiling, float rt,
+                               double* broadOut) -> double
+        {
+            fr::FdnReverb fdn;
+            fdn.prepare (fs);
+            fr::FdnConfig c;
+            c.sampleRate = (float) fs;
+            c.rt60 = rt;
+            c.hfDamping = hf;
+            c.predelaySeconds = 0.0f;
+            c.handoffSeconds = 0.0f;
+            c.handoffGain = 0.50f;
+            c.roomMean = room;
+            c.ceilingColor = ceiling;
+            c.t60LoRatio = 1.0f;
+            c.t60HiRatio = 1.0f;
+            c.modulation = mod;
+            c.lateWidth = 1.0f;
+            fdn.setConfig (c);
+            std::vector<float> in ((size_t) n, 0.0f), L ((size_t) n), R ((size_t) n);
+            in[0] = 1.0f;
+            fdn.process (in.data(), L.data(), R.data(), n);
+            auto hp1 = butterHigh (6000.0f, (float) fs);
+            auto hp2 = butterHigh (6000.0f, (float) fs);
+            auto lp1 = butterLow (10000.0f, (float) fs);
+            auto lp2 = butterLow (10000.0f, (float) fs);
+            auto hp3 = butterHigh (6000.0f, (float) fs);
+            auto hp4 = butterHigh (6000.0f, (float) fs);
+            auto lp3 = butterLow (10000.0f, (float) fs);
+            auto lp4 = butterLow (10000.0f, (float) fs);
+            std::vector<float> air ((size_t) n), broad ((size_t) n);
+            for (int i = 0; i < n; ++i)
+            {
+                broad[(size_t) i] = L[(size_t) i] * L[(size_t) i] + R[(size_t) i] * R[(size_t) i];
+                const float yL = lp2.tick (lp1.tick (hp2.tick (hp1.tick (L[(size_t) i]))));
+                const float yR = lp4.tick (lp3.tick (hp4.tick (hp3.tick (R[(size_t) i]))));
+                air[(size_t) i] = yL * yL + yR * yR;
+            }
+            const double tAir = t60Of (air, fs);
+            const double tBroad = t60Of (broad, fs);
+            float loP = 0, hiP = 0;
+            fr::lateT60Bands (rt, 1.0f, 1.0f, hf, room, ceiling, loP, hiP);
+            std::printf ("  DSP batch1 measured  hf=%.2f mod=%.2f room=%.3f ceil=%.3f  broad=%.3f  air6-10k=%.3f  t60Hi=%.3f\n",
+                         hf, mod, room, ceiling, tBroad, tAir, hiP);
+            if (broadOut != nullptr)
+                *broadOut = tBroad;
+            return tAir;
+        };
+        const float domeRoom = (20.0f + 14.0f + 12.0f) / 3.0f; // fanArena
+        const float domeCeil = fr::ceilingFdnColor (fr::CeilingType::dome);
+        const double airHf0 = measureAir (0.0f, 0.0f, domeRoom, domeCeil, knob, nullptr);
+        const double airHf28 = measureAir (0.28f, 0.0f, domeRoom, domeCeil, knob, nullptr);
+        double factoryBroad = -1.0;
+        measureAir (0.28f, 0.30f, 4.333f, 0.0f, knob, &factoryBroad);
+        expectTrue (airHf0 > 0.0 && std::abs (airHf0 - knob) / knob < 0.12,
+                    "HF 0 dome air-band T30 stays near the RT60 knob");
+        expectTrue (airHf28 > 0.0 && airHf28 < airHf0 * 0.85f,
+                    "HF 0.28 dome air-band T30 is shorter than HF 0");
+        // Factory point: body stays on the 3.20 s knob, air band is hfKeep≈0.58
+        // (t60Hi 1.852 s). The −5…−35 dB full-band fit lands between them.
+        // The 12 ms velvet inject does not change the loop gain. It does move
+        // this broadband fit (2.651 s before the velvet → about 2.57 s), because
+        // the onset is no longer one sample. 6–10 kHz stays on the air band.
+        char msgFactory[180];
+        std::snprintf (msgFactory, sizeof msgFactory,
+                       "factory HF 0.28 mod 30%% broadband T30 is %.3f s (window 2.50-2.72)",
+                       factoryBroad);
+        expectTrue (factoryBroad > 2.50 && factoryBroad < 2.72, msgFactory);
+    }
+
+    // ISM→FDN energy handoff. ER is delayed by the 8 ms pre-delay, the same
+    // shift the processor applies, then mixed at Early/Late 0.70 with scatter 0
+    // (kEarly 0.58). The late bridge should be up while specular energy is
+    // falling, and it must not stack on the early peak.
+    {
+        fr::IsmConfig d;
+        d.lx = 6.0f;
+        d.ly = 4.0f;
+        d.lz = 3.0f;
+        d.src = { 2.0f, 1.5f, 1.6f };
+        d.lis = { 4.5f, 2.8f, 1.6f };
+        d.order = 3;
+        d.beta = 0.98f;
+        d.randomize = false;
+        d.sampleRate = 48000.0f;
+        d.airAbsorption = 0.0012f;
+        d.rt60 = 3.2f;
+        d.includeDirect = false;
+        d.applyMakeup = true;
+        d.scatter = 0.0f;
+        const auto early = fr::ImageSourceEngine::buildTaps (d);
+        expectTrue (early.takeoverSeconds + 0.004f < early.lateHandoffSeconds,
+                    "late bridge starts before the D3 fade");
+
+        fr::FdnConfig fc;
+        fc.sampleRate = 48000.0f;
+        fc.rt60 = 3.2f;
+        fc.hfDamping = 0.28f;
+        fc.predelaySeconds = 0.008f;
+        fc.handoffSeconds = early.lateHandoffSeconds;
+        fc.handoffGain = early.lateHandoffGain;
+        fc.roomMean = (6.0f + 4.0f + 3.0f) / 3.0f;
+        fc.modulation = 0.0f;
+        fc.lateWidth = 1.0f;
+        fc.velvet = 1.0f;
+        fc.takeoverSeconds = early.takeoverSeconds;
+
+        constexpr int n = 12000;
+        constexpr int pred = 384; // 8 ms
+        fr::ParallelRender r;
+        fr::renderErFdnFull (early, fc, early.injectScale, n, r);
+        const float wE = 0.30f * 0.58f;
+        const float wL = 0.70f;
+        std::vector<float> wetL ((size_t) n), wetR ((size_t) n);
+        constexpr int kBin = 192; // 4 ms
+        const int nBin = n / kBin;
+        std::vector<double> eEr ((size_t) nBin), eFd ((size_t) nBin), eW ((size_t) nBin);
+        for (int b = 0; b < nBin; ++b)
+        {
+            double er = 0, fd = 0, ww = 0;
+            for (int i = 0; i < kBin; ++i)
+            {
+                const int k = b * kBin + i;
+                const int erI = k - pred;
+                const float el = erI >= 0 ? r.erL[(size_t) erI] : 0.0f;
+                const float ergt = erI >= 0 ? r.erR[(size_t) erI] : 0.0f;
+                const float fl = r.fdnL[(size_t) k];
+                const float frs = r.fdnR[(size_t) k];
+                er += (double) el * el + (double) ergt * ergt;
+                fd += (double) fl * fl + (double) frs * frs;
+                const float wl = wE * el + wL * fl;
+                const float wr = wE * ergt + wL * frs;
+                ww += (double) wl * wl + (double) wr * wr;
+                wetL[(size_t) k] = wl;
+                wetR[(size_t) k] = wr;
+            }
+            eEr[(size_t) b] = er;
+            eFd[(size_t) b] = fd;
+            eW[(size_t) b] = ww;
+        }
+        auto db = [] (double e) { return 10.0 * std::log10 (std::max (e, 1.0e-20)); };
+        std::printf ("  takeover %.2f ms  fade0 %.2f ms  fade %.2f ms\n",
+                     early.takeoverSeconds * 1000.0f,
+                     early.lateHandoffSeconds * 1000.0f,
+                     early.fadeSeconds * 1000.0f);
+        std::printf ("  handoff 4 ms bins (ER delayed 8 ms, mix 0.70, scatter 0)\n");
+        std::printf ("  ms      ER dB    FDN dB   wet dB\n");
+        int peakB = 0;
+        for (int b = 0; b < nBin && b < 30; ++b)
+        {
+            if (eW[(size_t) b] > eW[(size_t) peakB])
+                peakB = b;
+            std::printf ("  %5.1f  %7.2f  %7.2f  %7.2f\n",
+                         (b * kBin) / 48.0, db (eEr[(size_t) b]), db (eFd[(size_t) b]), db (eW[(size_t) b]));
+        }
+        const double peak = eW[(size_t) peakB];
+        double worst = peak;
+        double hottest = peak;
+        for (int b = peakB; b < nBin && b * kBin < 100 * 48; ++b)
+        {
+            worst = std::min (worst, eW[(size_t) b]);
+            hottest = std::max (hottest, eW[(size_t) b]);
+        }
+        std::printf ("  peak bin %.1f ms  %.2f dB   worst after peak %.2f dB (%.2f dB down)  hottest %.2f dB\n",
+                     peakB * 4.0, db (peak), db (worst), db (peak) - db (worst), db (hottest));
+        expectTrue (db (peak) - db (worst) < 13.5,
+                    "wet energy after the early peak stays within 13.5 dB (no handoff hole)");
+        expectTrue (db (hottest) < db (peak) + 1.5,
+                    "no later bin exceeds the early peak by 1.5 dB (no doubled onset)");
+        expectTrue (eFd[(size_t) peakB] * 100.0 < eEr[(size_t) peakB],
+                    "the late field is quiet on the early-energy peak");
+
+        const int tail0 = (int) std::lround ((0.008 + early.lateHandoffSeconds + early.fadeSeconds) * 48000.0);
+        const int tail1 = std::min (n, tail0 + 960);
+        double erTail = 0, fdTail = 0;
+        for (int i = tail0; i < tail1; ++i)
+        {
+            const int erI = i - pred;
+            if (erI >= 0)
+                erTail += (double) r.erL[(size_t) erI] * r.erL[(size_t) erI]
+                        + (double) r.erR[(size_t) erI] * r.erR[(size_t) erI];
+            fdTail += (double) r.fdnL[(size_t) i] * r.fdnL[(size_t) i]
+                    + (double) r.fdnR[(size_t) i] * r.fdnR[(size_t) i];
+        }
+        std::printf ("  after fade  ER %.2f dB  FDN %.2f dB\n", db (erTail), db (fdTail));
+        expectTrue (fdTail > erTail * 4.0,
+                    "after the D3 fade the FDN holds the energy");
+        (void) wetL;
+        (void) wetR;
     }
 
     if (gFails != 0)

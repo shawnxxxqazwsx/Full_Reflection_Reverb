@@ -1,6 +1,10 @@
 #include "PluginProcessor.h"
+
+#include <algorithm>
+#if ! defined (FRR_DSP_BATCH1_TEST)
 #include "PluginEditor.h"
 #include "PlanEditor.h"
+#endif
 #include "UiMode.h"
 #include "FanWrapPresets.h"
 #include "Materials.h"
@@ -266,6 +270,7 @@ void FullReflectionReverbProcessor::rebuildEarly() noexcept
     ism_.publish (built);
 
     auto fdnCfg = currentFdnConfig (built.lateHandoffSeconds, built.lateHandoffGain);
+    fdnCfg.takeoverSeconds = built.takeoverSeconds;
     const bool scaleChanged = std::abs (fdnCfg.roomMean - fdnRoomMean_) > 1.0e-3f
                               || std::abs (fdnCfg.sampleRate - fdnScaleFs_) > 0.5f;
     if (scaleChanged)
@@ -288,6 +293,7 @@ void FullReflectionReverbProcessor::applyLateConfig() noexcept
     const float gain = fr::handoffGainFromEdr (tMix, ism_.publishedHandoffBandEnergy(),
                                               readParam (IDs::rt60));
     auto fdnCfg = currentFdnConfig (fade0, gain);
+    fdnCfg.takeoverSeconds = ism_.publishedTakeoverSeconds();
     fdn_.setConfig (fdnCfg); // no allocation — safe on the audio thread
 }
 
@@ -304,14 +310,28 @@ void FullReflectionReverbProcessor::prepareToPlay (double sampleRate, int sample
     bedDiff_.prepare (sampleRate);
     applyImmersiveRouting();
     rebuildEarly();
+    // C1: FdnConfig struct defaults (rt60 2.5 / hf 0.35 / mod 0 / width 1)
+    // must not survive prepare. Restored state is already in the APVTS.
+    applyLateConfig();
 
     const double ramp = 0.03;
     dryWetSm_.reset (sampleRate, ramp);
     mixSm_.reset (sampleRate, ramp);
     gainSm_.reset (sampleRate, ramp);
+    settingSm_.reset (sampleRate, ramp);
+    bypassSm_.reset (sampleRate, 0.015);
     dryWetSm_.setCurrentAndTargetValue (readParam (IDs::dryWet));
     mixSm_.setCurrentAndTargetValue (readParam (IDs::earlyLateMix));
     gainSm_.setCurrentAndTargetValue (fr::dbToGain (readParam (IDs::outputGain)));
+    settingSm_.setCurrentAndTargetValue (wetSettingTarget());
+    bypassSm_.setCurrentAndTargetValue (readParam (IDs::bypass) >= 0.5f ? 1.0f : 0.0f);
+    audioSmooth_ = 1.0f - std::exp (-1.0f / ((float) sampleRate * 0.020f));
+    kEarlySm_ = fr::earlyWetGain (readParam (IDs::scatter));
+    injSm_ = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
+    erPredelay_.prepare (sampleRate);
+    wetHp_.setSampleRate (sampleRate);
+    for (auto& s : wetHpState_)
+        s.reset();
 
     geometryDirty_.store (false);
     lateDirty_.store (false);
@@ -321,10 +341,13 @@ void FullReflectionReverbProcessor::releaseResources()
 {
     ism_.reset();
     fdn_.reset();
+    erPredelay_.reset();
     smear_.reset();
     erBlur_.reset();
     lateDiff_.reset();
     bedDiff_.reset();
+    for (auto& s : wetHpState_)
+        s.reset();
 }
 
 namespace
@@ -527,6 +550,10 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
 {
     hostMap_.fill (-1);
     inMixW_.fill (0.0f);
+    dryMono_.fill (0.0f);
+    dryL_.fill (0.0f);
+    dryR_.fill (0.0f);
+    dryEncoded_ = false;
 
     const auto out = getBusesLayout().getMainOutputChannelSet();
     const auto in  = getBusesLayout().getMainInputChannelSet();
@@ -537,6 +564,7 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
     lfeIndex_ = layout.lfeIndex;
     hoaMimo_ = false;
     fdn_.setSurroundEncode (nullptr, 0);
+    fdn_.setLateWidthAmbisonic (fr::isAmbisonicKind (immersiveKind_));
 
     if (immersiveKind_ == fr::ImmersiveLayout::atmos916
         || immersiveKind_ == fr::ImmersiveLayout::itu916)
@@ -617,6 +645,61 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
             inMixW_[(size_t) i] = 0.50f;
     }
 
+    if (fr::isAmbisonicKind (immersiveKind_))
+    {
+        const int order = fr::hoaOrderOf (immersiveKind_);
+        const int nCh = fr::hoaChannelCount (immersiveKind_);
+        float encL[fr::kMaxHoaChannels] {};
+        float encR[fr::kMaxHoaChannels] {};
+        float dx = 0.0f, dy = 0.0f, dz = 0.0f;
+        fr::azElToRoomDir (30.0f, 0.0f, dx, dy, dz);
+        fr::encodeHoaAcnSn3d (order, dx, dy, dz, encL);
+        fr::azElToRoomDir (-30.0f, 0.0f, dx, dy, dz);
+        fr::encodeHoaAcnSn3d (order, dx, dy, dz, encR);
+        constexpr float kPan = 0.70710678118f; // equal-power, two virtual sources
+        for (int acn = 0; acn < nCh; ++acn)
+        {
+            const int host = hostMap_[(size_t) acn];
+            if (host < 0 || host >= fr::kMaxSpeakers)
+                continue;
+            dryL_[(size_t) host] = kPan * encL[acn];
+            dryR_[(size_t) host] = kPan * encR[acn];
+            if (acn == 0)
+                dryMono_[(size_t) host] = 1.0f; // SN3D W only
+        }
+        dryEncoded_ = true;
+    }
+    else if (layoutCount_ > 0)
+    {
+        int hL = -1, hR = -1, hC = -1;
+        for (int s = 0; s < layout.count && s < fr::kMaxSpeakers; ++s)
+        {
+            const int h = hostMap_[(size_t) s];
+            if (layout.spk[s].role == fr::SpkRole::L)
+                hL = h;
+            else if (layout.spk[s].role == fr::SpkRole::R)
+                hR = h;
+            else if (layout.spk[s].role == fr::SpkRole::C)
+                hC = h;
+        }
+        auto put = [] (std::array<float, fr::kMaxSpeakers>& g, int h, float v)
+        {
+            if (h >= 0 && h < fr::kMaxSpeakers)
+                g[(size_t) h] = v;
+        };
+        put (dryL_, hL, 1.0f);
+        put (dryR_, hR, 1.0f);
+        if (hC >= 0)
+            put (dryMono_, hC, 1.0f);
+        else
+        {
+            constexpr float kEq = 0.70710678118f;
+            put (dryMono_, hL, kEq);
+            put (dryMono_, hR, kEq);
+        }
+        dryEncoded_ = true;
+    }
+
     if (in.size() <= 2)
     {
         inMixW_[0] = in.size() == 1 ? 1.0f : 0.5f;
@@ -642,6 +725,213 @@ void FullReflectionReverbProcessor::processorLayoutsChanged()
 {
     applyImmersiveRouting();
     geometryDirty_.store (true, std::memory_order_release);
+}
+
+float FullReflectionReverbProcessor::dryAtHost (int host, int nIn, float in0, float in1,
+                                                float passthrough) const noexcept
+{
+    if (dryEncoded_ && nIn <= 2)
+    {
+        if (host < 0 || host >= fr::kMaxSpeakers)
+            return 0.0f;
+        if (nIn <= 1)
+            return dryMono_[(size_t) host] * in0;
+        return dryL_[(size_t) host] * in0 + dryR_[(size_t) host] * in1;
+    }
+    return passthrough;
+}
+
+void FullReflectionReverbProcessor::ErPredelay::prepare (double sampleRate) noexcept
+{
+    sr = sampleRate > 1.0 ? sampleRate : 48000.0;
+    fadeLen = std::max (1, (int) std::lround (0.020 * sr));
+    int need = (int) (0.105 * sr) + 8;
+    int m = 1;
+    while (m < need)
+        m <<= 1;
+    mask = m - 1;
+    buf.assign ((size_t) m * (size_t) fr::kMaxSpeakers, 0.0f);
+    write = 0;
+    primed = false;
+    fadeLeft = 0;
+    fromG = 1.0f;
+    auxG = 0.0f;
+}
+
+void FullReflectionReverbProcessor::ErPredelay::reset() noexcept
+{
+    std::fill (buf.begin(), buf.end(), 0.0f);
+    write = 0;
+    primed = false;
+    fadeLeft = 0;
+    fromG = 1.0f;
+    auxG = 0.0f;
+}
+
+void FullReflectionReverbProcessor::ErPredelay::process (float** ch, int nCh, int n, float delaySec) noexcept
+{
+    if (ch == nullptr || nCh <= 0 || n <= 0 || buf.empty())
+        return;
+    const float target = fr::clampf (delaySec, 0.0f, 0.10f) * (float) sr;
+    if (! primed)
+    {
+        fromS = toS = target;
+        fromG = 1.0f;
+        auxG = 0.0f;
+        primed = true;
+        fadeLeft = 0;
+    }
+    else if (fadeLeft > 0 && std::abs (target - toS) > 0.5f)
+    {
+        // The fade is a blend of two reads. Restarting from only the
+        // energy-weighted delay (or from the old destination) does not
+        // match that blend, so the next sample steps. Freeze the blend
+        // that is playing now and crossfade from it to the new target.
+        const float t = 1.0f - (float) fadeLeft / (float) std::max (1, fadeLen);
+        const float gF = std::cos (t * 1.5707963f);
+        const float gT = std::sin (t * 1.5707963f);
+        const float wAux = gF * auxG;
+        const float wFrom = gF * fromG;
+        const float wTo = gT;
+        struct Tap { float d, w; };
+        Tap taps[3] = { { auxS, wAux }, { fromS, wFrom }, { toS, wTo } };
+        if (std::abs (taps[0].w) < std::abs (taps[1].w)) std::swap (taps[0], taps[1]);
+        if (std::abs (taps[1].w) < std::abs (taps[2].w)) std::swap (taps[1], taps[2]);
+        if (std::abs (taps[0].w) < std::abs (taps[1].w)) std::swap (taps[0], taps[1]);
+        if (std::abs (taps[2].w) < 1.0e-4f)
+        {
+            auxS = taps[0].d;
+            auxG = taps[0].w;
+            fromS = taps[1].d;
+            fromG = taps[1].w;
+        }
+        else
+        {
+            const float e1 = taps[1].w * taps[1].w;
+            const float e2 = taps[2].w * taps[2].w;
+            const float es = std::max (1.0e-12f, e1 + e2);
+            auxS = taps[0].d;
+            auxG = taps[0].w;
+            fromS = (taps[1].d * e1 + taps[2].d * e2) / es;
+            fromG = std::sqrt (es);
+        }
+        toS = target;
+        fadeLeft = fadeLen;
+    }
+    else if (fadeLeft <= 0 && std::abs (target - toS) > 0.5f)
+    {
+        fromS = toS;
+        fromG = 1.0f;
+        auxG = 0.0f;
+        toS = target;
+        fadeLeft = fadeLen;
+    }
+    else if (fadeLeft <= 0)
+    {
+        toS = target;
+    }
+    const int cap = mask + 1;
+    const int use = nCh < fr::kMaxSpeakers ? nCh : fr::kMaxSpeakers;
+    auto readAt = [&] (const float* line, float d) noexcept
+    {
+        if (d < 1.0f)
+            d = 0.0f;
+        const int i0 = (int) std::floor (d);
+        const float frac = d - (float) i0;
+        int r0 = write - i0;
+        r0 &= mask;
+        int r1 = r0 - 1;
+        r1 &= mask;
+        return line[r0] + frac * (line[r1] - line[r0]);
+    };
+    for (int i = 0; i < n; ++i)
+    {
+        float gFrom = 0.0f, gTo = 1.0f, d0 = toS, d1 = toS;
+        if (fadeLeft > 0)
+        {
+            const float t = 1.0f - (float) fadeLeft / (float) std::max (1, fadeLen);
+            gFrom = std::cos (t * 1.5707963f);
+            gTo = std::sin (t * 1.5707963f);
+            d0 = fromS;
+            d1 = toS;
+            --fadeLeft;
+        }
+        for (int c = 0; c < use; ++c)
+        {
+            if (ch[c] == nullptr)
+                continue;
+            float* line = buf.data() + (size_t) c * (size_t) cap;
+            const float x = ch[c][i];
+            // Write first. A delay of 0 must return this sample. Reading
+            // before the write returned one full buffer (~170 ms) behind.
+            line[write] = x;
+            float y = gTo * readAt (line, d1);
+            if (gFrom > 0.0f)
+            {
+                y += gFrom * fromG * readAt (line, d0);
+                if (auxG != 0.0f)
+                    y += gFrom * auxG * readAt (line, auxS);
+            }
+            ch[c][i] = y;
+        }
+        if (fadeLeft == 0)
+        {
+            fromS = toS;
+            fromG = 1.0f;
+            auxG = 0.0f;
+        }
+        write = (write + 1) & mask;
+    }
+}
+
+void FullReflectionReverbProcessor::processBypass (juce::AudioBuffer<float>& buffer,
+                                                   int n, int nIn, int nOut)
+{
+    // dry/wet 0 uses the smoothed output gain and constant-power 1. Bypass
+    // must write that same encoded dry, and it must keep advancing gainSm_.
+    // A raw read of outputGain steps the level when Bypass is toggled
+    // mid-ramp, or when the knob moved while bypassed.
+    float pIn = 0.0f, pOut = 0.0f;
+    for (int i = 0; i < n; ++i)
+    {
+        const float g = gainSm_.getNextValue();
+        const float in0 = nIn > 0 ? buffer.getReadPointer (0)[i] : 0.0f;
+        const float in1 = nIn > 1 ? buffer.getReadPointer (1)[i] : 0.0f;
+        pIn = std::max (pIn, std::max (std::abs (in0), std::abs (in1)));
+        for (int host = 0; host < nOut; ++host)
+        {
+            const float pass = (host < nIn) ? buffer.getReadPointer (host)[i] : 0.0f;
+            const float dry = fr::finiteOrZero (dryAtHost (host, nIn, in0, in1, pass) * g);
+            buffer.getWritePointer (host)[i] = dry;
+            pOut = std::max (pOut, std::abs (dry));
+        }
+    }
+    pushPeaks (pIn, pOut, 0.0f, 0.0f);
+}
+
+fr::WetTrimBus FullReflectionReverbProcessor::wetTrimBus() const noexcept
+{
+    switch (immersiveKind_)
+    {
+        case fr::ImmersiveLayout::foa:  return fr::WetTrimBus::foa;
+        case fr::ImmersiveLayout::hoa2: return fr::WetTrimBus::hoa2;
+        case fr::ImmersiveLayout::hoa3: return fr::WetTrimBus::hoa3;
+        case fr::ImmersiveLayout::auro131: return fr::WetTrimBus::auro;
+        case fr::ImmersiveLayout::stereo: return fr::WetTrimBus::stereo;
+        default: return fr::WetTrimBus::bed;
+    }
+}
+
+float FullReflectionReverbProcessor::wetSettingTarget() const noexcept
+{
+    const float room = (readParam (IDs::roomWidth) + readParam (IDs::roomDepth)
+                        + readParam (IDs::roomHeight)) / 3.0f;
+    return fr::wetSettingGain (wetTrimBus(),
+                               readParam (IDs::rt60),
+                               readParam (IDs::earlyLateMix),
+                               readParam (IDs::scatter),
+                               readParam (IDs::hfDamping),
+                               room);
 }
 
 void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& buffer,
@@ -686,13 +976,23 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             }
         }
 
+        // Speaker beds inject the pre-pan mono ER (same sum as stereo).
+        // Ambisonic / MIMO keep their own sends and do not use this bus.
+        float* erBus = nullptr;
+        if (! mimoIn && ! fr::isAmbisonicKind (immersiveKind_))
+            erBus = erMono_.data();
         ism_.processSpeakers (inScratch_.data(), earlyPtr, nSpk,
-                             diffL_.data(), lastL_.data(), m);
+                             diffL_.data(), lastL_.data(), m, erBus);
 
         // D′: 0.16 × (ER spec + smeared diffuse + last-order spec). Not makeup.
-        const float inj = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
+        const float injTarget = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
         const float wetS = ism_.publishedScatteredEnergy() > 1.0e-10f ? 1.0f : 0.0f;
         smear_.process (diffL_.data(), nullptr, m, wetS);
+        auto nextInj = [&]() noexcept
+        {
+            injSm_ += audioSmooth_ * (injTarget - injSm_);
+            return injSm_;
+        };
 
         if (mimoIn)
         {
@@ -700,6 +1000,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             // Diffuse/last-order stay on W — not an early HOA encode.
             for (int i = 0; i < m; ++i)
             {
+                const float inj = nextInj();
                 for (int acn = 0; acn < nSpk; ++acn)
                     hoaIn_[(size_t) acn][(size_t) i] += inj * earlyN_[(size_t) acn][(size_t) i];
                 hoaIn_[0][(size_t) i] += inj * (diffL_[(size_t) i] + lastL_[(size_t) i]);
@@ -713,24 +1014,12 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
         {
             for (int i = 0; i < m; ++i)
             {
+                const float inj = nextInj();
                 const float dim = inj * (diffL_[(size_t) i] + lastL_[(size_t) i]);
                 if (fr::isAmbisonicKind (immersiveKind_))
-                {
                     inScratch_[(size_t) i] += inj * earlyN_[0][(size_t) i] + dim;
-                }
                 else
-                {
-                    float e = 0.0f;
-                    int k = 0;
-                    for (int c = 0; c < nSpk; ++c)
-                    {
-                        if (c == lfeIndex_)
-                            continue;
-                        e += earlyN_[(size_t) c][(size_t) i];
-                        ++k;
-                    }
-                    inScratch_[(size_t) i] += inj * (k > 0 ? e / (float) k : 0.0f) + dim;
-                }
+                    inScratch_[(size_t) i] += inj * erMono_[(size_t) i] + dim;
             }
             fdn_.processSurround (inScratch_.data(), latePtr, nSpk, m);
         }
@@ -739,34 +1028,67 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
         if (fr::bedLateDiffuserOnBus (immersiveKind_, nOut))
             bedDiff_.process (latePtr, nSpk, m, lfeIndex_);
 
-        const float kEarly = fr::earlyWetGain (readParam (IDs::scatter));
+        {
+            float* erCh[fr::kMaxSpeakers];
+            for (int s = 0; s < nSpk; ++s)
+                erCh[s] = earlyN_[(size_t) s].data();
+            erPredelay_.process (erCh, nSpk, m, readParam (IDs::preDelay) * 0.001f);
+        }
+
+        const float kEarlyTarget = fr::earlyWetGain (readParam (IDs::scatter));
+        const float wetTrim = fr::wetLoudnessTrim (wetTrimBus());
         float pIn = 0.0f, pOut = 0.0f, pEr = 0.0f, pLate = 0.0f;
         for (int i = 0; i < m; ++i)
         {
             const float dw = dryWetSm_.getNextValue();
             const float mix = mixSm_.getNextValue();
-            const float g = gainSm_.getNextValue();
+            const float gOut = gainSm_.getNextValue();
+            const float g = gOut * fr::dryWetConstantPower (dw);
+            const float sg = settingSm_.getNextValue();
+            const float b = bypassSm_.getNextValue();
+            kEarlySm_ += audioSmooth_ * (kEarlyTarget - kEarlySm_);
+            const float kEarly = kEarlySm_;
 
-            for (int host = 0; host < nOut; ++host)
+            const float in0 = nIn > 0 ? buffer.getReadPointer (0)[done + i] : 0.0f;
+            const float in1 = nIn > 1 ? buffer.getReadPointer (1)[done + i] : 0.0f;
+            pIn = std::max (pIn, std::max (std::abs (in0), std::abs (in1)));
+            float drySaved[fr::kMaxSpeakers];
+            for (int host = 0; host < nOut && host < fr::kMaxSpeakers; ++host)
             {
-                const float dry = host < nIn ? buffer.getReadPointer (host)[done + i] : 0.0f;
-                buffer.getWritePointer (host)[done + i] = dry * (1.0f - dw) * g;
-                pIn = std::max (pIn, std::abs (dry));
-                pOut = std::max (pOut, std::abs (buffer.getWritePointer (host)[done + i]));
+                const float pass = host < nIn ? buffer.getReadPointer (host)[done + i] : 0.0f;
+                drySaved[host] = dryAtHost (host, nIn, in0, in1, pass);
+                buffer.getWritePointer (host)[done + i] = drySaved[host] * (1.0f - dw) * g;
             }
 
             for (int spk = 0; spk < nSpk; ++spk)
             {
                 const int host = hostMap_[(size_t) spk];
-                pEr = std::max (pEr, std::abs (earlyN_[(size_t) spk][(size_t) i]));
-                pLate = std::max (pLate, std::abs (lateN_[(size_t) spk][(size_t) i]));
+                const float er = fr::finiteOrZero (earlyN_[(size_t) spk][(size_t) i]);
+                const float late = fr::finiteOrZero (lateN_[(size_t) spk][(size_t) i]);
+                const float trim = (spk == lfeIndex_) ? 1.0f : wetTrim * sg;
+                // Meters follow the post-trim buses, still before Dry/Wet.
+                pEr = std::max (pEr, std::abs (er * kEarly * trim));
+                pLate = std::max (pLate, std::abs (late * trim));
                 if (host < 0 || host >= nOut)
                     continue;
-                const float wet = (1.0f - mix) * earlyN_[(size_t) spk][(size_t) i] * kEarly
-                                + mix * lateN_[(size_t) spk][(size_t) i];
+                float wet = (1.0f - mix) * er * kEarly + mix * late;
+                wet = wetHp_.tick (wetHpState_[(size_t) spk], wet);
+                // LFE trim is 1. Other channels take the K-weight trim and the
+                // knob-derived setting gain. Meters above use the same trim.
+                wet *= trim;
+                wet = fr::finiteOrZero (wet);
                 buffer.getWritePointer (host)[done + i] += wet * dw * g;
-                pOut = std::max (pOut, std::abs (buffer.getWritePointer (host)[done + i]));
             }
+            if (b > 1.0e-6f)
+            {
+                for (int host = 0; host < nOut && host < fr::kMaxSpeakers; ++host)
+                {
+                    float* y = buffer.getWritePointer (host) + done + i;
+                    *y = drySaved[host] * gOut * b + *y * (1.0f - b);
+                }
+            }
+            for (int host = 0; host < nOut; ++host)
+                pOut = std::max (pOut, std::abs (buffer.getWritePointer (host)[done + i]));
         }
         pushPeaks (pIn, pOut, pEr, pLate);
 
@@ -788,8 +1110,16 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
     if (n <= 0)
         return;
 
-    if (readParam (IDs::bypass) >= 0.5f)
+    // Advance the output-gain ramp on the bypass path too, so a toggle
+    // cannot jump from the smoothed value to the raw knob.
+    gainSm_.setTargetValue (fr::dbToGain (readParam (IDs::outputGain)));
+    const float bypassTarget = readParam (IDs::bypass) >= 0.5f ? 1.0f : 0.0f;
+    bypassSm_.setTargetValue (bypassTarget);
+    if (bypassTarget >= 0.5f && bypassSm_.getCurrentValue() >= 0.999f)
+    {
+        processBypass (buffer, n, nIn, nOut);
         return;
+    }
 
     if (geometryDirty_.exchange (false))
         triggerAsyncUpdate();
@@ -798,7 +1128,7 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
 
     dryWetSm_.setTargetValue (readParam (IDs::dryWet));
     mixSm_.setTargetValue (readParam (IDs::earlyLateMix));
-    gainSm_.setTargetValue (fr::dbToGain (readParam (IDs::outputGain)));
+    settingSm_.setTargetValue (wetSettingTarget());
 
     if (nOut > 2)
     {
@@ -822,14 +1152,17 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
 
         ism_.process (inScratch_.data(), earlyL_.data(), earlyR_.data(),
                       diffL_.data(), diffR_.data(), lastL_.data(), lastR_.data(), m);
-        const float inj = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
+        const float injTarget = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
         const float wetS = ism_.publishedScatteredEnergy() > 1.0e-10f ? 1.0f : 0.0f;
         smear_.process (diffL_.data(), diffR_.data(), m, wetS);
         for (int i = 0; i < m; ++i)
-            inScratch_[(size_t) i] += inj * 0.5f
+        {
+            injSm_ += audioSmooth_ * (injTarget - injSm_);
+            inScratch_[(size_t) i] += injSm_ * 0.5f
                 * (earlyL_[(size_t) i] + earlyR_[(size_t) i]
                    + diffL_[(size_t) i] + diffR_[(size_t) i]
                    + lastL_[(size_t) i] + lastR_[(size_t) i]);
+        }
         fdn_.process (inScratch_.data(), lateL_.data(), lateR_.data(), m);
         // Independent L/R allpasses. Surround / HOA keep the tank decode.
         lateDiff_.process (lateL_.data(), lateR_.data(), m);
@@ -838,21 +1171,46 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
         // coherent image so the 0.16 feed stays the documented one.
         erBlur_.process (earlyL_.data(), earlyR_.data(), m,
                          fr::erImageBlurAmount (readParam (IDs::scatter)));
+        {
+            float* erCh[2] = { earlyL_.data(), earlyR_.data() };
+            erPredelay_.process (erCh, 2, m, readParam (IDs::preDelay) * 0.001f);
+        }
 
-        const float kEarly = fr::earlyWetGain (readParam (IDs::scatter));
+        const float kEarlyTarget = fr::earlyWetGain (readParam (IDs::scatter));
+        const float wetTrim = fr::wetLoudnessTrim (fr::WetTrimBus::stereo);
         float pIn = 0.0f, pOut = 0.0f, pEr = 0.0f, pLate = 0.0f;
         for (int i = 0; i < m; ++i)
         {
             const float dw = dryWetSm_.getNextValue();
             const float mix = mixSm_.getNextValue();
-            const float g = gainSm_.getNextValue();
-            const float wetL = (1.0f - mix) * earlyL_[(size_t) i] * kEarly + mix * lateL_[(size_t) i];
-            const float wetR = (1.0f - mix) * earlyR_[(size_t) i] * kEarly + mix * lateR_[(size_t) i];
-            outL[done + i] = (inL[done + i] * (1.0f - dw) + wetL * dw) * g;
-            outR[done + i] = (inR[done + i] * (1.0f - dw) + wetR * dw) * g;
+            const float gOut = gainSm_.getNextValue();
+            const float g = gOut * fr::dryWetConstantPower (dw);
+            const float sg = settingSm_.getNextValue();
+            const float wetScale = wetTrim * sg;
+            const float b = bypassSm_.getNextValue();
+            kEarlySm_ += audioSmooth_ * (kEarlyTarget - kEarlySm_);
+            const float kEarly = kEarlySm_;
+            const float erL = fr::finiteOrZero (earlyL_[(size_t) i]);
+            const float erR = fr::finiteOrZero (earlyR_[(size_t) i]);
+            const float ltL = fr::finiteOrZero (lateL_[(size_t) i]);
+            const float ltR = fr::finiteOrZero (lateR_[(size_t) i]);
+            const float sumL = (1.0f - mix) * erL * kEarly + mix * ltL;
+            const float sumR = (1.0f - mix) * erR * kEarly + mix * ltR;
+            const float wetL = fr::finiteOrZero (wetHp_.tick (wetHpState_[0], sumL) * wetScale);
+            const float wetR = fr::finiteOrZero (wetHp_.tick (wetHpState_[1], sumR) * wetScale);
+            float yL = (inL[done + i] * (1.0f - dw) + wetL * dw) * g;
+            float yR = (inR[done + i] * (1.0f - dw) + wetR * dw) * g;
+            if (b > 1.0e-6f)
+            {
+                yL = inL[done + i] * gOut * b + yL * (1.0f - b);
+                yR = inR[done + i] * gOut * b + yR * (1.0f - b);
+            }
+            outL[done + i] = yL;
+            outR[done + i] = yR;
             pIn = std::max (pIn, std::max (std::abs (inL[done + i]), std::abs (inR[done + i])));
-            pEr = std::max (pEr, std::max (std::abs (earlyL_[(size_t) i]), std::abs (earlyR_[(size_t) i])));
-            pLate = std::max (pLate, std::max (std::abs (lateL_[(size_t) i]), std::abs (lateR_[(size_t) i])));
+            pEr = std::max (pEr, std::max (std::abs (erL * kEarly * wetScale),
+                                           std::abs (erR * kEarly * wetScale)));
+            pLate = std::max (pLate, std::max (std::abs (ltL * wetScale), std::abs (ltR * wetScale)));
             pOut = std::max (pOut, std::max (std::abs (outL[done + i]), std::abs (outR[done + i])));
         }
         pushPeaks (pIn, pOut, pEr, pLate);
@@ -896,7 +1254,11 @@ double FullReflectionReverbProcessor::getTailLengthSeconds() const
 
 void FullReflectionReverbProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    if (auto xml = apvts.copyState().createXml())
+    // Version tag for a future migration. No legacy gain path: sessions
+    // saved before the wet high-pass / K-weighted trim just load as-is.
+    auto state = apvts.copyState();
+    state.setProperty ("frrStateVersion", 1, nullptr);
+    if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
 
@@ -916,10 +1278,14 @@ void FullReflectionReverbProcessor::setStateInformation (const void* data, int s
 
 juce::AudioProcessorEditor* FullReflectionReverbProcessor::createEditor()
 {
+#if defined (FRR_DSP_BATCH1_TEST)
+    return nullptr;
+#else
     if constexpr (fr::kProductPlanUi)
         return new PlanEditor (*this);
     else
         return new FullReflectionReverbEditor (*this);
+#endif
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

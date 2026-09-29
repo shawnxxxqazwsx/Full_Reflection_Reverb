@@ -542,17 +542,6 @@ inline void hoaDownmixStereo (int order, const float* hoa, float& L, float& R) n
     R = mid - side;
 }
 
-/** Optional binaural monitor (default OFF). ILD from Y. Not convolution; not the main bus. */
-inline void hoaBinauralMonitor (int order, const float* hoa, float& L, float& R) noexcept
-{
-    hoaDownmixStereo (order, hoa, L, R);
-    if (order < 1 || hoa == nullptr)
-        return;
-    const float ild = clampf (1.0f + 0.35f * hoa[1], 0.65f, 1.35f);
-    L *= ild;
-    R *= (2.0f - ild);
-}
-
 inline float downmixWeight (SpkRole role) noexcept
 {
     switch (role)

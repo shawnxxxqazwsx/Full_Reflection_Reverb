@@ -124,19 +124,116 @@ inline float dbToGain (float db) noexcept
     return std::pow (10.0f, db * 0.05f);
 }
 
-/** Distance-dependent one-pole coefficient for air absorption.
-    Returns g in y = (1-g) x + g y_prev. g→0 is transparent (high fc).
-    airAbsorption == 0 ⇒ 0 (bypass, Habets amplitude unchanged).
-    Cutoff stays in 2.2–14 kHz so far paths darken without mud or ice. */
-inline float airPoleFromDistance (float distanceM, float sampleRate, float airAbsorption) noexcept
+/** ISO 9613-1:1993 pure-tone attenuation, dB/m.
+    Fixed atmosphere only: 20 °C, 50 % RH, 101.325 kPa. The Air Absorption
+    parameter does not select temperature, humidity or pressure.
+    h is the molar water-vapour concentration in percent (hr = 50). */
+inline float iso9613AlphaDbPerM (float freqHz) noexcept
 {
+    constexpr float T = 293.15f;
+    constexpr float T0 = 293.15f;
+    constexpr float T01 = 273.16f;
+    constexpr float pr = 101.325f;
+    constexpr float pa = 101.325f;
+    constexpr float hr = 50.0f;
+    const float f = std::max (1.0f, freqHz);
+    const float psat = pr * std::pow (10.0f, -6.8346f * std::pow (T01 / T, 1.261f) + 4.6151f);
+    const float h = hr * psat / pa;
+    const float frO = (pa / pr) * (24.0f + 4.04e4f * h * (0.02f + h) / (0.391f + h));
+    const float frN = (pa / pr) * std::sqrt (T0 / T)
+                    * (9.0f + 280.0f * h * std::exp (-4.170f * (std::pow (T / T0, -1.0f / 3.0f) - 1.0f)));
+    const float relax = (T / T0) * (T / T0) * std::sqrt (T / T0); // (T/T0)^{2.5}; invert below
+    const float termO = 0.01275f * std::exp (-2239.1f / T) / (frO + (f * f) / frO);
+    const float termN = 0.1068f * std::exp (-3352.0f / T) / (frN + (f * f) / frN);
+    const float classical = 1.84e-11f * (pr / pa) * std::sqrt (T / T0);
+    return 8.686f * f * f * (classical + (termO + termN) / relax);
+}
+
+struct AirFilter
+{
+    float pole = 0.0f; // one-pole g; 0 = bypass
+    float gain = 1.0f; // broadband multiplier on the Habets amplitude
+};
+
+/** Distance law for the existing `airAbsorption` knob (0…0.02, default 0.0012).
+    The knob stays a 1/m scale. It is not α in dB/m.
+    0 bypasses (Habets exact). 0.0012 means 1× the ISO coefficient below.
+    Matched frequencies are 1 kHz and 8 kHz only:
+      |H(f)| · gain = 10^(−α_iso(f) · r · (airAbsorption/0.0012) / 20)
+    The one-pole is that ratio, not α(f) at any other frequency.
+    Below 1 kHz the level stays at the 1 kHz loss (a little too much bass absorption).
+    A one-pole can give at most ~18 dB more loss at 8 kHz than at 1 kHz; longer
+    paths at a high knob saturate there. The 1 kHz term does not saturate.
+    `process` still skips poles ≤ 1e-6 (they are already transparent). */
+inline AirFilter airFilterFromDistance (float distanceM, float sampleRate, float airAbsorption) noexcept
+{
+    AirFilter out;
     if (airAbsorption <= 1.0e-8f)
-        return 0.0f;
+        return out;
 
     const float r = std::max (0.0f, distanceM);
     const float fs = std::max (1.0f, sampleRate);
-    const float fc = clampf (14000.0f / (1.0f + 55.0f * airAbsorption * r), 2200.0f, 14000.0f);
-    return std::exp (-kTwoPi * fc / fs);
+    const float scale = airAbsorption / 0.0012f;
+    const float a1 = iso9613AlphaDbPerM (1000.0f) * scale * r;
+    const float a8 = iso9613AlphaDbPerM (8000.0f) * scale * r;
+    const float tilt = std::max (0.0f, a8 - a1);
+
+    auto mag = [fs] (float pole, float freq) noexcept
+    {
+        if (pole <= 1.0e-8f)
+            return 1.0f;
+        const float w = kTwoPi * freq / fs;
+        const float den = 1.0f - 2.0f * pole * std::cos (w) + pole * pole;
+        const float num = (1.0f - pole) * (1.0f - pole);
+        return std::sqrt (num / std::max (den, 1.0e-12f));
+    };
+
+    // Digital one-pole, not the analog 1/sqrt(1+(f/fc)^2) curve. Binary search
+    // g so |H(8 kHz)| / |H(1 kHz)| equals the ISO tilt. A one-pole bottoms out
+    // near g→1; if the tilt is steeper than that, keep g at the 180 Hz floor.
+    float g = 0.0f;
+    if (tilt > 0.02f)
+    {
+        const float want = std::pow (10.0f, -tilt * 0.05f);
+        const float floorG = std::exp (-kTwoPi * 180.0f / fs);
+        float lo = 0.0f;
+        float hi = floorG;
+        for (int n = 0; n < 24; ++n)
+        {
+            const float mid = 0.5f * (lo + hi);
+            const float ratio = mag (mid, 8000.0f) / std::max (mag (mid, 1000.0f), 1.0e-8f);
+            if (ratio > want)
+                lo = mid;
+            else
+                hi = mid;
+        }
+        g = 0.5f * (lo + hi);
+        const float darkest = mag (floorG, 8000.0f) / std::max (mag (floorG, 1000.0f), 1.0e-8f);
+        if (want < darkest)
+            g = floorG;
+    }
+    out.pole = g;
+
+    const float target1k = std::pow (10.0f, -a1 * 0.05f);
+    out.gain = target1k / std::max (mag (g, 1000.0f), 1.0e-4f);
+    return out;
+}
+
+inline float airOnePoleMag (float pole, float freqHz, float sampleRate) noexcept
+{
+    if (pole <= 1.0e-8f)
+        return 1.0f;
+    const float fs = std::max (1.0f, sampleRate);
+    const float w = kTwoPi * std::max (1.0f, freqHz) / fs;
+    const float den = 1.0f - 2.0f * pole * std::cos (w) + pole * pole;
+    const float num = (1.0f - pole) * (1.0f - pole);
+    return std::sqrt (num / std::max (den, 1.0e-12f));
+}
+
+/** Pole only. Prefer airFilterFromDistance when the broadband gain is needed. */
+inline float airPoleFromDistance (float distanceM, float sampleRate, float airAbsorption) noexcept
+{
+    return airFilterFromDistance (distanceM, sampleRate, airAbsorption).pole;
 }
 
 /** Editor/host mapping: face trim around 0.98, scaled by the global Wall Beta. */
@@ -170,7 +267,7 @@ inline constexpr float kEarlyFdnInject = 0.16f;
 inline constexpr float kDefaultEarlyLateMix = 0.70f;
 inline constexpr float kDefaultScatter      = 0.30f;
 inline constexpr float kDefaultLateWidth    = 1.20f;
-inline constexpr float kDefaultDryWet       = 0.38f;
+inline constexpr float kDefaultDryWet       = 1.0f; // 100% wet. Sends. Saved sessions keep their stored value.
 inline constexpr float kDefaultRt60         = 3.20f;
 inline constexpr float kDefaultHfDamping    = 0.28f;
 inline constexpr float kDefaultModulation   = 0.30f;
@@ -181,6 +278,269 @@ inline float earlyWetGain (float scatter) noexcept
     // 0.58 at s=0 (still audible), 0.53 at the product default, 0.42 at s=1.
     // Lower than the 0.70…0.42 curve so the wet bus is less of an image of the source.
     return 0.58f - 0.16f * scatter;
+}
+
+/** Which listening bus the wet makeup belongs to. FOA / HOA2 / HOA3 do
+    not share a gain: their decode energies differ. */
+enum class WetTrimBus : int
+{
+    stereo = 0,
+    bed,
+    auro,
+    foa,
+    hoa2,
+    hoa3
+};
+
+/** Makeup after the 25 Hz wet high-pass. The Hadamard +1 eigenvector
+    circulates with only the absorption loss, so a DC resonance builds in
+    the tank. An 8 Hz one-pole high-pass inside the loop absorption removes
+    that mode; this high-pass and the trims stay as the safety net. At RT60
+    3.2 s that one-pole shortens T60 by about 15% at 31.5 Hz (about 2.71 s)
+    and about 4% at 63 Hz. From 125 Hz up the cost is negligible. There is
+    no extra absorption to hide it; mid-band T60 stays on the knob. The
+    gains were fit at trim = 1 after the 25 Hz high-pass (pink, each channel
+    −18 dBFS RMS, 48 kHz, shipped defaults, steady 3–6 s): stereo −20.36 LU,
+    9.1.6 and ITU −22.03, Auro −22.13, FOA −23.91, HOA2 −24.22, HOA3 −24.37.
+    Trim = deficit − 1 LU. Re-measured with the loop blocker in place, the
+    same gains still land near −1 LU, so they were not refit. Beds share
+    the 9.1.6 figure. LFE does not use this gain. outputGain and decode
+    weights are unchanged. The APVTS RT60 range stops at 8 s. */
+inline constexpr float kWetTrimStereo = 9.28966387f; // +19.36 dB
+inline constexpr float kWetTrimBed    = 11.25900469f; // +21.03 dB
+inline constexpr float kWetTrimFoa    = 13.97976915f; // +22.91 dB
+inline constexpr float kWetTrimHoa2   = 14.48771854f; // +23.22 dB
+inline constexpr float kWetTrimHoa3   = 14.74008541f; // +23.37 dB
+
+inline float wetLoudnessTrim (WetTrimBus bus) noexcept
+{
+    switch (bus)
+    {
+        case WetTrimBus::bed:  return kWetTrimBed;
+        case WetTrimBus::auro: return kWetTrimBed;
+        case WetTrimBus::foa:  return kWetTrimFoa;
+        case WetTrimBus::hoa2: return kWetTrimHoa2;
+        case WetTrimBus::hoa3: return kWetTrimHoa3;
+        default:               return kWetTrimStereo;
+    }
+}
+
+/** Shoe-box means the Size anchors were measured on. Default is the
+    shipped 6×4×3 m room. Vocal Booth and Cathedral-ish are the small
+    and large Size presets (geometry + wall β + positions, not RT60). */
+inline constexpr float kDefaultRoomMean = (6.0f + 4.0f + 3.0f) / 3.0f;
+inline constexpr float kBoothRoomMean   = (2.4f + 2.0f + 2.3f) / 3.0f;
+inline constexpr float kHallRoomMean    = (20.0f + 14.0f + 12.0f) / 3.0f;
+
+/** Early-bus power / late-bus power at the shipped defaults (mix extremes,
+    gated BS.1770, pink −18 dBFS RMS, setting gain divided out). ITU shares
+    the 9.1.6 ratio. Auro does not: the same measurement is 2.310, and
+    9.1.6 on that run was 2.005 against the stored 2.004. */
+inline float wetEarlyLatePowerRatio (WetTrimBus bus) noexcept
+{
+    switch (bus)
+    {
+        case WetTrimBus::bed:  return 2.004f;
+        case WetTrimBus::auro: return 2.310f;
+        case WetTrimBus::foa:  return 19.19f;
+        case WetTrimBus::hoa2: return 22.27f;
+        case WetTrimBus::hoa3: return 26.18f;
+        default:               return 1.208f;
+    }
+}
+
+inline float wetEarlySizeAtBooth (WetTrimBus bus) noexcept
+{
+    switch (bus)
+    {
+        case WetTrimBus::bed:  return 2.52f;
+        case WetTrimBus::auro: return 2.52f;
+        case WetTrimBus::foa:  return 2.89f;
+        case WetTrimBus::hoa2: return 2.72f;
+        case WetTrimBus::hoa3: return 2.64f;
+        default:               return 3.53f;
+    }
+}
+
+namespace detail
+{
+    inline bool nearKnob (float a, float b) noexcept
+    {
+        return std::abs (a - b) <= 1.0e-4f;
+    }
+
+    /** Piecewise: log(y) versus log(x) or versus x. End segments extrapolate.
+        An anchor hit returns that anchor, so the default factors stay 1. */
+    inline float pieceLog (float x, float x0, float y0, float x1, float y1, bool logX) noexcept
+    {
+        if (! (y0 > 0.0f) || ! (y1 > 0.0f))
+            return 1.0f;
+        if (nearKnob (x, x0))
+            return y0;
+        if (nearKnob (x, x1))
+            return y1;
+        float t = 0.0f;
+        if (logX)
+        {
+            if (! (x > 0.0f) || ! (x0 > 0.0f) || ! (x1 > 0.0f) || nearKnob (x0, x1))
+                return y0;
+            t = std::log (x / x0) / std::log (x1 / x0);
+        }
+        else
+        {
+            if (nearKnob (x0, x1))
+                return y0;
+            t = (x - x0) / (x1 - x0);
+        }
+        return std::exp (std::log (y0) + t * (std::log (y1) - std::log (y0)));
+    }
+
+    inline float interpLog (float x, const float* xs, const float* ys, int n, bool logX) noexcept
+    {
+        if (n <= 1)
+            return ys[0];
+        if (x <= xs[0])
+            return pieceLog (x, xs[0], ys[0], xs[1], ys[1], logX);
+        if (x >= xs[n - 1])
+            return pieceLog (x, xs[n - 2], ys[n - 2], xs[n - 1], ys[n - 1], logX);
+        for (int i = 0; i < n - 1; ++i)
+            if (x <= xs[i + 1])
+                return pieceLog (x, xs[i], ys[i], xs[i + 1], ys[i + 1], logX);
+        return ys[n - 1];
+    }
+}
+
+/** Knob-derived wet makeup. Early and late are uncorrelated, so
+    P = (1−mix)² · R · e + mix² · l, with e and l equal to 1 at the
+    shipped defaults. gain = sqrt(Pdefault / P) restores that default
+    power. It is not a signal follower: the same settings always produce
+    the same gain, at every input level.
+    e follows Size (room mean) and Scatter. l follows RT60, Size, Scatter
+    and HF damping. Short RT60 raises the Size exponent (1 at 3.2 s,
+    2.26 at 0.5 s) because a cathedral late bus at 0.5 s measured about
+    3.6 dB quieter than the product of the one-knob curves.
+    Size anchors are the factory presets, so they include that preset's
+    wall β and source/listener positions. Wall Beta or a position moved
+    on its own is not a separate term. Room mean below Vocal Booth or
+    above Cathedral-ish extrapolates the end segment. The result is
+    clamped to ±30 dB only so a zero-power corner cannot explode. */
+inline float wetSettingGain (WetTrimBus bus, float rt60, float earlyLateMix,
+                             float scatter, float hfDamping, float roomMean) noexcept
+{
+    if (! std::isfinite (rt60) || ! std::isfinite (earlyLateMix) || ! std::isfinite (scatter)
+        || ! std::isfinite (hfDamping) || ! std::isfinite (roomMean))
+        return 1.0f;
+
+    rt60 = clampf (rt60, 0.15f, 12.0f);
+    earlyLateMix = clampf (earlyLateMix, 0.0f, 1.0f);
+    scatter = clampf (scatter, 0.0f, 1.0f);
+    hfDamping = clampf (hfDamping, 0.0f, 1.0f);
+    roomMean = clampf (roomMean, 1.0f, 30.0f);
+
+    if (detail::nearKnob (rt60, kDefaultRt60)
+        && detail::nearKnob (earlyLateMix, kDefaultEarlyLateMix)
+        && detail::nearKnob (scatter, kDefaultScatter)
+        && detail::nearKnob (hfDamping, kDefaultHfDamping)
+        && detail::nearKnob (roomMean, kDefaultRoomMean))
+        return 1.0f;
+
+    const float rtX[] = { 0.50f, 1.00f, 2.00f, kDefaultRt60, 5.00f, 8.00f };
+    const float rtY[] = { 0.042f, 0.188f, 0.498f, 1.0f, 2.03f, 4.29f };
+    const float scX[] = { 0.0f, kDefaultScatter, 1.0f };
+    const float eScY[] = { 2.30f, 1.0f, 0.20f };
+    const float lScY[] = { 1.36f, 1.0f, 0.617f };
+    const float hfX[] = { 0.0f, kDefaultHfDamping, 1.0f };
+    const float hfY[] = { 1.25f, 1.0f, 0.755f };
+    const float roomX[] = { kBoothRoomMean, kDefaultRoomMean, kHallRoomMean };
+    const float lRoomY[] = { 1.06f, 1.0f, 0.55f };
+    const float eRoomY[] = { wetEarlySizeAtBooth (bus), 1.0f, 0.041f };
+
+    const float eSize = clampf (detail::interpLog (roomMean, roomX, eRoomY, 3, true), 0.02f, 8.0f);
+    const float eSc = clampf (detail::interpLog (scatter, scX, eScY, 3, false), 0.05f, 4.0f);
+    const float e = eSize * eSc;
+
+    const float lRt = clampf (detail::interpLog (rt60, rtX, rtY, 6, true), 0.01f, 12.0f);
+    const float lSize = clampf (detail::interpLog (roomMean, roomX, lRoomY, 3, true), 0.15f, 3.0f);
+    const float lSc = clampf (detail::interpLog (scatter, scX, lScY, 3, false), 0.25f, 3.0f);
+    const float lHf = clampf (detail::interpLog (hfDamping, hfX, hfY, 3, false), 0.30f, 3.0f);
+    const float alpha = 1.0f + 1.26f * clampf ((kDefaultRt60 - rt60) / 2.7f, 0.0f, 1.0f);
+    const float l = lRt * std::pow (lSize, alpha) * lSc * lHf;
+
+    const float R = wetEarlyLatePowerRatio (bus);
+    const float m = earlyLateMix;
+    const float p = (1.0f - m) * (1.0f - m) * R * e + m * m * l;
+    constexpr float kMix = kDefaultEarlyLateMix;
+    const float pDef = (1.0f - kMix) * (1.0f - kMix) * R + kMix * kMix;
+    const float g = std::sqrt (std::max (pDef, 1.0e-8f) / std::max (p, 1.0e-8f));
+    // ±30 dB safety only. The quietest common corner (HOA3, RT60 0.5 s,
+    // full late, cathedral Size) needs about +24 dB; a tighter clamp
+    // would miss the loudness window.
+    return clampf (g, 0.0316227766f, 31.6227766f);
+}
+
+/** Drop NaNs and denormals on the wet sample. ScopedNoDenormals covers
+    the audio thread when the host leaves FTZ/DAZ alone; this still catches
+    a poisoned sample. */
+inline float finiteOrZero (float x) noexcept
+{
+    if (! std::isfinite (x) || std::abs (x) < 1.0e-20f)
+        return 0.0f;
+    return x;
+}
+
+/** 2nd-order Butterworth high-pass on the wet sum, before the makeup.
+    Safety net for the FDN DC resonance (Hadamard +1 eigenvector, absorption
+    only). 25 Hz, inside the 20–30 Hz brief. The mid decode then cannot
+    turn that mode into a sub-40 Hz loudness bias. */
+struct WetHighpass
+{
+    static constexpr float kFc = 25.0f;
+    float b0 = 1.0f, b1 = -2.0f, b2 = 1.0f, a1 = 0.0f, a2 = 0.0f;
+
+    void setSampleRate (double sampleRate) noexcept
+    {
+        const float fs = std::max (1000.0f, (float) sampleRate);
+        const float k = std::tan (kPi * kFc / fs);
+        const float s2 = 1.41421356237f;
+        const float norm = 1.0f / (1.0f + s2 * k + k * k);
+        b0 = norm;
+        b1 = -2.0f * norm;
+        b2 = norm;
+        a1 = 2.0f * (k * k - 1.0f) * norm;
+        a2 = (1.0f - s2 * k + k * k) * norm;
+    }
+
+    struct State
+    {
+        float z1 = 0.0f, z2 = 0.0f;
+        void reset() noexcept { z1 = z2 = 0.0f; }
+    };
+
+    float tick (State& s, float x) const noexcept
+    {
+        x = finiteOrZero (x);
+        const float y = b0 * x + s.z1;
+        if (! std::isfinite (y))
+        {
+            s.reset();
+            return 0.0f;
+        }
+        s.z1 = finiteOrZero (b1 * x - a1 * y + s.z2);
+        s.z2 = finiteOrZero (b2 * x - a2 * y);
+        return y;
+    }
+};
+
+/** Linear dry/wet of two equal-RMS uncorrelated signals dips at partial
+    mixes: at 0.38, (1−dw)²+dw² = 0.529 (−2.76 dB). This restores that dip.
+    Unity at dry/wet 0 and 1. The APVTS default is 1, so a new instance
+    does not use the partial-mix boost. It scales dry and wet together,
+    so the knob ratio stays. */
+inline float dryWetConstantPower (float dryWet) noexcept
+{
+    const float d = 1.0f - dryWet;
+    const float w = dryWet;
+    return 1.0f / std::sqrt (std::max (d * d + w * w, 1.0e-8f));
 }
 
 /** Listening-bus blur of specular ER (not the 0.16 FDN inject).
@@ -223,9 +583,12 @@ inline float lateTailLift (float rt60) noexcept
 }
 
 /** Honest late T60 split. t60Lo = RT60 × T60 Low (1 = identity).
-    t60Hi = RT60 × T60 High, then HF damping, a mild large-room air
-    term, and ceilingColor. HF damping shortens the air band only —
-    it does not freeze that band near 1 s when RT60 is turned up. */
+    t60Hi = RT60 × T60 High × HF damping × room/ceiling keep.
+    At HF damping 0, roomKeep and ceilKeep are 1: no extra air-band
+    shortening from room size or ceilingColor. Those keeps fade toward
+    the pre-batch (a915317) formulas and match them exactly once HF
+    damping is at or above the default 0.28. HF damping shortens the
+    air band only — it does not freeze that band near 1 s. */
 inline void lateT60Bands (float rt60, float t60LoRatio, float t60HiRatio,
                           float hfDamping, float roomMean, float ceilingColor,
                           float& t60Lo, float& t60Hi) noexcept
@@ -238,8 +601,21 @@ inline void lateT60Bands (float rt60, float t60LoRatio, float t60HiRatio,
     const float hfKeep = 1.0f / (1.0f + 2.6f * hf); // 0 → 1, 0.28 → ~0.58, 1 → ~0.28
     const float room = std::max (roomMean, 1.5f);
     const float roomDark = clampf (0.18f * std::log10 (room / 4.333f), 0.0f, 0.22f);
-    const float roomKeep = 1.0f / (1.0f + roomDark * (1.0f - 0.55f * hf));
-    const float ceilKeep = std::max (0.55f, 1.0f - clampf (ceilingColor, 0.0f, 0.12f) * 2.2f);
+    const float ceilAmt = clampf (ceilingColor, 0.0f, 0.12f) * 2.2f;
+    // a915317 keeps. Restored exactly at the default HF point and above.
+    const float roomKeepOld = 1.0f / (1.0f + roomDark * (1.0f - 0.55f * hf));
+    const float ceilKeepOld = std::max (0.55f, 1.0f - ceilAmt);
+    // k = 0 at HF 0 (no extra shortening). k = 1 at HF ≥ default.
+    const float k = std::min (1.0f, hf / kDefaultHfDamping);
+    float roomKeep = roomKeepOld;
+    float ceilKeep = ceilKeepOld;
+    if (k < 1.0f)
+    {
+        const float roomKeepFix = 1.0f / (1.0f + roomDark * hf);
+        const float ceilKeepFix = 1.0f - ceilAmt * hf;
+        roomKeep = roomKeepFix * (1.0f - k) + roomKeepOld * k;
+        ceilKeep = ceilKeepFix * (1.0f - k) + ceilKeepOld * k;
+    }
     t60Hi = clampf (t60 * hiR * hfKeep * roomKeep * ceilKeep, 0.08f, 14.0f);
 }
 

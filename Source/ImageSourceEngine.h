@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <memory>
 #include <vector>
 
 namespace fr {
@@ -91,7 +92,8 @@ struct IsmBuildResult
     int   count = 0;
     float maxDelaySeconds = 0.0f;
     float energy = 0.0f;
-    float lateHandoffSeconds = 0.0f; // tMix, 50–80 ms (FDN target onset)
+    float lateHandoffSeconds = 0.0f; // fade0, FDN target onset (50–80 ms window)
+    float takeoverSeconds = 0.020f;  // ER time when specular energy has fallen; late bridge may start
     float lateHandoffGain = 0.0f;
     float handoffBandEnergy = 0.0f; // pre-fade ISM energy in the crossover window
     float fadeSeconds = 0.018f;     // D3 18–28 ms equal-power cosine
@@ -133,8 +135,12 @@ public:
     /** Immersive speaker bed or HOA (ACN/SN3D, up to 3rd order) baked into the taps.
         Does not replace stereo process(). */
     void processSpeakers (const float* in, float* const* out, int nCh, int numSamples) noexcept;
+    /** `erMono`, when non-null, receives the pre-pan specular sum
+        0.5·(xL·gL + xR·gR) — the same ER term stereo injects. Speaker
+        outputs stay amplitude-panned. Null skips that bus. */
     void processSpeakers (const float* in, float* const* out, int nCh,
-                          float* diffMono, float* lateMono, int numSamples) noexcept;
+                          float* diffMono, float* lateMono, int numSamples,
+                          float* erMono = nullptr) noexcept;
 
     [[nodiscard]] int activeTapCount() const noexcept;
     [[nodiscard]] float publishedHandoffSeconds() const noexcept;
@@ -145,24 +151,81 @@ public:
     [[nodiscard]] float publishedScatteredEnergy() const noexcept;
     [[nodiscard]] float publishedInjectEnergy() const noexcept;
     [[nodiscard]] float publishedFadeSeconds() const noexcept;
+    [[nodiscard]] float publishedTakeoverSeconds() const noexcept;
+
+    /** Test hook. Simulates the audio thread being inside process(), which is
+        the publish() timeout path: the message thread must not write the bank
+        being read. Not used by the plug-in. */
+    void debugSetAudioBusy (bool busy) noexcept;
+    /** Test hook. Stamp of the bank publishedIndex_ currently points at. */
+    [[nodiscard]] double debugHeardBankStamp() const noexcept;
 
 private:
-    static constexpr int kBanks = 2;
+    static constexpr int kBanks = 3;
+    // posted_ values at and above this are a bank index the audio thread has
+    // released. The message thread may write that bank. Lower values 0..2 are
+    // a bank the message thread has filled and the audio thread should adopt.
+    static constexpr int kSlotReturn = 8;
+
+    struct CommitMeta
+    {
+        int count = 0;
+        float lateHandoffSeconds = 0.0f;
+        float lateHandoffGain = 0.0f;
+        float handoffBandEnergy = 0.0f;
+        float injectScale = kEarlyFdnInject;
+        float lastOrderEnergy = 0.0f;
+        float scatteredEnergy = 0.0f;
+        float injectEnergy = 0.0f;
+        float fadeSeconds = 0.018f;
+        float takeoverSeconds = 0.020f;
+    };
+
+    void publishMeta (const IsmBuildResult& built) noexcept;
+    template <typename T>
+    T readMeta (T CommitMeta::* member, T fallback) const noexcept;
+    void reclaimWriteSlot() noexcept;
+    void storePending (const IsmBuildResult& built) noexcept;
+    bool copyPendingInto (int slot) noexcept;
+    void beginFadeAudio (int newIndex) noexcept;
+    void giveBackSpare() noexcept;
+    void adoptPosted() noexcept;
+    void finishFadeIfNeeded() noexcept;
 
     std::vector<float> delay_;
     int delayMask_ = 0;
     int writePos_ = 0;
     float sampleRate_ = 48000.0f;
 
-    IsmBuildResult banks_[kBanks];
+    std::vector<IsmBuildResult> banks_;
     std::array<float, IsmBuildResult::kMaxTaps> airStateL_ {};
     std::array<float, IsmBuildResult::kMaxTaps> airStateR_ {};
+    std::array<float, IsmBuildResult::kMaxTaps> airFadeL_ {};
+    std::array<float, IsmBuildResult::kMaxTaps> airFadeR_ {};
     std::atomic<int> publishedIndex_ { 0 };
     std::atomic<uint32_t> publishedGen_ { 0 };
     std::atomic<uint32_t> audioGen_ { 0 };
+    std::atomic<int> audioBusy_ { 0 };
+    // One cross-thread index. Release on the writer, acquire on the reader.
+    // -1 idle, 0..2 adopt this bank, kSlotReturn.. adopt-returned bank.
+    std::atomic<int> posted_ { -1 };
+    std::atomic<uint32_t> metaSeq_ { 0 };
+    std::atomic<uint32_t> pendSeq_ { 0 };
+    std::atomic<int> pendingFresh_ { 0 };
+    CommitMeta meta_ {};
+    // Message-thread overflow when every bank is owned by the audio thread.
+    // Never read as a live tap table. The audio thread copies it into a bank
+    // it is not currently reading.
+    std::unique_ptr<IsmBuildResult> pending_;
     uint32_t lastAirGen_ = 0;
     int lastAirCount_ = -1;
-    int writeBank_ = 1;
+    int spare_ = 2;       // audio-owned bank that is not being read
+    int writeSlot_ = 1;   // message-owned bank; audio does not read it
+    int fadeFrom_ = -1;   // audio thread only
+    int queued_ = -1;
+    int fadePos_ = 0;
+    int fadeLen_ = 1;
+    bool primed_ = false;
 };
 
 } // namespace fr
