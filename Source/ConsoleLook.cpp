@@ -1,5 +1,7 @@
 #include "ConsoleLook.h"
 
+#include <map>
+
 namespace fr::ui
 {
 namespace
@@ -7,6 +9,50 @@ namespace
     juce::Point<float> onCircle (juce::Point<float> c, float radius, float angle)
     {
         return { c.x + std::sin (angle) * radius, c.y - std::cos (angle) * radius };
+    }
+
+    // Fixed pixels. Do not scale these by radius.
+    constexpr float kContactStroke = 8.0f;
+    constexpr int kContactBlur = 7;
+    constexpr int kContactOffsetY = 2;
+    constexpr float kContactAlpha = 0.40f;
+    constexpr float kBevelStroke = 1.75f;
+    constexpr int kInnerBlur = 2;
+    constexpr int kInnerOffsetY = 1;
+
+    // JUCE arcs are clockwise from 12 o'clock. A 140° bottom crescent
+    // (mathematical 200°..340°, 0° at 3 o'clock) is 110°..250° here.
+    constexpr float kBottom0 = juce::degreesToRadians (110.0f);
+    constexpr float kBottom1 = juce::degreesToRadians (250.0f);
+    constexpr float kTop0 = juce::degreesToRadians (-70.0f);
+    constexpr float kTop1 = juce::degreesToRadians (70.0f);
+
+    const juce::Image& contactShadow (float radius)
+    {
+        const int key = juce::roundToInt (radius * 4.0f);
+        static std::map<int, juce::Image> cache;
+        if (const auto found = cache.find (key); found != cache.end())
+            return found->second;
+
+        const float R = (float) key / 4.0f;
+        const int pad = (int) std::ceil (kContactStroke * 0.5f) + kContactBlur + kContactOffsetY + 2;
+        const int dim = juce::roundToInt (R * 2.0f) + pad * 2;
+        juce::Image img (juce::Image::ARGB, juce::jmax (1, dim), juce::jmax (1, dim), true);
+        juce::Graphics ig (img);
+        const float cx = img.getWidth() * 0.5f;
+        const float cy = img.getHeight() * 0.5f;
+
+        juce::Path arc;
+        arc.addCentredArc (cx, cy, R, R, 0.0f, kBottom0, kBottom1, true);
+        juce::Path thick;
+        juce::PathStrokeType (kContactStroke, juce::PathStrokeType::curved,
+                              juce::PathStrokeType::rounded)
+            .createStrokedPath (thick, arc);
+
+        juce::DropShadow (shadow().withAlpha (kContactAlpha), kContactBlur, { 0, kContactOffsetY })
+            .drawForPath (ig, thick);
+
+        return cache.emplace (key, std::move (img)).first->second;
     }
 }
 
@@ -26,38 +72,44 @@ ConsoleLook::ConsoleLook()
 
 void paintRaisedBevel (juce::Graphics& g, juce::Point<float> c, float R)
 {
-    const float bevel = juce::jmax (2.2f, 0.085f * R);
-    const float face = juce::jmax (1.0f, R - bevel);
-    const auto shadow = juce::Colour (0xff8D8D8D);
+    const float face = juce::jmax (1.0f, R - kRaisedShoulderPx);
+    const auto& shade = contactShadow (R);
+    g.drawImage (shade,
+                 c.x - shade.getWidth() * 0.5f, c.y - shade.getHeight() * 0.5f,
+                 (float) shade.getWidth(), (float) shade.getHeight(),
+                 0, 0, shade.getWidth(), shade.getHeight());
 
-    juce::Path disc;
-    disc.addEllipse (c.x - R, c.y - R, R * 2.0f, R * 2.0f);
-    // Same light-from-above DropShadow as the usable bevel. Knobs up to Ø80
-    // (R <= 40) keep blur 0.40R / 0.12R and the down-right offset. RT60 and
-    // the meter ring share this path; past that knee the blur and offset stop
-    // growing, so the falloff stays a tight bevel instead of a wide mask.
-    const float s = juce::jmin (R, 40.0f);
-    juce::DropShadow (shadow.withAlpha (0.38f),
-                      juce::jmax (1, juce::roundToInt (0.40f * s)),
-                      { juce::roundToInt (0.06f * s), juce::roundToInt (0.30f * s) })
-        .drawForPath (g, disc);
-    juce::DropShadow (shadow.withAlpha (0.62f),
-                      juce::jmax (1, juce::roundToInt (0.12f * s)),
-                      { juce::roundToInt (0.04f * s), juce::roundToInt (0.22f * s) })
-        .drawForPath (g, disc);
-
-    juce::ColourGradient metal (juce::Colour (0xffF7F7F7), c.x, c.y - R,
-                                juce::Colour (0xffB5B5B5), c.x, c.y + R, false);
-    metal.addColour (0.42, juce::Colour (0xffC8C8C8));
-    g.setGradientFill (metal);
+    // Nearly flat shoulder, only slightly lighter than the faceplate. Not a
+    // full-face metal gradient.
+    g.setColour (centreBot());
     g.fillEllipse (c.x - R, c.y - R, R * 2.0f, R * 2.0f);
 
-    juce::Path lip;
-    lip.addCentredArc (c.x, c.y, R - 0.7f, R - 0.7f, 0.0f,
-                       -2.35f, -0.80f, true);
-    g.setColour (juce::Colours::white.withAlpha (0.80f));
-    g.strokePath (lip, juce::PathStrokeType (1.1f, juce::PathStrokeType::curved,
-                                             juce::PathStrokeType::rounded));
+    {
+        juce::Path outside;
+        outside.addRectangle (c.x - R - 8.0f, c.y - R - 8.0f, (R + 8.0f) * 2.0f, (R + 8.0f) * 2.0f);
+        outside.addEllipse (c.x - R, c.y - R, R * 2.0f, R * 2.0f);
+        outside.setUsingNonZeroWinding (false);
+
+        juce::Graphics::ScopedSaveState clip (g);
+        juce::Path disc;
+        disc.addEllipse (c.x - R, c.y - R, R * 2.0f, R * 2.0f);
+        g.reduceClipRegion (disc);
+        juce::DropShadow (shadow().withAlpha (0.35f), kInnerBlur, { 0, kInnerOffsetY })
+            .drawForPath (g, outside);
+    }
+
+    const float edgeR = R - kBevelStroke * 0.5f;
+    const juce::PathStrokeType edge (kBevelStroke, juce::PathStrokeType::curved,
+                                     juce::PathStrokeType::rounded);
+    juce::Path top;
+    top.addCentredArc (c.x, c.y, edgeR, edgeR, 0.0f, kTop0, kTop1, true);
+    g.setColour (juce::Colours::white.withAlpha (0.88f));
+    g.strokePath (top, edge);
+
+    juce::Path bottom;
+    bottom.addCentredArc (c.x, c.y, edgeR, edgeR, 0.0f, kBottom0, kBottom1, true);
+    g.setColour (shadow().withAlpha (0.50f));
+    g.strokePath (bottom, edge);
 
     g.setColour (juce::Colour (0xff040405));
     g.fillEllipse (c.x - face, c.y - face, face * 2.0f, face * 2.0f);
