@@ -714,6 +714,43 @@ void FullReflectionReverbProcessor::processorLayoutsChanged()
     geometryDirty_.store (true, std::memory_order_release);
 }
 
+float FullReflectionReverbProcessor::dryAtHost (int host, int nIn, float in0, float in1,
+                                                float passthrough) const noexcept
+{
+    if (dryEncoded_ && nIn <= 2)
+    {
+        if (host < 0 || host >= fr::kMaxSpeakers)
+            return 0.0f;
+        if (nIn <= 1)
+            return dryMono_[(size_t) host] * in0;
+        return dryL_[(size_t) host] * in0 + dryR_[(size_t) host] * in1;
+    }
+    return passthrough;
+}
+
+void FullReflectionReverbProcessor::processBypass (juce::AudioBuffer<float>& buffer,
+                                                   int n, int nIn, int nOut)
+{
+    // dry/wet 0 uses output gain and constant-power 1. Bypass must write
+    // that same encoded dry, including on a stereo-in / HOA-out bus.
+    const float g = fr::dbToGain (readParam (IDs::outputGain));
+    float pIn = 0.0f, pOut = 0.0f;
+    for (int i = 0; i < n; ++i)
+    {
+        const float in0 = nIn > 0 ? buffer.getReadPointer (0)[i] : 0.0f;
+        const float in1 = nIn > 1 ? buffer.getReadPointer (1)[i] : 0.0f;
+        pIn = std::max (pIn, std::max (std::abs (in0), std::abs (in1)));
+        for (int host = 0; host < nOut; ++host)
+        {
+            const float pass = (host < nIn) ? buffer.getReadPointer (host)[i] : 0.0f;
+            const float dry = fr::finiteOrZero (dryAtHost (host, nIn, in0, in1, pass) * g);
+            buffer.getWritePointer (host)[i] = dry;
+            pOut = std::max (pOut, std::abs (dry));
+        }
+    }
+    pushPeaks (pIn, pOut, 0.0f, 0.0f);
+}
+
 fr::WetTrimBus FullReflectionReverbProcessor::wetTrimBus() const noexcept
 {
     switch (immersiveKind_)
@@ -824,42 +861,32 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
 
             const float in0 = nIn > 0 ? buffer.getReadPointer (0)[done + i] : 0.0f;
             const float in1 = nIn > 1 ? buffer.getReadPointer (1)[done + i] : 0.0f;
-            const bool encodeDry = dryEncoded_ && nIn <= 2;
+            pIn = std::max (pIn, std::max (std::abs (in0), std::abs (in1)));
             for (int host = 0; host < nOut; ++host)
             {
-                float dry = 0.0f;
-                if (encodeDry)
-                {
-                    if (nIn == 1)
-                        dry = (host < fr::kMaxSpeakers ? dryMono_[(size_t) host] : 0.0f) * in0;
-                    else
-                        dry = (host < fr::kMaxSpeakers ? dryL_[(size_t) host] : 0.0f) * in0
-                            + (host < fr::kMaxSpeakers ? dryR_[(size_t) host] : 0.0f) * in1;
-                }
-                else
-                {
-                    dry = host < nIn ? buffer.getReadPointer (host)[done + i] : 0.0f;
-                }
+                const float pass = host < nIn ? buffer.getReadPointer (host)[done + i] : 0.0f;
+                const float dry = dryAtHost (host, nIn, in0, in1, pass);
                 buffer.getWritePointer (host)[done + i] = dry * (1.0f - dw) * g;
-                pIn = std::max (pIn, std::abs (encodeDry ? in0 : dry));
-                if (encodeDry && nIn > 1)
-                    pIn = std::max (pIn, std::abs (in1));
                 pOut = std::max (pOut, std::abs (buffer.getWritePointer (host)[done + i]));
             }
 
             for (int spk = 0; spk < nSpk; ++spk)
             {
                 const int host = hostMap_[(size_t) spk];
-                pEr = std::max (pEr, std::abs (earlyN_[(size_t) spk][(size_t) i]));
-                pLate = std::max (pLate, std::abs (lateN_[(size_t) spk][(size_t) i]));
+                const float er = fr::finiteOrZero (earlyN_[(size_t) spk][(size_t) i]);
+                const float late = fr::finiteOrZero (lateN_[(size_t) spk][(size_t) i]);
+                const float trim = (spk == lfeIndex_) ? 1.0f : wetTrim;
+                // Meters follow the post-trim buses, still before Dry/Wet.
+                pEr = std::max (pEr, std::abs (er * kEarly * trim));
+                pLate = std::max (pLate, std::abs (late * trim));
                 if (host < 0 || host >= nOut)
                     continue;
-                float wet = (1.0f - mix) * earlyN_[(size_t) spk][(size_t) i] * kEarly
-                          + mix * lateN_[(size_t) spk][(size_t) i];
+                float wet = (1.0f - mix) * er * kEarly + mix * late;
                 wet = wetHp_.tick (wetHpState_[(size_t) spk], wet);
                 // LFE stays at the decode level. The makeup is for the listening bus.
                 if (spk != lfeIndex_)
                     wet *= wetTrim;
+                wet = fr::finiteOrZero (wet);
                 buffer.getWritePointer (host)[done + i] += wet * dw * g;
                 pOut = std::max (pOut, std::abs (buffer.getWritePointer (host)[done + i]));
             }
@@ -885,7 +912,10 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
         return;
 
     if (readParam (IDs::bypass) >= 0.5f)
+    {
+        processBypass (buffer, n, nIn, nOut);
         return;
+    }
 
     if (geometryDirty_.exchange (false))
         triggerAsyncUpdate();
@@ -943,15 +973,20 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
             const float dw = dryWetSm_.getNextValue();
             const float mix = mixSm_.getNextValue();
             const float g = gainSm_.getNextValue() * fr::dryWetConstantPower (dw);
-            const float sumL = (1.0f - mix) * earlyL_[(size_t) i] * kEarly + mix * lateL_[(size_t) i];
-            const float sumR = (1.0f - mix) * earlyR_[(size_t) i] * kEarly + mix * lateR_[(size_t) i];
-            const float wetL = wetHp_.tick (wetHpState_[0], sumL) * wetTrim;
-            const float wetR = wetHp_.tick (wetHpState_[1], sumR) * wetTrim;
+            const float erL = fr::finiteOrZero (earlyL_[(size_t) i]);
+            const float erR = fr::finiteOrZero (earlyR_[(size_t) i]);
+            const float ltL = fr::finiteOrZero (lateL_[(size_t) i]);
+            const float ltR = fr::finiteOrZero (lateR_[(size_t) i]);
+            const float sumL = (1.0f - mix) * erL * kEarly + mix * ltL;
+            const float sumR = (1.0f - mix) * erR * kEarly + mix * ltR;
+            const float wetL = fr::finiteOrZero (wetHp_.tick (wetHpState_[0], sumL) * wetTrim);
+            const float wetR = fr::finiteOrZero (wetHp_.tick (wetHpState_[1], sumR) * wetTrim);
             outL[done + i] = (inL[done + i] * (1.0f - dw) + wetL * dw) * g;
             outR[done + i] = (inR[done + i] * (1.0f - dw) + wetR * dw) * g;
             pIn = std::max (pIn, std::max (std::abs (inL[done + i]), std::abs (inR[done + i])));
-            pEr = std::max (pEr, std::max (std::abs (earlyL_[(size_t) i]), std::abs (earlyR_[(size_t) i])));
-            pLate = std::max (pLate, std::max (std::abs (lateL_[(size_t) i]), std::abs (lateR_[(size_t) i])));
+            pEr = std::max (pEr, std::max (std::abs (erL * kEarly * wetTrim),
+                                           std::abs (erR * kEarly * wetTrim)));
+            pLate = std::max (pLate, std::max (std::abs (ltL * wetTrim), std::abs (ltR * wetTrim)));
             pOut = std::max (pOut, std::max (std::abs (outL[done + i]), std::abs (outR[done + i])));
         }
         pushPeaks (pIn, pOut, pEr, pLate);

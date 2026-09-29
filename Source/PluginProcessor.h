@@ -63,6 +63,9 @@ private:
     void setChoiceIndex (const char* id, int index);
     void applyImmersiveRouting() noexcept;
     void processSurround (juce::AudioBuffer<float>&, int n, int nIn, int nOut);
+    void processBypass (juce::AudioBuffer<float>&, int n, int nIn, int nOut);
+    /** Same dry sample processSurround writes at dry/wet 0. */
+    float dryAtHost (int host, int nIn, float in0, float in1, float passthrough) const noexcept;
     void pushPeaks (float inP, float outP, float erP, float lateP) noexcept;
     fr::WetTrimBus wetTrimBus() const noexcept;
 

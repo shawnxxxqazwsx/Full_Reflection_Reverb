@@ -18,7 +18,7 @@ No version bump. Parameter IDs and ranges are unchanged. The one default change 
   6–10 kHz at modulation 30% is **−0.6%** vs modulation 0 (3.288 s vs 3.308 s); at 100% it is **−0.4%** (3.296 s). `IsmSanityCheck` requires broadband and 500 Hz–1 kHz within 10% of 3.20 s, and 6–10 kHz at modulation 30% within 10% of modulation 0.
 - **Default tail.** Presets tuned by ear need re-listening. With modulation on, the tail at the 3.2 s knob is longer than before this batch: HF damping 0, broadband T30 was **1.827 s** at modulation 30% and **1.039 s** at 100%, and is now **3.284 s** and **3.292 s** (about 1.8 s before, about 3.3 s now). **RT60 is the mid-frequency T60 (roughly ISO 3382 T_mid); HF Damping shortens the highs.** Through `processBlock` at the shipped defaults (RT60 3.2 s, HF 0.28, modulation 30%) the 500 Hz–1 kHz T30 is **3.202 s**. `FrrDspBatch1` requires that figure within ±10% of 3.2 s. Broadband Schroeder T30 is a reference figure only: **2.662 s** on the FDN at HF 0.28 / modulation 30% / room mean 4.333 m (6–10 kHz **2.295 s**; `IsmSanityCheck` window **2.60–2.72 s**), and **2.626 s** on the processor output. HF damping multiplies only the air band by `hfKeep = 1/(1+2.6·hf)` (0.579 at 0.28), so `t60Hi` is **1.852 s** while `t60Lo` stays **3.20 s**. One Schroeder slope on the full-band energy, from −5 to −35 dB, falls between those two decays. `k = min(1, hf/0.28)` only fades the extra room-size and `ceilingColor` shortening; at this room those keeps are 1, so they are not what pulls the broadband reference down.
 - **HF damping.** At HF 0, `roomKeep` and `ceilKeep` are 1, so a large room plus a dome is no longer shortened (`t60Hi` **2.415 s → 3.200 s** on a 3.20 s knob). The fix fades out with `k = min(1, hf/0.28)` and matches the a915317 formulas exactly at HF 0.28 and above (Fan/Wrap domes: fanIntimate `t60Hi` 0.921633 s, symphonyWrap 1.246738 s, fanArena 1.760285 s, ellipseCourt 1.048681 s, each on that preset’s suggested RT60). Measured Schroeder T30, fanArena room mean 15.333 m, dome `ceilingColor` 0.08, knob 3.20 s, modulation 0: HF 0 broadband **3.308 s**, 6–10 kHz **3.308 s**; HF 0.28 broadband **2.625 s**, 6–10 kHz **1.940 s** (parameter `t60Hi` 1.408 s — the 6–10 kHz fit sits above the one-pole split).
-- **H4.** Mono/stereo dry into a wider output is encoded for that layout. Mono into Ambisonics is W only (SN3D). Stereo into Ambisonics is two virtual sources at ±30° through `encodeHoaAcnSn3d`, equal-power. Mono into a bed goes to centre (equal-power L/R only if the bed has no centre). Stereo into a bed is L to L and R to R. A matching full-bus input (FOA-in, bed-in) stays a channel passthrough.
+- **H4.** Mono/stereo dry into a wider output is encoded for that layout. Mono into Ambisonics is W only (SN3D). Stereo into Ambisonics is two virtual sources at ±30° through `encodeHoaAcnSn3d`, equal-power. Mono into a bed goes to centre (equal-power L/R only if the bed has no centre). Stereo into a bed is L to L and R to R. A matching full-bus input (FOA-in, bed-in) stays a channel passthrough. **Bypass uses that same encoded dry**, including output gain, on every layout. It no longer returns the raw buffer (which left stereo L on W and R on ACN1). `FrrDspBatch1` checks bypass against dry/wet 0 at +6 dB output gain; the maximum sample error is 0.
 - **H5.** Mono/stereo into FOA/HOA still uses `processSurround` (not MIMO) but Late Width goes through `applyLateWidthHoa`, not the bed mean. At width 1.2, W energy stays **1.000×** the width-1 render and Y goes to **1.440×**. The bed law on the same HOA field moved W to **1.395×**.
 - **M5.** Speaker-bed early injection into the FDN is the pre-pan specular mono bus `0.5·(xL·gL + xR·gR)`, the same sum stereo injects. Scatter 0, modulation 0, three source positions, 100–625 ms. The compared figure is (inject 1 − inject 0) / inject 0, so a common output makeup cancels. Versus stereo:
 
@@ -33,65 +33,69 @@ No version bump. Parameter IDs and ranges are unchanged. The one default change 
 
   The 25 Hz wet high-pass moved these ratios (the previous unweighted-trim build read −1.21 to −1.05 dB). They stay inside ±1.5 dB. Raw inject=1 versus stereo is about **−2.67 dB** (9.1.6) and **−3.21 dB** (Auro): **reference only, includes trim**. Raw inject1−inject0 is about **−2.3 dB** (9.1.6) and **−2.8 to −2.9 dB** (Auro), also reference only and also includes the trim. The normalized ratio above cancels a common makeup.
 - **Dry/Wet default.** New instances open at **100% wet** (`dryWet` default 1.0) for send use. The ID stays `dryWet` and the range stays 0…1. `setStateInformation` restores a stored value, so an existing session does not jump to 100%. `FrrDspBatch1` checks a fresh processor is 1.0 and a session saved at 0.38 reloads 0.38.
-- **Wet level.** The previous unweighted makeup (stereo +10.18 dB, beds +17.70 dB, one shared ambi +14.02 dB) was aligning sub-bass. Late mid decode adds every FDN line with weight 0.25, so near DC the lines sum in phase, and at a 3.2 s body T60 that energy dominates unweighted RMS. K-weighting (ITU-R BS.1770 RLB, about 38 Hz) removes it, which is why stereo wet stayed about 10 dB under dry. The wet sum now goes through a 25 Hz 2nd-order Butterworth high-pass, then a per-bus trim calibrated on gated BS.1770 loudness against the **encoded dry** (dry/wet 0, the same dry encoding as processing — not host bypass, which on HOA would leave L on ACN0 and R on ACN1). FOA, HOA2 and HOA3 each have their own trim. LFE is high-passed and does not take the trim. `outputGain` is still −24…+12 dB, default 0. There is no soft clipper. A constant-power dry/wet norm, `1/sqrt((1−dw)²+dw²)`, is 1 at 0% and 100% and **+2.77 dB** at a 38% mix. Pink noise, each channel −18 dBFS RMS, 48 kHz, other knobs at their defaults, gated LUFS, steady 3–6 s. “Before” is trim = 1 after the high-pass. Target window for 100% wet is 0 to −3 LU.
+- **Wet level.** The previous unweighted makeup (stereo +10.18 dB, beds +17.70 dB, one shared ambi +14.02 dB) was aligning sub-bass. The root cause is the FDN’s DC-aligned mode: the Hadamard +1 eigenvector loop only loses the absorption, so a DC resonance forms in the tank. The 25 Hz 2nd-order Butterworth high-pass on the wet sum is a safety net in front of a per-bus trim. The trim is gated BS.1770 loudness against the **encoded dry** (dry/wet 0; bypass now writes that same signal). FOA, HOA2 and HOA3 each have their own trim. LFE is high-passed and does not take the trim. Channel weights follow BS.1770: side surrounds at ±90° and wides are 1.41 (+1.5 dB), rear surrounds are 1.0, ITU/Auro ~110° surrounds stay 1.41, LFE is 0. `outputGain` is still −24…+12 dB, default 0. The RT60 knob stops at **8 s**. There is no soft clipper. IN/OUT/ER/LATE meters read post-trim levels. Wet samples that are NaN or denormal are replaced with 0. A constant-power dry/wet norm, `1/sqrt((1−dw)²+dw²)`, is 1 at 0% and 100% and **+2.77 dB** at a 38% mix. Pink noise, each channel −18 dBFS RMS, 48 kHz, other knobs at their defaults, gated LUFS, steady 3–6 s. “Before” is trim = 1 after the high-pass. Target window for 100% wet is 0 to −3 LU.
 
   | Layout | Trim | 100% wet before | 100% wet after | 38% mix after |
   | --- | ---: | ---: | ---: | ---: |
   | Stereo | +19.36 dB | −20.36 LU | −1.00 LU | −0.26 LU |
-  | 9.1.6 | +21.03 dB | −22.03 LU | −1.00 LU | −0.26 LU |
-  | ITU 9.1.6 | +21.03 dB | −22.03 LU | −1.00 LU | −0.26 LU |
-  | Auro 13.1 | +21.03 dB | −22.13 LU | −1.10 LU | −0.28 LU |
+  | 9.1.6 | +21.03 dB | −22.03 LU | −0.82 LU | −0.22 LU |
+  | ITU 9.1.6 | +21.03 dB | −22.03 LU | −0.73 LU | −0.20 LU |
+  | Auro 13.1 | +21.03 dB | −22.13 LU | −1.41 LU | −0.35 LU |
   | FOA | +22.91 dB | −23.91 LU | −1.00 LU | −0.26 LU |
   | HOA2 | +23.22 dB | −24.22 LU | −1.00 LU | −0.26 LU |
   | HOA3 | +23.37 dB | −24.37 LU | −1.00 LU | −0.26 LU |
 
   `FrrDspBatch1` requires 100% wet in [−3, +0.15] LU and the 38% mix in [−3, +1.5] LU, both versus encoded dry. At −18 dBFS RMS on the default room, wet, 38% mix and a 50 ms burst all peak under 0 dBFS (loudest wet −2.36 dBFS on HOA3, loudest 38% mix −4.06 dBFS on HOA3, loudest burst −3.51 dBFS on HOA3). LFE/L power is −32.18 dB (9.1.6) and −32.93 dB (Auro), about 21 dB below a trimmed full-range channel. C2 did not cause the old deficit: the cross-line term was applied after the output read, and lengthening T60 raised steady-state energy by about 2.5 dB.
 
-  **Peaks, 100% wet, no limiter.** Pink, 3 s, small room 6×4×3 m, large room 20×16×12 m. Worst case **+9.20 dBFS** (stereo, RT60 8 s, small, −8 dBFS RMS). Every −18 dBFS RMS row stays under 0 dBFS (loudest −0.80 dBFS, same stereo / RT60 8 s / small cell). The test ceiling is +12 dBFS, which is regression headroom, not a clip point.
+  **Peaks, 100% wet, no limiter.** Pink, 3 s. The earlier “small room” was the default **6×4×3 m** (`rw = −1`), not a booth. A real **2×2×2 m** room is in the matrix now, plus output **+12 dB** and an early-only mix (Early/Late = 0), each at −18 and −8 dBFS RMS. On 6×4×3 m at output 0 dB the loudest peak is still **+9.20 dBFS** (stereo, RT60 8 s, −8 dBFS), and every −18 dBFS row on that room stays under 0 dBFS (loudest −0.80 dBFS). The gain-0 matrix including 2×2×2 m peaks at **+13.59 dBFS** (HOA3, RT60 8 s, −8 dBFS; test ceiling +16 dBFS). Output +12 dB on 2×2×2 m peaks at **+25.59 dBFS** (HOA3, RT60 8 s, −8 dBFS). Early-only on that room peaks at **+23.55 dBFS** (HOA3, −8 dBFS). Overall test ceiling **+28 dBFS**, regression headroom, not a clip point.
+
+  W-only Ambisonic loudness versus encoded-dry W: FOA −0.60 LU, HOA2 −0.29 LU, HOA3 −0.14 LU. Stereo at 44.1 kHz is −1.05 LU with 500 Hz–1 kHz T30 **3.184 s**; at 96 kHz it is −1.42 LU and **3.193 s**. K-weighting coefficients are computed per sample rate from BS.1770 and checked against the 48 kHz table.
+
+  Gain-0 peaks on 6×4×3 m and 20×16×12 m (the old table; “small” there meant 6×4×3 m):
 
   | Layout | RT60 | Room | −18 dBFS | −8 dBFS |
   | --- | ---: | --- | ---: | ---: |
-  | Stereo | 0.30 s | small | −9.87 | +0.13 |
+  | Stereo | 0.30 s | 6×4×3 | −9.87 | +0.13 |
   | Stereo | 0.30 s | large | −22.66 | −12.66 |
-  | Stereo | 3.20 s | small | −5.38 | +4.62 |
+  | Stereo | 3.20 s | 6×4×3 | −5.38 | +4.62 |
   | Stereo | 3.20 s | large | −12.18 | −2.18 |
-  | Stereo | 8.00 s | small | −0.80 | **+9.20** |
+  | Stereo | 8.00 s | 6×4×3 | −0.80 | **+9.20** |
   | Stereo | 8.00 s | large | −7.83 | +2.17 |
-  | 9.1.6 | 0.30 s | small | −16.01 | −6.01 |
+  | 9.1.6 | 0.30 s | 6×4×3 | −16.01 | −6.01 |
   | 9.1.6 | 0.30 s | large | −22.50 | −12.50 |
-  | 9.1.6 | 3.20 s | small | −12.11 | −2.11 |
+  | 9.1.6 | 3.20 s | 6×4×3 | −12.11 | −2.11 |
   | 9.1.6 | 3.20 s | large | −19.16 | −9.16 |
-  | 9.1.6 | 8.00 s | small | −8.72 | +1.28 |
+  | 9.1.6 | 8.00 s | 6×4×3 | −8.72 | +1.28 |
   | 9.1.6 | 8.00 s | large | −14.64 | −4.64 |
-  | ITU 9.1.6 | 0.30 s | small | −15.61 | −5.60 |
+  | ITU 9.1.6 | 0.30 s | 6×4×3 | −15.61 | −5.60 |
   | ITU 9.1.6 | 0.30 s | large | −23.73 | −13.73 |
-  | ITU 9.1.6 | 3.20 s | small | −11.56 | −1.56 |
+  | ITU 9.1.6 | 3.20 s | 6×4×3 | −11.56 | −1.56 |
   | ITU 9.1.6 | 3.20 s | large | −18.87 | −8.87 |
-  | ITU 9.1.6 | 8.00 s | small | −8.87 | +1.13 |
+  | ITU 9.1.6 | 8.00 s | 6×4×3 | −8.87 | +1.13 |
   | ITU 9.1.6 | 8.00 s | large | −14.64 | −4.64 |
-  | Auro 13.1 | 0.30 s | small | −16.11 | −6.11 |
+  | Auro 13.1 | 0.30 s | 6×4×3 | −16.11 | −6.11 |
   | Auro 13.1 | 0.30 s | large | −21.81 | −11.82 |
-  | Auro 13.1 | 3.20 s | small | −12.25 | −2.25 |
+  | Auro 13.1 | 3.20 s | 6×4×3 | −12.25 | −2.25 |
   | Auro 13.1 | 3.20 s | large | −17.96 | −7.96 |
-  | Auro 13.1 | 8.00 s | small | −9.00 | +1.00 |
+  | Auro 13.1 | 8.00 s | 6×4×3 | −9.00 | +1.00 |
   | Auro 13.1 | 8.00 s | large | −14.74 | −4.74 |
-  | FOA | 0.30 s | small | −2.83 | +7.17 |
+  | FOA | 0.30 s | 6×4×3 | −2.83 | +7.17 |
   | FOA | 0.30 s | large | −16.29 | −6.29 |
-  | FOA | 3.20 s | small | −2.82 | +7.18 |
+  | FOA | 3.20 s | 6×4×3 | −2.82 | +7.18 |
   | FOA | 3.20 s | large | −14.32 | −4.32 |
-  | FOA | 8.00 s | small | −2.06 | +7.94 |
+  | FOA | 8.00 s | 6×4×3 | −2.06 | +7.94 |
   | FOA | 8.00 s | large | −11.42 | −1.43 |
-  | HOA2 | 0.30 s | small | −2.52 | +7.48 |
+  | HOA2 | 0.30 s | 6×4×3 | −2.52 | +7.48 |
   | HOA2 | 0.30 s | large | −15.98 | −5.98 |
-  | HOA2 | 3.20 s | small | −2.51 | +7.49 |
+  | HOA2 | 3.20 s | 6×4×3 | −2.51 | +7.49 |
   | HOA2 | 3.20 s | large | −14.01 | −4.01 |
-  | HOA2 | 8.00 s | small | −1.75 | +8.25 |
+  | HOA2 | 8.00 s | 6×4×3 | −1.75 | +8.25 |
   | HOA2 | 8.00 s | large | −11.11 | −1.12 |
-  | HOA3 | 0.30 s | small | −2.37 | +7.63 |
+  | HOA3 | 0.30 s | 6×4×3 | −2.37 | +7.63 |
   | HOA3 | 0.30 s | large | −15.83 | −5.83 |
-  | HOA3 | 3.20 s | small | −2.36 | +7.64 |
+  | HOA3 | 3.20 s | 6×4×3 | −2.36 | +7.64 |
   | HOA3 | 3.20 s | large | −13.86 | −3.86 |
-  | HOA3 | 8.00 s | small | −1.60 | +8.40 |
+  | HOA3 | 8.00 s | 6×4×3 | −1.60 | +8.40 |
   | HOA3 | 8.00 s | large | −10.96 | −0.97 |
 
 ## 1.2.11 — Knobs console polish (UI only)

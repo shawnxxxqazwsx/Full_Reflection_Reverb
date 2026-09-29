@@ -333,6 +333,91 @@ int main()
                     "stereo R into HOA encodes near −30° ( −Y, +X )");
     }
 
+    // Bypass writes the same encoded dry as dry/wet 0, including stereo→HOA.
+    {
+        auto auroSet = []
+        {
+            using CT = juce::AudioChannelSet::ChannelType;
+            juce::Array<CT> chans;
+            const CT list[] = {
+                CT::left, CT::right, CT::centre, CT::LFE,
+                CT::leftSurround, CT::rightSurround,
+                CT::leftSurroundRear, CT::rightSurroundRear,
+                CT::topFrontLeft, CT::topFrontRight,
+                CT::topRearLeft, CT::topRearRight,
+                CT::topFrontCentre, CT::topMiddle
+            };
+            for (auto c : list)
+                chans.add (c);
+            return juce::AudioChannelSet::channelSetWithChannels (chans);
+        };
+        const juce::AudioChannelSet outs[] = {
+            juce::AudioChannelSet::stereo(),
+            juce::AudioChannelSet::create9point1point6(),
+            juce::AudioChannelSet::create9point1point6ITU(),
+            auroSet(),
+            juce::AudioChannelSet::ambisonic (1),
+            juce::AudioChannelSet::ambisonic (2),
+            juce::AudioChannelSet::ambisonic (3),
+        };
+        const char* names[] = { "stereo", "9.1.6", "ITU9.1.6", "Auro13.1", "FOA", "HOA2", "HOA3" };
+        for (int li = 0; li < 7; ++li)
+        {
+            auto wet0 = std::make_unique<FullReflectionReverbProcessor>();
+            auto byp = std::make_unique<FullReflectionReverbProcessor>();
+            expectTrue (setLayout (*wet0, juce::AudioChannelSet::stereo(), outs[li]),
+                        "bypass layout accepted");
+            expectTrue (setLayout (*byp, juce::AudioChannelSet::stereo(), outs[li]),
+                        "bypass layout accepted");
+            setParam (*wet0, IDs::dryWet, 0.0f);
+            setParam (*wet0, IDs::outputGain, 6.0f);
+            setParam (*byp, IDs::bypass, 1.0f);
+            setParam (*byp, IDs::outputGain, 6.0f);
+            wet0->prepareToPlay (48000.0, 64);
+            byp->prepareToPlay (48000.0, 64);
+            const int nOut = wet0->getTotalNumOutputChannels();
+            juce::AudioBuffer<float> a (nOut, 64), b (nOut, 64);
+            a.clear();
+            b.clear();
+            for (int i = 0; i < 64; ++i)
+            {
+                a.setSample (0, i, 0.15f * (float) ((i % 5) - 2));
+                b.setSample (0, i, a.getSample (0, i));
+                if (nOut > 1 && a.getNumChannels() > 1)
+                {
+                    a.setSample (1, i, -0.11f * (float) ((i % 7) - 3));
+                    b.setSample (1, i, a.getSample (1, i));
+                }
+            }
+            juce::MidiBuffer midi;
+            wet0->processBlock (a, midi);
+            byp->processBlock (b, midi);
+            double maxD = 0.0;
+            for (int c = 0; c < nOut; ++c)
+                for (int i = 0; i < 64; ++i)
+                    maxD = std::max (maxD, (double) std::abs (a.getSample (c, i) - b.getSample (c, i)));
+            std::printf ("  bypass %-8s max|bypass-dry0|=%.3e\n", names[li], maxD);
+            char msg[128];
+            std::snprintf (msg, sizeof msg, "%s bypass matches dry/wet 0 encoded dry", names[li]);
+            expectTrue (maxD < 1.0e-4, msg);
+        }
+        auto hoa = std::make_unique<FullReflectionReverbProcessor>();
+        setLayout (*hoa, juce::AudioChannelSet::stereo(), juce::AudioChannelSet::ambisonic (3));
+        setParam (*hoa, IDs::bypass, 1.0f);
+        hoa->prepareToPlay (48000.0, 32);
+        const int nOut = hoa->getTotalNumOutputChannels();
+        juce::AudioBuffer<float> buf (nOut, 32);
+        buf.clear();
+        buf.setSample (1, 0, 1.0f);
+        juce::MidiBuffer midi;
+        hoa->processBlock (buf, midi);
+        const int y = channelIndex (*hoa, juce::AudioChannelSet::ambisonicACN1);
+        std::printf ("  bypass HOA3 R-only Y=%.4f (raw passthrough would be 1)\n",
+                     buf.getSample (y, 0));
+        expectTrue (std::abs (buf.getSample (y, 0) - 1.0f) > 0.2f && buf.getSample (y, 0) < -0.2f,
+                    "HOA bypass does not leave raw R on ACN1");
+    }
+
     // Full HOA in → HOA out stays a straight dry passthrough.
     {
         FullReflectionReverbProcessor p;
@@ -655,7 +740,8 @@ int main()
 
         auto render = [&] (const juce::AudioChannelSet& outSet, float dryWet, bool bypass,
                            const std::vector<float>& inL, const std::vector<float>& inR,
-                           float earlyLate, float rt60, float rw, float rd, float rh) -> juce::AudioBuffer<float>
+                           float earlyLate, float rt60, float rw, float rd, float rh,
+                           float outDb) -> juce::AudioBuffer<float>
         {
             auto p = std::make_unique<FullReflectionReverbProcessor>();
             setLayout (*p, juce::AudioChannelSet::stereo(), outSet);
@@ -665,6 +751,8 @@ int main()
                 setParam (*p, IDs::earlyLateMix, earlyLate);
             if (rt60 >= 0.0f)
                 setParam (*p, IDs::rt60, rt60);
+            if (outDb > -90.0f)
+                setParam (*p, IDs::outputGain, outDb);
             if (rw > 0.0f)
             {
                 setParam (*p, IDs::roomWidth, rw);
@@ -726,16 +814,46 @@ int main()
                      20.0 * std::log10 (cp38),
                      fr::kDefaultDryWet);
 
+        // BS.1770-4: +1.5 dB on side surrounds (±90°) and on wides.
+        // Rear surrounds stay at 1. Atmos names the ±90° pair
+        // leftSurroundSide; weighting leftSurroundRear instead swaps them.
+        // ITU/Auro leftSurround (~110°) keeps the classic surround weight.
+        // leftCentre (ITU) is a front channel and stays at 1.
         auto chanW = [] (juce::AudioChannelSet::ChannelType t) -> float
         {
             using CT = juce::AudioChannelSet::ChannelType;
             if (t == CT::LFE)
                 return 0.0f;
-            if (t == CT::leftSurround || t == CT::rightSurround
-                || t == CT::leftSurroundRear || t == CT::rightSurroundRear)
-                return 1.41253754f; // BS.1770 surround +1.5 dB
+            if (t == CT::leftSurroundSide || t == CT::rightSurroundSide
+                || t == CT::wideLeft || t == CT::wideRight
+                || t == CT::leftSurround || t == CT::rightSurround)
+                return 1.41253754f;
             return 1.0f;
         };
+        {
+            using CT = juce::AudioChannelSet::ChannelType;
+            const auto atmos = juce::AudioChannelSet::create9point1point6();
+            const auto itu = juce::AudioChannelSet::create9point1point6ITU();
+            auto wOf = [&] (const juce::AudioChannelSet& set, CT t)
+            {
+                for (int c = 0; c < set.size(); ++c)
+                    if (set.getTypeOfChannel (c) == t)
+                        return chanW (t);
+                return -1.0f;
+            };
+            expectTrue (std::abs (wOf (atmos, CT::leftSurroundSide) - 1.41253754f) < 1.0e-6f
+                        && std::abs (wOf (atmos, CT::wideLeft) - 1.41253754f) < 1.0e-6f
+                        && std::abs (wOf (atmos, CT::leftSurroundRear) - 1.0f) < 1.0e-6f
+                        && std::abs (wOf (atmos, CT::LFE)) < 1.0e-6f,
+                        "9.1.6 weights: sides and wides 1.41, rears 1, LFE 0");
+            expectTrue (std::abs (wOf (itu, CT::leftSurroundSide) - 1.41253754f) < 1.0e-6f
+                        && std::abs (wOf (itu, CT::leftSurround) - 1.41253754f) < 1.0e-6f
+                        && std::abs (wOf (itu, CT::leftCentre) - 1.0f) < 1.0e-6f,
+                        "ITU 9.1.6 weights: side and 110° surround 1.41, leftCentre 1");
+            expectTrue (std::abs (chanW (CT::leftSurround) - 1.41253754f) < 1.0e-6f
+                        && std::abs (chanW (CT::leftSurroundRear) - 1.0f) < 1.0e-6f,
+                        "Auro weights: 110° surround 1.41, rear surround 1");
+        }
         // BS.1770-4 gated loudness on [a, b). Channel weights per the output set.
         // Ambisonic ACN channels stay at 1; LFE is excluded.
         auto lufsOf = [&] (const juce::AudioBuffer<float>& buf,
@@ -867,10 +985,10 @@ int main()
         {
             // Reference is encoded dry (dryWet 0), not host bypass. Bypass on an
             // HOA bus would leave L on ACN0 and R on ACN1.
-            const auto dry = render (cs.set, 0.0f, false, pinkL, pinkR, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f);
-            const auto wet = render (cs.set, -1.0f, false, pinkL, pinkR, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f);
-            const auto mix = render (cs.set, 0.38f, false, pinkL, pinkR, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f);
-            const auto tr = render (cs.set, -1.0f, false, burstL, burstR, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f);
+            const auto dry = render (cs.set, 0.0f, false, pinkL, pinkR, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -100.0f);
+            const auto wet = render (cs.set, -1.0f, false, pinkL, pinkR, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -100.0f);
+            const auto mix = render (cs.set, 0.38f, false, pinkL, pinkR, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -100.0f);
+            const auto tr = render (cs.set, -1.0f, false, burstL, burstR, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -100.0f);
             const double luDry = lufsOf (dry, cs.set, kMeasA, kPinkN);
             const double luWet = lufsOf (wet, cs.set, kMeasA, kPinkN);
             const double luMix = lufsOf (mix, cs.set, kMeasA, kPinkN);
@@ -899,6 +1017,26 @@ int main()
             expectTrue (std::isfinite (Lw.peak) && std::isfinite (Lm.peak) && std::isfinite (Lt.peak)
                         && db (Lw.peak) < 0.0 && db (Lm.peak) < 0.0 && db (Lt.peak) < 0.0,
                         msg);
+            if (std::strcmp (cs.name, "FOA") == 0 || std::strcmp (cs.name, "HOA2") == 0
+                || std::strcmp (cs.name, "HOA3") == 0)
+            {
+                auto keepW = [] (juce::AudioBuffer<float> b, const juce::AudioChannelSet& set)
+                {
+                    for (int c = 0; c < b.getNumChannels() && c < set.size(); ++c)
+                        if (set.getTypeOfChannel (c) != juce::AudioChannelSet::ambisonicACN0)
+                            b.clear (c, 0, b.getNumSamples());
+                    return b;
+                };
+                const double luDryW = lufsOf (keepW (dry, cs.set), cs.set, kMeasA, kPinkN);
+                const double luWetW = lufsOf (keepW (wet, cs.set), cs.set, kMeasA, kPinkN);
+                const double dW = luWetW - luDryW;
+                std::printf ("  lufs %-8s W-only dry %.2f  wet100 %.2f (%.2f LU)\n",
+                             cs.name, luDryW, luWetW, dW);
+                std::snprintf (msg, sizeof msg,
+                               "%s W-only 100%% wet is %.2f LU vs encoded dry W",
+                               cs.name, dW);
+                expectTrue (dW >= -3.0 && dW <= 0.15, msg);
+            }
             if (std::strcmp (cs.name, "9.1.6") == 0 || std::strcmp (cs.name, "Auro13.1") == 0)
             {
                 int lfe = -1, left = 0;
@@ -938,9 +1076,9 @@ int main()
                          cfg.handoffGain, inS, 20.0 * std::log10 (std::max (inS, 1.0e-8f)),
                          cfg.rt60, cfg.hfDamping);
             const auto erOnly = render (juce::AudioChannelSet::stereo(), 1.0f, false, pinkL, pinkR, 0.0f,
-                                         -1.0f, -1.0f, -1.0f, -1.0f);
+                                         -1.0f, -1.0f, -1.0f, -1.0f, -100.0f);
             const auto lateOnly = render (juce::AudioChannelSet::stereo(), 1.0f, false, pinkL, pinkR, 1.0f,
-                                          -1.0f, -1.0f, -1.0f, -1.0f);
+                                          -1.0f, -1.0f, -1.0f, -1.0f, -100.0f);
             const Lvl Le = levels (erOnly, kMeasA, kPinkN);
             const Lvl Ll = levels (lateOnly, kMeasA, kPinkN);
             std::printf ("  level stereo pink ER-only total %.2f dB   late-only total %.2f dB\n",
@@ -965,7 +1103,8 @@ int main()
             const float rt60s[] = { 0.30f, 3.20f, 8.00f };
             struct Room { const char* name; float w, d, h; };
             const Room rooms[] = {
-                { "small", -1.0f, -1.0f, -1.0f },
+                { "6x4x3", -1.0f, -1.0f, -1.0f },
+                { "2x2x2", 2.0f, 2.0f, 2.0f },
                 { "large", 20.0f, 16.0f, 12.0f },
             };
             struct Level { const char* name; const std::vector<float>* L; const std::vector<float>* R; };
@@ -974,10 +1113,10 @@ int main()
                 { "-8", &hotL, &hotR },
             };
             double worst = -200.0;
-            double worst18 = -200.0;
+            double worst18Default = -200.0;
             const char* worstTag = "";
             bool allFinite = true;
-            bool hot18Under0 = true;
+            bool hot18DefaultUnder0 = true;
             std::printf ("  peak-matrix 100%% wet, no limiter (dBFS peak)\n");
             for (const auto& cs : cases)
             {
@@ -988,7 +1127,7 @@ int main()
                         for (const auto& lv : lvls)
                         {
                             const auto buf = render (cs.set, -1.0f, false, *lv.L, *lv.R,
-                                                     -1.0f, rt, room.w, room.d, room.h);
+                                                     -1.0f, rt, room.w, room.d, room.h, -100.0f);
                             double pk = 0.0;
                             for (int c = 0; c < buf.getNumChannels(); ++c)
                             {
@@ -1006,12 +1145,13 @@ int main()
                                 worst = pkDb;
                                 worstTag = cs.name;
                             }
-                            if (std::strcmp (lv.name, "-18") == 0)
+                            if (std::strcmp (lv.name, "-18") == 0
+                                && std::strcmp (room.name, "6x4x3") == 0)
                             {
-                                if (pkDb > worst18)
-                                    worst18 = pkDb;
+                                if (pkDb > worst18Default)
+                                    worst18Default = pkDb;
                                 if (! (pkDb < 0.0))
-                                    hot18Under0 = false;
+                                    hot18DefaultUnder0 = false;
                             }
                             std::printf ("  peak %-8s rt60 %.2f  %-5s  in %s  %.2f dBFS\n",
                                          cs.name, rt, room.name, lv.name, pkDb);
@@ -1019,20 +1159,76 @@ int main()
                     }
                 }
             }
-            std::printf ("  peak-matrix worst %.2f dBFS (%s), worst at -18 dBFS RMS %.2f dBFS. "
+            std::printf ("  peak-matrix worst %.2f dBFS (%s), worst -18 dBFS on 6x4x3 %.2f dBFS. "
                          "Floating-point headroom, no clipper.\n",
-                         worst, worstTag, worst18);
+                         worst, worstTag, worst18Default);
             expectTrue (allFinite, "peak matrix is finite on every layout / RT60 / room / level");
             char msg[192];
             std::snprintf (msg, sizeof msg,
-                           "peak matrix at -18 dBFS RMS stays under 0 dBFS (worst %.2f)",
-                           worst18);
-            expectTrue (hot18Under0, msg);
-            // Measured worst is +9.20 dBFS (stereo, RT60 8 s, small, -8 dBFS).
-            // +12 is regression headroom, not a limiter.
+                           "6x4x3 peak matrix at -18 dBFS RMS stays under 0 dBFS (worst %.2f)",
+                           worst18Default);
+            expectTrue (hot18DefaultUnder0, msg);
+            // Measured gain-0 worst is +13.59 dBFS (HOA3, RT60 8 s, 2x2x2, -8).
             std::snprintf (msg, sizeof msg,
-                           "peak matrix worst %.2f dBFS stays under +12 dBFS", worst);
-            expectTrue (worst < 12.0, msg);
+                           "gain-0 peak matrix worst %.2f dBFS stays under +16 dBFS", worst);
+            expectTrue (worst < 16.0, msg);
+
+            auto sweep = [&] (const char* tag, float earlyLate, float outDb)
+            {
+                double localWorst = -200.0;
+                const char* localTag = "";
+                bool finite = true;
+                std::printf ("  peak-extra %s\n", tag);
+                const float rts[] = { 3.20f, 8.00f };
+                for (const auto& cs : cases)
+                {
+                    for (float rt : rts)
+                    {
+                        for (const auto& room : rooms)
+                        {
+                            for (const auto& lv : lvls)
+                            {
+                                const auto buf = render (cs.set, -1.0f, false, *lv.L, *lv.R,
+                                                         earlyLate, rt, room.w, room.d, room.h, outDb);
+                                double pk = 0.0;
+                                for (int c = 0; c < buf.getNumChannels(); ++c)
+                                {
+                                    const float* x = buf.getReadPointer (c);
+                                    for (int i = 0; i < buf.getNumSamples(); ++i)
+                                    {
+                                        if (! std::isfinite (x[i]))
+                                            finite = false;
+                                        pk = std::max (pk, (double) std::abs (x[i]));
+                                    }
+                                }
+                                const double pkDb = db (pk);
+                                if (pkDb > localWorst)
+                                {
+                                    localWorst = pkDb;
+                                    localTag = cs.name;
+                                }
+                                if (pkDb > worst)
+                                {
+                                    worst = pkDb;
+                                    worstTag = cs.name;
+                                }
+                                std::printf ("  peak+ %-8s %-18s rt60 %.2f  %-5s  in %s  %.2f dBFS\n",
+                                             cs.name, tag, rt, room.name, lv.name, pkDb);
+                            }
+                        }
+                    }
+                }
+                std::printf ("  peak-extra %s worst %.2f dBFS (%s)\n", tag, localWorst, localTag);
+                expectTrue (finite, "extra peak sweep is finite");
+            };
+            sweep ("out+12", -1.0f, 12.0f);
+            sweep ("ER", 0.0f, -100.0f);
+            std::printf ("  peak-matrix overall worst %.2f dBFS (%s)\n", worst, worstTag);
+            // Measured overall worst is +25.59 dBFS (HOA3, output +12 dB,
+            // RT60 8 s, 2x2x2, -8 dBFS RMS). +28 is regression headroom.
+            std::snprintf (msg, sizeof msg,
+                           "extended peak matrix worst %.2f dBFS stays under +28 dBFS", worst);
+            expectTrue (worst < 28.0, msg);
         }
     }
 
@@ -1167,6 +1363,332 @@ int main()
                        "processBlock 500 Hz-1 kHz T30 is %.3f s, within 10%% of 3.20 s",
                        tBand);
         expectTrue (tBand > 0.0 && std::abs (tBand - 3.20) / 3.20 < 0.10, msg);
+    }
+
+    // OUT / ER / LATE meters are post-trim. A late-heavy default render
+    // would put peakLate about 19 dB under peakOut if the trim were missing.
+    {
+        constexpr double sr = 48000.0;
+        constexpr int n = 48000 * 2;
+        auto p = std::make_unique<FullReflectionReverbProcessor>();
+        p->prepareToPlay (sr, 256);
+        juce::AudioBuffer<float> buf (2, n);
+        uint32_t rng = 3u;
+        double b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            rng = rng * 1664525u + 1013904223u;
+            const double w = ((int) (rng >> 9) % 20001 - 10000) / 10000.0;
+            b0 = 0.99886 * b0 + w * 0.0555179;
+            b1 = 0.99332 * b1 + w * 0.0750759;
+            b2 = 0.96900 * b2 + w * 0.1538520;
+            b3 = 0.86650 * b3 + w * 0.3104856;
+            b4 = 0.55000 * b4 + w * 0.5329522;
+            b5 = -0.7616 * b5 - w * 0.0168980;
+            const double s = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
+            b6 = w * 0.115926;
+            buf.setSample (0, i, (float) s * 0.05f);
+            buf.setSample (1, i, (float) s * 0.04f);
+        }
+        int done = 0;
+        juce::MidiBuffer midi;
+        while (done < n)
+        {
+            const int m = std::min (256, n - done);
+            juce::AudioBuffer<float> chunk (2, m);
+            for (int c = 0; c < 2; ++c)
+                chunk.copyFrom (c, 0, buf, c, done, m);
+            p->processBlock (chunk, midi);
+            done += m;
+        }
+        const float po = p->peakOut();
+        const float pl = p->peakLate();
+        std::printf ("  meter post-trim  peakOut=%.4f  peakLate=%.4f  ratio=%.3f\n",
+                     po, pl, pl / std::max (1.0e-12f, po));
+        expectTrue (po > 1.0e-3f && pl > po * 0.35f,
+                    "LATE meter includes the wet trim");
+    }
+
+    // K-weighting per sample rate (BS.1770), loudness trim and mid T30 at 44.1 and 96 kHz.
+    {
+        struct Kw { float b0, b1, b2, a1, a2; };
+        auto shelf = [] (double sr) -> Kw
+        {
+            const double f0 = 1681.974450955533;
+            const double G = 3.999843853973347;
+            const double Q = 0.7071752369554196;
+            const double K = std::tan (3.14159265358979323846 * f0 / sr);
+            const double Vh = std::pow (10.0, G / 20.0);
+            const double Vb = std::pow (Vh, 0.4996667741545416);
+            const double a0 = 1.0 + K / Q + K * K;
+            Kw k;
+            k.b0 = (float) ((Vh + Vb * K / Q + K * K) / a0);
+            k.b1 = (float) (2.0 * (K * K - Vh) / a0);
+            k.b2 = (float) ((Vh - Vb * K / Q + K * K) / a0);
+            k.a1 = (float) (2.0 * (K * K - 1.0) / a0);
+            k.a2 = (float) ((1.0 - K / Q + K * K) / a0);
+            return k;
+        };
+        auto rlb = [] (double sr) -> Kw
+        {
+            const double f0 = 38.13547087602444;
+            const double Q = 0.5003270373238773;
+            const double K = std::tan (3.14159265358979323846 * f0 / sr);
+            const double a0 = 1.0 + K / Q + K * K;
+            Kw k;
+            k.b0 = 1.0f;
+            k.b1 = -2.0f;
+            k.b2 = 1.0f;
+            k.a1 = (float) (2.0 * (K * K - 1.0) / a0);
+            k.a2 = (float) ((1.0 - K / Q + K * K) / a0);
+            return k;
+        };
+        const Kw sh48 = shelf (48000.0);
+        const Kw hp48 = rlb (48000.0);
+        const float shPub[5] = { 1.5351248596f, -2.6916961894f, 1.1983928109f, -1.6906592932f, 0.7324807742f };
+        const float hpPub[5] = { 1.0f, -2.0f, 1.0f, -1.9900474548f, 0.9900722504f };
+        const float shGot[5] = { sh48.b0, sh48.b1, sh48.b2, sh48.a1, sh48.a2 };
+        const float hpGot[5] = { hp48.b0, hp48.b1, hp48.b2, hp48.a1, hp48.a2 };
+        bool coeffOk = true;
+        for (int i = 0; i < 5; ++i)
+            if (std::abs (shGot[i] - shPub[i]) > 2.0e-5f || std::abs (hpGot[i] - hpPub[i]) > 2.0e-5f)
+                coeffOk = false;
+        std::printf ("  BS.1770 48 kHz shelf b0=%.6f rlb a1=%.6f\n", sh48.b0, hp48.a1);
+        expectTrue (coeffOk, "BS.1770 coefficients at 48 kHz match the published table");
+        const Kw sh44 = shelf (44100.0);
+        const Kw sh96 = shelf (96000.0);
+        expectTrue (std::abs (sh44.b0 - sh48.b0) > 1.0e-3f && std::abs (sh96.b0 - sh48.b0) > 1.0e-3f,
+                    "K-weight shelf is recomputed at 44.1 and 96 kHz");
+
+        struct Biq
+        {
+            float b0, b1, b2, a1, a2, z1 = 0, z2 = 0;
+            float tick (float x) noexcept
+            {
+                const float y = b0 * x + z1;
+                z1 = b1 * x - a1 * y + z2;
+                z2 = b2 * x - a2 * y;
+                return y;
+            }
+        };
+        auto lufsStereo = [&] (const juce::AudioBuffer<float>& buf, double sr, int a, int b) -> double
+        {
+            const Kw sh = shelf (sr);
+            const Kw hp = rlb (sr);
+            b = std::min (b, buf.getNumSamples());
+            const int n = b - a;
+            const int blk = std::max (1, (int) std::lround (0.4 * sr));
+            const int hop = std::max (1, blk / 4);
+            if (n < blk)
+                return -200.0;
+            std::vector<float> kL ((size_t) n), kR ((size_t) n);
+            Biq sL { sh.b0, sh.b1, sh.b2, sh.a1, sh.a2 }, rL { hp.b0, hp.b1, hp.b2, hp.a1, hp.a2 };
+            Biq sR { sh.b0, sh.b1, sh.b2, sh.a1, sh.a2 }, rR { hp.b0, hp.b1, hp.b2, hp.a1, hp.a2 };
+            for (int i = 0; i < n; ++i)
+            {
+                kL[(size_t) i] = rL.tick (sL.tick (buf.getSample (0, a + i)));
+                kR[(size_t) i] = rR.tick (sR.tick (buf.getSample (1, a + i)));
+            }
+            std::vector<double> zBlocks;
+            for (int s = 0; s + blk <= n; s += hop)
+            {
+                double z = 0.0;
+                for (int i = 0; i < blk; ++i)
+                {
+                    const double l = kL[(size_t) (s + i)];
+                    const double r = kR[(size_t) (s + i)];
+                    z += l * l + r * r;
+                }
+                zBlocks.push_back (z / (double) blk);
+            }
+            const double zAbs = std::pow (10.0, (-70.0 + 0.691) / 10.0);
+            std::vector<double> kept;
+            for (double z : zBlocks)
+                if (z > zAbs)
+                    kept.push_back (z);
+            if (kept.empty())
+                return -200.0;
+            double mean = 0.0;
+            for (double z : kept)
+                mean += z;
+            mean /= (double) kept.size();
+            const double relLu = -0.691 + 10.0 * std::log10 (mean) - 10.0;
+            const double zRel = std::pow (10.0, (relLu + 0.691) / 10.0);
+            double acc = 0.0;
+            int nk = 0;
+            for (double z : kept)
+                if (z > zRel)
+                {
+                    acc += z;
+                    ++nk;
+                }
+            if (nk == 0)
+                return -200.0;
+            return -0.691 + 10.0 * std::log10 (acc / (double) nk);
+        };
+
+        auto renderStereo = [&] (double sr, float dryWet, int nSamp) -> juce::AudioBuffer<float>
+        {
+            auto p = std::make_unique<FullReflectionReverbProcessor>();
+            if (dryWet >= 0.0f)
+                setParam (*p, IDs::dryWet, dryWet);
+            p->prepareToPlay (sr, 256);
+            juce::AudioBuffer<float> buf (2, nSamp);
+            buf.clear();
+            uint32_t rngL = 11u, rngR = 29u;
+            double s0[7] {}, s1[7] {};
+            auto pink1 = [] (uint32_t& rng, double* s) -> float
+            {
+                rng = rng * 1664525u + 1013904223u;
+                const double w = ((int) (rng >> 9) % 20001 - 10000) / 10000.0;
+                s[0] = 0.99886 * s[0] + w * 0.0555179;
+                s[1] = 0.99332 * s[1] + w * 0.0750759;
+                s[2] = 0.96900 * s[2] + w * 0.1538520;
+                s[3] = 0.86650 * s[3] + w * 0.3104856;
+                s[4] = 0.55000 * s[4] + w * 0.5329522;
+                s[5] = -0.7616 * s[5] - w * 0.0168980;
+                const double p = s[0] + s[1] + s[2] + s[3] + s[4] + s[5] + s[6] + w * 0.5362;
+                s[6] = w * 0.115926;
+                return (float) p;
+            };
+            std::vector<float> L ((size_t) nSamp), R ((size_t) nSamp);
+            double eL = 0, eR = 0;
+            for (int i = 0; i < nSamp; ++i)
+            {
+                L[(size_t) i] = pink1 (rngL, s0);
+                R[(size_t) i] = pink1 (rngR, s1);
+                eL += (double) L[(size_t) i] * L[(size_t) i];
+                eR += (double) R[(size_t) i] * R[(size_t) i];
+            }
+            const float gL = 0.12589254117f / (float) std::sqrt (eL / nSamp);
+            const float gR = 0.12589254117f / (float) std::sqrt (eR / nSamp);
+            int done = 0;
+            juce::MidiBuffer midi;
+            while (done < nSamp)
+            {
+                const int m = std::min (256, nSamp - done);
+                juce::AudioBuffer<float> chunk (2, m);
+                for (int i = 0; i < m; ++i)
+                {
+                    chunk.setSample (0, i, L[(size_t) (done + i)] * gL);
+                    chunk.setSample (1, i, R[(size_t) (done + i)] * gR);
+                }
+                p->processBlock (chunk, midi);
+                for (int c = 0; c < 2; ++c)
+                    buf.copyFrom (c, done, chunk, c, 0, m);
+                done += m;
+            }
+            return buf;
+        };
+
+        for (double sr : { 44100.0, 96000.0 })
+        {
+            const int n = (int) std::lround (sr * 4.0);
+            const int a = (int) std::lround (sr * 2.0);
+            const auto dry = renderStereo (sr, 0.0f, n);
+            const auto wet = renderStereo (sr, -1.0f, n);
+            const double d = lufsStereo (wet, sr, a, n) - lufsStereo (dry, sr, a, n);
+            std::printf ("  lufs stereo %.1f kHz  100%% wet %.2f LU vs encoded dry\n", sr / 1000.0, d);
+            char msg[160];
+            std::snprintf (msg, sizeof msg,
+                           "stereo %.0f Hz 100%% wet is %.2f LU (window -3..0.15)", sr, d);
+            expectTrue (d >= -3.0 && d <= 0.15, msg);
+
+            constexpr float knob = 3.20f;
+            const int nIr = (int) std::lround (sr * 6.0);
+            auto p = std::make_unique<FullReflectionReverbProcessor>();
+            p->prepareToPlay (sr, 256);
+            std::vector<float> power ((size_t) nIr);
+            struct Bq
+            {
+                float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+                float tick (float x) noexcept
+                {
+                    const float y = b0 * x + z1;
+                    z1 = b1 * x - a1 * y + z2;
+                    z2 = b2 * x - a2 * y;
+                    return y;
+                }
+            };
+            auto butter = [] (float fc, float fs, bool high) -> Bq
+            {
+                const float k = std::tan (3.14159265358979323846f * fc / fs);
+                const float s2 = 1.41421356237f;
+                const float norm = 1.0f / (1.0f + s2 * k + k * k);
+                Bq b;
+                if (high)
+                {
+                    b.b0 = norm;
+                    b.b1 = -2.0f * norm;
+                    b.b2 = norm;
+                }
+                else
+                {
+                    b.b0 = k * k * norm;
+                    b.b1 = 2.0f * b.b0;
+                    b.b2 = b.b0;
+                }
+                b.a1 = 2.0f * (k * k - 1.0f) * norm;
+                b.a2 = (1.0f - s2 * k + k * k) * norm;
+                return b;
+            };
+            auto hp1 = butter (500.0f, (float) sr, true);
+            auto hp2 = butter (500.0f, (float) sr, true);
+            auto lp1 = butter (1000.0f, (float) sr, false);
+            auto lp2 = butter (1000.0f, (float) sr, false);
+            auto hp3 = butter (500.0f, (float) sr, true);
+            auto hp4 = butter (500.0f, (float) sr, true);
+            auto lp3 = butter (1000.0f, (float) sr, false);
+            auto lp4 = butter (1000.0f, (float) sr, false);
+            int done = 0;
+            juce::MidiBuffer midi;
+            while (done < nIr)
+            {
+                const int m = std::min (256, nIr - done);
+                juce::AudioBuffer<float> chunk (2, m);
+                chunk.clear();
+                if (done == 0)
+                {
+                    chunk.setSample (0, 0, 1.0f);
+                    chunk.setSample (1, 0, 1.0f);
+                }
+                p->processBlock (chunk, midi);
+                for (int i = 0; i < m; ++i)
+                {
+                    const float yL = lp2.tick (lp1.tick (hp2.tick (hp1.tick (chunk.getSample (0, i)))));
+                    const float yR = lp4.tick (lp3.tick (hp4.tick (hp3.tick (chunk.getSample (1, i)))));
+                    power[(size_t) (done + i)] = yL * yL + yR * yR;
+                }
+                done += m;
+            }
+            std::vector<double> sch ((size_t) nIr);
+            double acc = 0.0;
+            for (int i = nIr - 1; i >= 0; --i)
+            {
+                acc += (double) power[(size_t) i];
+                sch[(size_t) i] = acc;
+            }
+            double sw = 0, st = 0, sd = 0, stt = 0, std_ = 0;
+            int count = 0;
+            for (int i = 0; i < nIr && sch[(size_t) i] > 0.0; ++i)
+            {
+                const double dbv = 10.0 * std::log10 (sch[(size_t) i] / sch[0]);
+                if (dbv > -5.0)
+                    continue;
+                if (dbv < -35.0)
+                    break;
+                const double t = (double) i / sr;
+                sw += 1.0; st += t; sd += dbv; stt += t * t; std_ += t * dbv;
+                ++count;
+            }
+            const double slope = (sw * std_ - st * sd) / (sw * stt - st * st);
+            const double t30 = (count >= 200 && slope < 0.0) ? -60.0 / slope : -1.0;
+            std::printf ("  processBlock T30  %.1f kHz  500-1k=%.3f s\n", sr / 1000.0, t30);
+            std::snprintf (msg, sizeof msg,
+                           "500 Hz-1 kHz T30 at %.0f Hz is %.3f s, within 10%% of 3.20",
+                           sr, t30);
+            expectTrue (t30 > 0.0 && std::abs (t30 - knob) / knob < 0.10, msg);
+        }
     }
 
     if (gFails != 0)

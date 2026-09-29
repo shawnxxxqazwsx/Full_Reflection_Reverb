@@ -194,13 +194,16 @@ enum class WetTrimBus : int
     hoa3
 };
 
-/** Makeup after the 25 Hz wet high-pass. Measured gated BS.1770 deficit
-    versus encoded dry, trim = 1 (pink, each channel −18 dBFS RMS, 48 kHz,
-    shipped defaults, steady 3–6 s): stereo −20.36 LU, 9.1.6 and ITU −22.03,
-    Auro −22.13, FOA −23.91, HOA2 −24.22, HOA3 −24.37. The gains are those
-    deficits minus 1 LU, so fully-wet lands near −1 LU. Beds share the
-    9.1.6 figure (Auro is 0.1 LU quieter). LFE does not use this gain.
-    outputGain and decode weights are unchanged. */
+/** Makeup after the 25 Hz wet high-pass. The trim is a safety net on top
+    of the FDN's DC-aligned mode: the Hadamard +1 eigenvector circulates
+    with only the absorption loss, so a DC resonance builds in the tank.
+    Measured gated BS.1770 deficit versus encoded dry, trim = 1, after the
+    high-pass (pink, each channel −18 dBFS RMS, 48 kHz, shipped defaults,
+    steady 3–6 s): stereo −20.36 LU, 9.1.6 and ITU −22.03, Auro −22.13,
+    FOA −23.91, HOA2 −24.22, HOA3 −24.37. The gains are those deficits
+    minus 1 LU, so fully-wet lands near −1 LU. Beds share the 9.1.6 figure
+    (Auro is 0.1 LU quieter). LFE does not use this gain. outputGain and
+    decode weights are unchanged. The APVTS RT60 range stops at 8 s. */
 inline constexpr float kWetTrimStereo = 9.28966387f; // +19.36 dB
 inline constexpr float kWetTrimBed    = 11.25900469f; // +21.03 dB
 inline constexpr float kWetTrimFoa    = 13.97976915f; // +22.91 dB
@@ -219,11 +222,20 @@ inline float wetLoudnessTrim (WetTrimBus bus) noexcept
     }
 }
 
+/** Drop NaNs and denormals on the wet sample. ScopedNoDenormals covers
+    the audio thread when the host leaves FTZ/DAZ alone; this still catches
+    a poisoned sample. */
+inline float finiteOrZero (float x) noexcept
+{
+    if (! std::isfinite (x) || std::abs (x) < 1.0e-20f)
+        return 0.0f;
+    return x;
+}
+
 /** 2nd-order Butterworth high-pass on the wet sum, before the makeup.
-    The late mid decode adds every tank line with weight 0.25, so near-DC
-    energy sums in phase. At a 3.2 s body T60 the loop gain is almost 1,
-    and that sub-bass dominates unweighted RMS while K-weighting (RLB,
-    roughly 38 Hz) removes it. 25 Hz, inside the 20–30 Hz brief. */
+    Safety net for the FDN DC resonance (Hadamard +1 eigenvector, absorption
+    only). 25 Hz, inside the 20–30 Hz brief. The mid decode then cannot
+    turn that mode into a sub-40 Hz loudness bias. */
 struct WetHighpass
 {
     static constexpr float kFc = 25.0f;
@@ -250,9 +262,15 @@ struct WetHighpass
 
     float tick (State& s, float x) const noexcept
     {
+        x = finiteOrZero (x);
         const float y = b0 * x + s.z1;
-        s.z1 = b1 * x - a1 * y + s.z2;
-        s.z2 = b2 * x - a2 * y;
+        if (! std::isfinite (y))
+        {
+            s.reset();
+            return 0.0f;
+        }
+        s.z1 = finiteOrZero (b1 * x - a1 * y + s.z2);
+        s.z2 = finiteOrZero (b2 * x - a2 * y);
         return y;
     }
 };
