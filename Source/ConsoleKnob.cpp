@@ -2,37 +2,23 @@
 
 namespace fr::ui
 {
-juce::Colour accentColour (Accent) noexcept
-{
-    // One accent for the whole console. The Accent enum stays so existing
-    // call sites compile; Early/Late is no longer a gold/teal split.
-    return accent();
-}
-
-// ---------------------------------------------------------------------------
-
-Dial::Dial (Tier t, Accent a) : tier (t), accent (a)
+Dial::Dial (Tier t) : tier (t)
 {
     setSliderStyle (juce::Slider::RotaryVerticalDrag);
     setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
-    setRotaryParameters (juce::MathConstants<float>::pi * 1.25f,
-                         juce::MathConstants<float>::pi * 2.75f, true);
+    // 12 o'clock = 0, clockwise positive: −135° .. +135°.
+    setRotaryParameters (-0.75f * juce::MathConstants<float>::pi,
+                          0.75f * juce::MathConstants<float>::pi, true);
     setScrollWheelEnabled (true);
     setWantsKeyboardFocus (true);
     setRepaintsOnMouseActivity (true);
     setPopupMenuEnabled (false);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 
 float Dial::dragExtent (Tier t, bool fine) noexcept
 {
-    float px = 240.0f;
-    switch (t)
-    {
-        case Tier::hero:      px = 320.0f; break;
-        case Tier::heroSmall: px = 300.0f; break;
-        case Tier::primary:   px = 240.0f; break;
-        case Tier::compact:   px = 200.0f; break;
-    }
+    const float px = t == Tier::hero ? 320.0f : 260.0f;
     return fine ? px * 5.0f : px;
 }
 
@@ -82,15 +68,26 @@ void Dial::focusLost (FocusChangeType t)
     repaint();
 }
 
+bool Dial::hitTest (int x, int y)
+{
+    const auto c = getLocalBounds().getCentre().toFloat();
+    return juce::Point<float> ((float) x, (float) y).getDistanceFrom (c) <= (float) getWidth() * 0.5f;
+}
+
 // ---------------------------------------------------------------------------
 
-ConsoleKnob::ConsoleKnob (const juce::String& title, Tier tier, Accent accent)
-    : title_ (title), dial_ (tier, accent)
+ConsoleKnob::ConsoleKnob (const juce::String& title, int diameter, Group group,
+                          bool bipolar, LabelStyle labels)
+    : title_ (title), group_ (group), labels_ (labels), diameter_ (diameter),
+      dial_ (diameter >= 160 ? Tier::hero : Tier::compact)
 {
     addAndMakeVisible (dial_);
     dial_.setTitle (title);
     dial_.setName (title);
-    dial_.onValueChange = [this] { repaint (readoutBox()); };
+    dial_.getProperties().set ("frrGroup", (int) group);
+    dial_.getProperties().set ("frrBipolar", bipolar ? 1 : 0);
+    dial_.getProperties().set ("frrNeutral", 0.5);
+    dial_.onValueChange = [this] { repaint(); };
 }
 
 ConsoleKnob::~ConsoleKnob()
@@ -108,7 +105,10 @@ void ConsoleKnob::attach (juce::AudioProcessorValueTreeState& state, const char*
     dial_.valueFromTextFunction = std::move (readout.fromText);
 
     if (auto* p = state.getParameter (paramId))
+    {
         dial_.setDoubleClickReturnValue (true, p->convertFrom0to1 (p->getDefaultValue()));
+        dial_.getProperties().set ("frrNeutral", (double) p->getDefaultValue());
+    }
 
     help_ = helpSentence;
     dial_.setHelpText (helpSentence);
@@ -116,85 +116,50 @@ void ConsoleKnob::attach (juce::AudioProcessorValueTreeState& state, const char*
     repaint();
 }
 
-ConsoleKnob::Metrics ConsoleKnob::metrics (Tier t) noexcept
+void ConsoleKnob::place (int centreX, int centreY)
 {
-    switch (t)
-    {
-        case Tier::hero:
-        case Tier::heroSmall: return { 12.5f, 17.0f, 18, 24, 156, 4 };
-        case Tier::primary:
-        case Tier::compact:   return { 10.5f, 12.0f, 15, 16, 120, 1 };
-    }
-    return { 10.5f, 12.0f, 15, 16, 120, 1 };
+    const bool hero = labels_ == LabelStyle::hero;
+    const bool page = labels_ == LabelStyle::page;
+    const int nameDy = hero ? 124 : 50;
+    const int valueGap = page ? 16 : 17;
+    const float namePx = page ? 11.0f : 12.5f;
+    const int nameY = centreY + nameDy;
+    const int valueY = nameY + valueGap;
+    const int top = centreY - diameter_ / 2 - 10;
+    const int bottom = valueY + (int) std::ceil (namePx) + 4;
+    const int halfW = juce::jmax (diameter_ / 2 + 14, page ? 56 : 78);
+    setBounds (centreX - halfW, top, halfW * 2, bottom - top);
+    const int localCy = centreY - top;
+    dial_.setBounds (halfW - diameter_ / 2, localCy - diameter_ / 2, diameter_, diameter_);
 }
 
-int ConsoleKnob::dialSize (Tier t) noexcept
+bool ConsoleKnob::hitTest (int x, int y)
 {
-    switch (t)
-    {
-        case Tier::hero:      return 112;
-        case Tier::heroSmall: return 95;    // 112 / 1.18
-        case Tier::primary:
-        case Tier::compact:   return 76;
-    }
-    return 76;
-}
-
-// Dial bounds carry a margin for the focus ring. Hero tiers share one cell
-// height so titles and readouts line up; the smaller dial is centred in it.
-int ConsoleKnob::cellHeight (Tier t) noexcept
-{
-    if (t == Tier::heroSmall)
-        t = Tier::hero;
-    const auto m = metrics (t);
-    const int dial = dialSize (t) + 6;
-    return m.titleH + m.gap + dial + m.gap + m.readoutH;
-}
-
-int ConsoleKnob::minCellWidth (Tier t) noexcept
-{
-    return juce::jmax (metrics (t).readoutW, dialSize (t) + 8);
-}
-
-juce::Rectangle<int> ConsoleKnob::titleBox() const
-{
-    return getLocalBounds().removeFromTop (metrics (dial_.tier).titleH);
-}
-
-juce::Rectangle<int> ConsoleKnob::readoutBox() const
-{
-    const auto m = metrics (dial_.tier);
-    return getLocalBounds().removeFromBottom (m.readoutH)
-                           .withSizeKeepingCentre (juce::jmin (m.readoutW, getWidth()), m.readoutH);
-}
-
-void ConsoleKnob::resized()
-{
-    const auto m = metrics (dial_.tier);
-    auto r = getLocalBounds();
-    r.removeFromTop (m.titleH + m.gap);
-    r.removeFromBottom (m.readoutH + m.gap);
-    const bool hero = dial_.tier == Tier::hero || dial_.tier == Tier::heroSmall;
-    const int pad = 6;
-    const int box = dialSize (dial_.tier) + pad;
-    const int slot = (hero ? dialSize (Tier::hero) : dialSize (dial_.tier)) + pad;
-    auto area = r.withSizeKeepingCentre (juce::jmin (slot, r.getWidth()),
-                                         juce::jmin (slot, r.getHeight()));
-    dial_.setBounds (area.withSizeKeepingCentre (box, box));
+    return dial_.getBounds().contains (x, y)
+        && dial_.hitTest (x - dial_.getX(), y - dial_.getY());
 }
 
 void ConsoleKnob::paint (juce::Graphics& g)
 {
-    const auto m = metrics (dial_.tier);
-    const bool hot = dial_.isMouseOverOrDragging() || isMouseOver (true);
+    const bool page = labels_ == LabelStyle::page;
+    const float namePx = page ? 11.0f : 12.5f;
+    const float valuePx = namePx;
+    const int nameH = (int) std::ceil (namePx) + 2;
+    const auto ink = groupOf (group_).ink;
 
-    g.setFont (font (m.titlePx, Weight::medium));
-    g.setColour (hot ? text() : text2());
-    g.drawFittedText (title_, titleBox(), juce::Justification::centred, 1, 1.0f);
+    const int nameY = dial_.getBounds().getCentreY() + (labels_ == LabelStyle::hero ? 124 : 50) - nameH / 2;
+    const int valueY = nameY + (page ? 16 : 17);
 
+    auto nameBox = juce::Rectangle<int> (0, nameY, getWidth(), nameH);
+    auto valueBox = juce::Rectangle<int> (0, valueY, getWidth(), nameH);
+
+    g.setFont (font (namePx, Weight::bold).withExtraKerningFactor (page ? 0.018f : 0.024f));
     g.setColour (text());
-    g.setFont (font (m.readoutPx, Weight::semibold));
-    g.drawFittedText (valueText(), readoutBox(), juce::Justification::centred, 1, 1.0f);
+    g.drawFittedText (title_, nameBox, juce::Justification::centred, 1, 1.0f);
+
+    g.setColour (ink);
+    g.setFont (font (valuePx, Weight::semibold));
+    g.drawFittedText (valueText(), valueBox, juce::Justification::centred, 1, 1.0f);
 }
 
 // ---------------------------------------------------------------------------
@@ -242,11 +207,7 @@ ConsoleKnob::Readout ratioPercent()
 
 ConsoleKnob::Readout dB()
 {
-    return { [] (double v)
-             {
-                 const auto t = fixed (v, 1);
-                 return (v > 0.049 ? "+" + t : t) + " dB";
-             },
+    return { [] (double v) { return fixed (v, 1) + " dB"; },
              [] (const juce::String& s) { return number (s); } };
 }
 

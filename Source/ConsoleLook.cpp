@@ -4,95 +4,118 @@ namespace fr::ui
 {
 namespace
 {
-    float textWidth (const juce::Font& f, const juce::String& s)
+    juce::Point<float> onCircle (juce::Point<float> c, float radius, float angle)
     {
-        return juce::GlyphArrangement::getStringWidth (f, s);
-    }
-
-    void focusRing (juce::Graphics& g, juce::Rectangle<float> r, float radius)
-    {
-        g.setColour (accent());
-        g.drawRoundedRectangle (r.reduced (1.5f), radius, 1.0f);
+        return { c.x + std::sin (angle) * radius, c.y - std::cos (angle) * radius };
     }
 }
 
 ConsoleLook::ConsoleLook()
 {
-    setColour (juce::ResizableWindow::backgroundColourId, bg());
-    setColour (juce::Label::textColourId, text());
-    setColour (juce::ComboBox::backgroundColourId, surface());
+    setColour (juce::Slider::rotarySliderFillColourId, text());
+    setColour (juce::ComboBox::backgroundColourId, white());
     setColour (juce::ComboBox::textColourId, text());
-    setColour (juce::ComboBox::outlineColourId, line());
+    setColour (juce::ComboBox::outlineColourId, neuDark().withAlpha (0.45f));
     setColour (juce::ComboBox::arrowColourId, text2());
-    setColour (juce::ComboBox::focusedOutlineColourId, accent());
-    setColour (juce::PopupMenu::backgroundColourId, surface());
+    setColour (juce::PopupMenu::backgroundColourId, white());
     setColour (juce::PopupMenu::textColourId, text());
-    setColour (juce::PopupMenu::headerTextColourId, text2());
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, accentWash());
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, panelTop());
     setColour (juce::PopupMenu::highlightedTextColourId, text());
-    setColour (juce::TextButton::textColourOffId, text2());
-    setColour (juce::TextButton::textColourOnId, text());
-    setColour (juce::TooltipWindow::backgroundColourId, surface());
-    setColour (juce::TooltipWindow::textColourId, text());
-    setColour (juce::TooltipWindow::outlineColourId, line());
+    setColour (juce::Label::textColourId, text());
 }
 
 void ConsoleLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
                                     float pos, float a0, float a1, juce::Slider& s)
 {
-    auto* dial = dynamic_cast<Dial*> (&s);
-    const Tier tier = dial != nullptr ? dial->tier : Tier::compact;
-    const bool hero = tier == Tier::hero || tier == Tier::heroSmall;
+    const float R = 0.5f * (float) juce::jmin (w, h);
+    const juce::Point<float> c ((float) x + (float) w * 0.5f, (float) y + (float) h * 0.5f);
     const bool hot = s.isMouseOverOrDragging();
+    const auto props = s.getProperties();
+    const auto group = groupOf ((Group) (int) props.getWithDefault ("frrGroup", 0));
+    const bool bipolar = (int) props.getWithDefault ("frrBipolar", 0) != 0;
+    const float neutral = (float) (double) props.getWithDefault ("frrNeutral", 0.5);
 
-    const auto box = juce::Rectangle<int> (x, y, w, h).toFloat();
-    const auto c = box.getCentre();
-    constexpr float kPad = 3.0f;
-    const float arcR = juce::jmin (box.getWidth(), box.getHeight()) * 0.5f - kPad;
-    const float angle = a0 + pos * (a1 - a0);
-
-    const float faceScale = hero ? (91.0f / 112.0f) : (30.0f / 44.0f);
-    const float faceR = arcR * faceScale;
-    const float strokeW = tier == Tier::hero ? 3.0f : tier == Tier::heroSmall ? 2.6f : 2.85f;
-    const float dotR = tier == Tier::hero ? 3.5f : tier == Tier::heroSmall ? 3.1f : 2.9f;
+    const float arcW = R >= 60.0f ? 3.5f : R >= 30.0f ? 2.25f : 2.0f;
+    const float trackW = R >= 60.0f ? 2.0f : R >= 30.0f ? 1.25f : 1.1f;
+    const float dotR = juce::jmin (3.2f, juce::jmax (1.8f, 0.065f * R));
+    const float arcR = R * 0.64f;
 
     {
-        juce::Path disc;
-        disc.addEllipse (c.x - faceR, c.y - faceR, faceR * 2.0f, faceR * 2.0f);
-        juce::DropShadow (knobShadow(), 5, { 0, 2 }).drawForPath (g, disc);
+        juce::ColourGradient bezel (hot ? bezTop().brighter (0.04f) : bezTop(),
+                                    c.x, c.y - R, bezBot(), c.x, c.y + R, false);
+        g.setGradientFill (bezel);
+        g.fillEllipse (c.x - R, c.y - R, R * 2.0f, R * 2.0f);
     }
 
-    const juce::PathStrokeType ringStroke (strokeW, juce::PathStrokeType::curved,
-                                           juce::PathStrokeType::rounded);
-    auto arc = [&] (float from, float to, juce::Colour col)
+    const float groove = R * 0.90f;
+    g.setColour (neuDark().withAlpha (0.35f));
+    g.drawEllipse (c.x - groove, c.y - groove, groove * 2.0f, groove * 2.0f, 1.2f);
+
+    const float face = R * 0.80f;
     {
-        if (to - from < 0.004f)
-            return;
-        juce::Path p;
-        p.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, from, to, true);
-        g.setColour (col);
-        g.strokePath (p, ringStroke);
+        juce::ColourGradient disc (discTop(), c.x, c.y - face, discBot(), c.x, c.y + face, false);
+        g.setGradientFill (disc);
+        g.fillEllipse (c.x - face, c.y - face, face * 2.0f, face * 2.0f);
+        juce::ColourGradient shine (white().withAlpha (0.07f), c.x - 0.25f * R, c.y - 0.35f * R,
+                                    white().withAlpha (0.0f), c.x - 0.25f * R, c.y - 0.35f * R + 0.6f * R, true);
+        g.setGradientFill (shine);
+        g.fillEllipse (c.x - face, c.y - face, face * 2.0f, face * 2.0f);
+    }
+
+    auto angleOf = [&] (float v)
+    {
+        return a0 + juce::jlimit (0.0f, 1.0f, v) * (a1 - a0);
     };
 
-    arc (a0, a1, hot ? trackHot() : track());
-    arc (a0, angle, accent());
+    const juce::PathStrokeType trackStroke (trackW, juce::PathStrokeType::curved,
+                                            juce::PathStrokeType::rounded);
+    const juce::PathStrokeType valueStroke (arcW, juce::PathStrokeType::curved,
+                                            juce::PathStrokeType::rounded);
 
-    g.setColour (surface());
-    g.fillEllipse (c.x - faceR, c.y - faceR, faceR * 2.0f, faceR * 2.0f);
-    g.setColour (discEdge());
-    g.drawEllipse (c.x - faceR, c.y - faceR, faceR * 2.0f, faceR * 2.0f, 1.0f);
+    juce::Path track;
+    track.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, a0, a1, true);
+    g.setColour (hot ? group.dim : trackArc());
+    g.strokePath (track, trackStroke);
 
-    const auto dot = juce::Point<float> (0.0f, -faceR * 0.64f)
-                         .rotatedAboutOrigin (angle)
-                         .translated (c.x, c.y);
-    g.setColour (text());
-    g.fillEllipse (dot.x - dotR, dot.y - dotR, dotR * 2.0f, dotR * 2.0f);
+    const float from = bipolar ? angleOf (neutral) : a0;
+    const float to = angleOf (pos);
+
+    if (bipolar)
+    {
+        const float len = trackW + 3.0f;
+        const auto dir = onCircle ({ 0.0f, 0.0f }, 1.0f, from);
+        const auto p0 = c + dir * (arcR - len * 0.5f);
+        const auto p1 = c + dir * (arcR + len * 0.5f);
+        juce::Path tick;
+        tick.startNewSubPath (p0);
+        tick.lineTo (p1);
+        g.setColour (trackTick());
+        g.strokePath (tick, juce::PathStrokeType (1.0f, juce::PathStrokeType::curved,
+                                                  juce::PathStrokeType::butt));
+    }
+
+    g.setColour (group.lit);
+    if (std::abs (to - from) < 1.0e-4f)
+    {
+        const auto p = onCircle (c, arcR, from);
+        g.fillEllipse (juce::Rectangle<float> (arcW, arcW).withCentre (p));
+    }
+    else
+    {
+        juce::Path value;
+        value.addCentredArc (c.x, c.y, arcR, arcR, 0.0f,
+                             juce::jmin (from, to), juce::jmax (from, to), true);
+        g.strokePath (value, valueStroke);
+    }
+
+    const auto dot = onCircle (c, R * 0.40f, to);
+    g.setColour (group.hot);
+    g.fillEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dot));
 
     if (s.hasKeyboardFocus (false))
     {
-        g.setColour (accent());
-        const float fr = arcR + strokeW * 0.5f + 2.0f;
-        g.drawEllipse (c.x - fr, c.y - fr, fr * 2.0f, fr * 2.0f, 1.25f);
+        g.setColour (accent().withAlpha (0.60f));
+        g.drawEllipse (c.x - R - 3.0f, c.y - R - 3.0f, (R + 3.0f) * 2.0f, (R + 3.0f) * 2.0f, 1.5f);
     }
 }
 
@@ -100,179 +123,213 @@ void ConsoleLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, cons
                                         bool highlighted, bool down)
 {
     const auto role = b.getProperties()["role"].toString();
-    auto r = b.getLocalBounds().toFloat().reduced (0.5f);
-    const bool on = b.getToggleState();
-
     if (role == "tab")
     {
+        const bool on = b.getToggleState();
+        const auto seat = juce::Rectangle<float> (b.getWidth() * 0.5f - 10.5f, 6.0f, 21.0f, 21.0f);
+        g.setColour (white().withAlpha (0.90f));
+        g.fillEllipse (seat.translated (-1.0f, -1.0f));
+        g.setColour (neuDark().withAlpha (0.60f));
+        g.fillEllipse (seat.translated (1.2f, 1.6f).reduced (1.0f));
+        juce::ColourGradient seatFill (ledSeatTop(), seat.getX(), seat.getY(),
+                                       ledSeatBot(), seat.getX(), seat.getBottom(), false);
+        g.setGradientFill (seatFill);
+        g.fillEllipse (seat);
+
+        auto lamp = seat.reduced (3.0f);
         if (on)
         {
-            const auto f = font (13.0f, Weight::semibold);
-            const float tw = textWidth (f, b.getButtonText());
-            const float x = ((float) b.getWidth() - tw) * 0.5f;
-            g.setColour (accent());
-            g.fillRect (x, (float) b.getHeight() - 2.0f, tw, 2.0f);
+            g.setColour (glow().withAlpha (0.55f));
+            g.fillEllipse (lamp.expanded (4.0f));
+            juce::ColourGradient lit (accentLight(), lamp.getX(), lamp.getY(),
+                                      accent(), lamp.getX(), lamp.getBottom(), false);
+            g.setGradientFill (lit);
+            g.fillEllipse (lamp);
+            g.setColour (white().withAlpha (0.55f));
+            g.fillEllipse (lamp.getX() + 2.0f, lamp.getY() + 1.5f, lamp.getWidth() * 0.45f, lamp.getHeight() * 0.35f);
+        }
+        else
+        {
+            juce::ColourGradient off (ledOffTop(), lamp.getX(), lamp.getY(),
+                                      ledOffBot(), lamp.getX(), lamp.getBottom(), false);
+            g.setGradientFill (off);
+            g.fillEllipse (lamp);
+            if (highlighted)
+            {
+                g.setColour (accent().withAlpha (0.25f));
+                g.fillEllipse (lamp);
+            }
+        }
+        if (down)
+        {
+            g.setColour (black().withAlpha (0.18f));
+            g.fillEllipse (seat.reduced (2.0f));
         }
         if (b.hasKeyboardFocus (false))
-            focusRing (g, b.getLocalBounds().toFloat(), 2.0f);
+        {
+            g.setColour (accent().withAlpha (0.60f));
+            g.drawEllipse (seat.expanded (3.0f), 1.5f);
+        }
         return;
     }
 
-    g.setColour (down ? accentWash() : surface());
-    g.fillRoundedRectangle (r, 4.0f);
-    g.setColour (highlighted ? accent() : line());
-    g.drawRoundedRectangle (r, 4.0f, 1.0f);
+    auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+    const float radius = r.getHeight() * 0.5f;
+    g.setColour (hdrBtn());
+    g.fillRoundedRectangle (r, radius);
+    g.setColour (highlighted || down ? hdrText2() : hdrEdge());
+    g.drawRoundedRectangle (r, radius, 1.0f);
 
     if (role == "header")
     {
         const float ax = r.getRight() - 12.0f;
         const float ay = r.getCentreY();
         juce::Path arrow;
-        arrow.startNewSubPath (ax - 3.5f, ay - 1.5f);
-        arrow.lineTo (ax, ay + 2.0f);
-        arrow.lineTo (ax + 3.5f, ay - 1.5f);
-        g.setColour (text2());
+        arrow.startNewSubPath (ax - 3.0f, ay - 1.2f);
+        arrow.lineTo (ax, ay + 1.8f);
+        arrow.lineTo (ax + 3.0f, ay - 1.2f);
+        g.setColour (hdrText2());
         g.strokePath (arrow, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved,
                                                    juce::PathStrokeType::rounded));
     }
-
-    if (b.hasKeyboardFocus (false))
-        focusRing (g, b.getLocalBounds().toFloat(), 4.0f);
 }
 
 void ConsoleLook::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool highlighted, bool)
 {
     const auto role = b.getProperties()["role"].toString();
-    const bool tab = role == "tab";
-    const bool on = tab && b.getToggleState();
-    auto bounds = b.getLocalBounds().reduced (8, 0);
-    if (role == "header")
-        bounds.removeFromRight (14);
-
-    g.setFont (font (tab ? 13.0f : 11.5f, on ? Weight::semibold : Weight::medium));
-    g.setColour (on || highlighted ? text() : text2());
-    g.drawFittedText (b.getButtonText(), bounds, juce::Justification::centred, 1, 1.0f);
-}
-
-void ConsoleLook::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool highlighted, bool)
-{
-    const auto role = b.getProperties()["role"].toString();
-    auto r = b.getLocalBounds().toFloat().reduced (0.5f);
-    const bool on = b.getToggleState();
-    const bool dim = role == "dim";
-    const bool bypass = role == "bypass";
-
-    if (bypass)
+    if (role == "tab")
     {
-        g.setColour (surface());
-        g.fillRoundedRectangle (r, 4.0f);
-        g.setColour (on || highlighted ? accent() : line());
-        g.drawRoundedRectangle (r, 4.0f, 1.0f);
-
-        const float cx = r.getX() + 16.0f;
-        const float cy = r.getCentreY() + 0.5f;
-        const float rad = 5.5f;
-        g.setColour (on ? accent() : text2());
-        juce::Path arc;
-        arc.addCentredArc (cx, cy, rad, rad, 0.0f, 0.70f,
-                           juce::MathConstants<float>::twoPi - 0.70f, true);
-        g.strokePath (arc, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved,
-                                                 juce::PathStrokeType::rounded));
-        g.drawLine (cx, cy - rad - 2.0f, cx, cy - 0.5f, 1.4f);
-
-        g.setFont (font (11.5f, Weight::medium));
-        g.setColour (on ? text() : text2());
-        g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedLeft (28).withTrimmedRight (6),
-                          juce::Justification::centredLeft, 1, 1.0f);
-        if (b.hasKeyboardFocus (false))
-            focusRing (g, b.getLocalBounds().toFloat(), 4.0f);
+        const bool on = b.getToggleState();
+        g.setFont (font (11.0f, on ? Weight::bold : Weight::semibold));
+        g.setColour (on ? brandInk() : highlighted ? text() : text2());
+        g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedTop (28),
+                          juce::Justification::centred, 1, 1.0f);
         return;
     }
 
-    if (! dim)
+    auto bounds = b.getLocalBounds().reduced (10, 0);
+    if (role == "header")
+        bounds.removeFromRight (12);
+    g.setFont (font (11.5f, Weight::semibold));
+    g.setColour (hdrText());
+    g.drawFittedText (b.getButtonText(), bounds, juce::Justification::centred, 1, 1.0f);
+}
+
+void ConsoleLook::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool highlighted, bool down)
+{
+    const auto role = b.getProperties()["role"].toString();
+    const bool on = b.getToggleState();
+    auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+
+    if (role == "bypass")
     {
-        g.setColour (highlighted ? accentWash() : surface());
-        g.fillRoundedRectangle (r, 4.0f);
-        g.setColour (on ? accent() : line());
-        g.drawRoundedRectangle (r, 4.0f, 1.0f);
+        const float radius = r.getHeight() * 0.5f;
+        g.setColour (hdrBtn());
+        g.fillRoundedRectangle (r, radius);
+        g.setColour (on || highlighted ? accent() : hdrEdge());
+        g.drawRoundedRectangle (r, radius, 1.0f);
+
+        const float cx = r.getX() + 16.0f;
+        const float cy = r.getCentreY() + 0.5f;
+        g.setColour (accent());
+        juce::Path arc;
+        arc.addCentredArc (cx, cy, 5.2f, 5.2f, 0.0f, 0.70f,
+                           juce::MathConstants<float>::twoPi - 0.70f, true);
+        g.strokePath (arc, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved,
+                                                 juce::PathStrokeType::rounded));
+        g.drawLine (cx, cy - 7.2f, cx, cy - 0.4f, 1.4f);
+
+        g.setFont (font (11.5f, Weight::semibold));
+        g.setColour (hdrText());
+        g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedLeft (28).reduced (4, 0),
+                          juce::Justification::centredLeft, 1, 1.0f);
+        return;
     }
 
-    const float boxSide = dim ? 11.0f : 12.0f;
-    auto box = juce::Rectangle<float> (r.getX() + (dim ? 2.0f : 8.0f),
-                                       r.getCentreY() - boxSide * 0.5f,
-                                       boxSide, boxSide);
-    g.setColour (surface());
-    g.fillRoundedRectangle (box, 2.0f);
-    g.setColour (dim ? text3() : (on ? accent() : line()));
-    g.drawRoundedRectangle (box, 2.0f, 1.0f);
+    const float radius = r.getHeight() * 0.5f;
+    juce::ColourGradient fill (ledSeatTop(), r.getX(), r.getY(),
+                               chip(), r.getX(), r.getBottom(), false);
+    g.setGradientFill (fill);
+    g.fillRoundedRectangle (r, radius);
+    g.setColour (neuDark().withAlpha (down ? 0.7f : 0.35f));
+    g.drawRoundedRectangle (r, radius, 1.0f);
 
+    auto lamp = juce::Rectangle<float> (r.getX() + 10.0f, r.getCentreY() - 5.0f, 10.0f, 10.0f);
     if (on)
     {
-        juce::Path check;
-        check.startNewSubPath (box.getX() + 2.0f, box.getCentreY());
-        check.lineTo (box.getCentreX() - 0.2f, box.getBottom() - 2.5f);
-        check.lineTo (box.getRight() - 2.0f, box.getY() + 2.5f);
-        g.setColour (dim ? text2() : accent());
-        g.strokePath (check, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved,
-                                                   juce::PathStrokeType::rounded));
+        g.setColour (glow().withAlpha (0.45f));
+        g.fillEllipse (lamp.expanded (3.0f));
+        g.setColour (accent());
+        g.fillEllipse (lamp);
+    }
+    else
+    {
+        g.setColour (ledOffBot());
+        g.fillEllipse (lamp);
     }
 
-    g.setFont (font (dim ? 11.0f : 12.0f, Weight::medium));
-    g.setColour (dim ? text3() : (on || highlighted ? text() : text2()));
+    g.setFont (font (11.0f, Weight::semibold));
+    g.setColour (text());
     g.drawFittedText (b.getButtonText(),
-                      b.getLocalBounds().withTrimmedLeft ((int) (box.getRight() - r.getX()) + 8).withTrimmedRight (4),
+                      b.getLocalBounds().withTrimmedLeft (28).withTrimmedRight (8),
                       juce::Justification::centredLeft, 1, 1.0f);
 
     if (b.hasKeyboardFocus (false))
-        focusRing (g, b.getLocalBounds().toFloat(), dim ? 2.0f : 4.0f);
+    {
+        g.setColour (accent().withAlpha (0.60f));
+        g.drawRoundedRectangle (r.expanded (2.0f), radius + 2.0f, 1.5f);
+    }
 }
 
 void ConsoleLook::drawComboBox (juce::Graphics& g, int w, int h, bool,
                                 int, int, int, int, juce::ComboBox& box)
 {
     auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) w, (float) h).reduced (0.5f);
-    const bool hot = box.isMouseOver (true);
-    g.setColour (surface());
-    g.fillRoundedRectangle (r, 3.0f);
-    g.setColour (box.hasKeyboardFocus (true) ? accent() : (hot ? text2() : line()));
-    g.drawRoundedRectangle (r, 3.0f, 1.0f);
+    const float radius = juce::jmin (12.0f, r.getHeight() * 0.5f);
+    juce::ColourGradient fill (white(), r.getX(), r.getY(), centreBot(), r.getX(), r.getBottom(), false);
+    g.setGradientFill (fill);
+    g.fillRoundedRectangle (r, radius);
+    g.setColour (box.hasKeyboardFocus (true) ? accent().withAlpha (0.70f) : neuDark().withAlpha (0.55f));
+    g.drawRoundedRectangle (r, radius, 1.0f);
 
-    const float ax = (float) w - 12.0f, ay = (float) h * 0.5f;
+    const float ax = (float) w - 14.0f;
+    const float ay = (float) h * 0.5f;
     juce::Path arrow;
-    arrow.startNewSubPath (ax - 3.5f, ay - 1.5f);
-    arrow.lineTo (ax, ay + 2.0f);
-    arrow.lineTo (ax + 3.5f, ay - 1.5f);
-    g.setColour (hot ? text() : text2());
-    g.strokePath (arrow, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved,
+    arrow.startNewSubPath (ax - 3.2f, ay - 1.4f);
+    arrow.lineTo (ax, ay + 1.8f);
+    arrow.lineTo (ax + 3.2f, ay - 1.4f);
+    g.setColour (text2());
+    g.strokePath (arrow, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
 }
 
 juce::Font ConsoleLook::getComboBoxFont (juce::ComboBox&)
 {
-    return font (12.0f, Weight::medium);
+    return font (11.0f, Weight::semibold);
 }
 
 void ConsoleLook::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
 {
-    label.setBounds (8, 1, box.getWidth() - 26, box.getHeight() - 2);
+    label.setBounds (10, 0, box.getWidth() - 28, box.getHeight());
     label.setFont (getComboBoxFont (box));
     label.setColour (juce::Label::textColourId, text());
 }
 
 void ConsoleLook::drawPopupMenuBackground (juce::Graphics& g, int w, int h)
 {
-    g.fillAll (surface());
-    g.setColour (line());
-    g.drawRect (0, 0, w, h, 1);
+    g.setColour (white());
+    g.fillRoundedRectangle (0.0f, 0.0f, (float) w, (float) h, 8.0f);
+    g.setColour (neuDark().withAlpha (0.45f));
+    g.drawRoundedRectangle (0.5f, 0.5f, (float) w - 1.0f, (float) h - 1.0f, 8.0f, 1.0f);
 }
 
 juce::Font ConsoleLook::getPopupMenuFont()
 {
-    return font (12.0f, Weight::medium);
+    return font (11.0f, Weight::semibold);
 }
 
 juce::Font ConsoleLook::getLabelFont (juce::Label&)
 {
-    return font (12.0f, Weight::medium);
+    return font (11.0f, Weight::semibold);
 }
 }
