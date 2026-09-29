@@ -130,8 +130,8 @@ void ConsoleKnob::place (int centreX, int centreY, int nameCenterY)
     const float namePx = page ? 11.0f : 12.5f;
     const int nameY = centreY + nameDy;
     const int valueY = nameY + valueGap;
-    // A few pixels for the tight bottom crescent. The bevel itself stays inside R.
-    const int shadowPad = 5;
+    // Room for the C4h panel shadow (offset ~0.30R, blur ~0.40R).
+    const int shadowPad = juce::jmax (8, (int) std::ceil (0.55f * 0.5f * (float) diameter_));
     const int dialBox = diameter_ + shadowPad * 2;
     const int top = centreY - dialBox / 2;
     const int bottom = juce::jmax (valueY + (int) std::ceil (namePx) + 4, top + dialBox);
