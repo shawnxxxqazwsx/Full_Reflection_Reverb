@@ -6,11 +6,23 @@ namespace fr::ui
 {
     /** Flat silk-screen console. Buttons read their role from the "role"
         property: "tab", "toggle", "header" (default). */
-    /** Shoulder thickness in pixels. Same on a Ø48 knob, RT60, and the meter ring. */
-    inline constexpr float kRaisedShoulderPx = 3.0f;
+    /** Light-grey cap thickness. Same formula for every knob and the meter ring.
+        Clamped so a Ø48 knob still reads and a large ring does not grow a halo. */
+    inline float raisedRimPx (float outerR) noexcept
+    {
+        return juce::jlimit (5.0f, 10.0f, 0.10f * outerR);
+    }
 
-    /** Raised shoulder. Outer radius R, black face inset by kRaisedShoulderPx.
-        Contact shadow is a cached bottom arc, not a blurred disc. */
+    /** Outer radius whose black face lands on faceR. */
+    inline float outerForBlackFace (float faceR) noexcept
+    {
+        float outer = faceR + 4.0f;
+        outer = faceR + raisedRimPx (outer);
+        return faceR + raisedRimPx (outer);
+    }
+
+    /** Raised cap. Outer radius R, black face inset by raisedRimPx(R).
+        Contact shadow is a cached full-circle rim, not a blurred disc. */
     void paintRaisedBevel (juce::Graphics& g, juce::Point<float> centre, float outerR);
 
     class ConsoleLook final : public juce::LookAndFeel_V4
