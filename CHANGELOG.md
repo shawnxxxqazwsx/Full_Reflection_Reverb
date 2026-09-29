@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.12 — Two paper themes (UI only)
+
+UI only. No DSP file, parameter ID, range, default or APVTS layout changed; stereo and immersive paths untouched. Size still does not write RT60.
+
+- **Themes:** Minimal (warm paper `#F3F1EC`, accent `#FF4A1C`) and Blueprint (cool paper `#F4F4F1`, accent `#2350F5`). Header control `Theme  Minimal | Blueprint`, default Minimal. The choice is a process-session static next to the UI scale step: it is not an APVTS parameter and it is not written into the plug-in state, so presets and host chunks stay parameter-only.
+- **Knobs:** flat white disc, one soft shadow under the disc, thin track and a single accent value arc. RT60 and Dry/Wet are 120 px dials; Early/Late and Scatter are 102 px (1.18×). Page knobs stay smaller (74 / 52). Early/Late still reads `E 30 · 70 L`. No ticks, no readout well.
+- **Blueprint layer (static, not a control):** hero-band grid, three sound-ray polylines clipped out of the meter scale and bar columns at 10 % opacity, corner registration ticks, dimension ticks on the header and tab rules, a footer title block (`FULL REFLECTION REVERB` | `VST3 · STANDALONE`, plus `AU` only in a macOS build), and two material tags.
+- **Material tags** read the live Left and Right face materials (`LEFT · NEUTRAL` at the defaults). They do not invent an absorption number.
+- **Meters:** same ballistics (instant attack, 35 dB/s release, 1.5 s hold, `BYPASSED`). The drawing is one 6 px rounded bar per bus instead of 2 dB segments. All four buses use the theme accent.
+- **Type:** Inter Regular / Medium / SemiBold, SIL OFL, embedded with BinaryData (`Assets/Fonts/`). Concept weights 420 / 450 / 550 / 650 map to those three static cuts. Every control string is at least 10 px at 100 %.
+- **Tokens:** both palettes and the decoration alphas live in `Source/UiTokens.h`.
+
 ## 1.2.11 — Knobs console polish (UI only)
 
 UI only. No DSP file, parameter ID, range, default or APVTS layout changed; stereo and immersive paths untouched. Size still does not write RT60.

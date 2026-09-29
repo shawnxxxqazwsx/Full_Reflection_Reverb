@@ -2,15 +2,11 @@
 
 namespace fr::ui
 {
-juce::Colour accentColour (Accent a)
+juce::Colour accentColour (Accent)
 {
-    switch (a)
-    {
-        case Accent::gold:  return gold();
-        case Accent::teal:  return teal();
-        case Accent::split: break;
-    }
-    return text();
+    // Both themes use one accent. Early/Late keeps its E / L readout; the arc
+    // is the same colour as every other knob.
+    return accent();
 }
 
 // ---------------------------------------------------------------------------
@@ -124,24 +120,26 @@ ConsoleKnob::Metrics ConsoleKnob::metrics (Tier t) noexcept
 {
     switch (t)
     {
+        // RT60 / Dry/Wet and the two smaller heroes share the label metrics.
+        // dialSize() is what makes RT60 and Dry/Wet ~1.18× the others.
         case Tier::hero:
-        case Tier::heroSmall: return { 15.0f, 16.0f, 20, 24, 124, 6 };
-        case Tier::primary:   return { 12.5f, 12.5f, 18, 20, 96, 4 };
-        case Tier::compact:   return { 11.5f, 11.5f, 16, 18, 82, 3 };
+        case Tier::heroSmall: return { 12.5f, 17.0f, 20, 24, 168, 4 };
+        case Tier::primary:   return { 11.5f, 13.0f, 18, 20, 120, 3 };
+        case Tier::compact:   return { 11.0f, 12.0f, 14, 16, 100, 1 };
     }
-    return { 12.5f, 12.5f, 18, 20, 96, 4 };
+    return { 11.5f, 13.0f, 18, 20, 120, 3 };
 }
 
 int ConsoleKnob::dialSize (Tier t) noexcept
 {
     switch (t)
     {
-        case Tier::hero:      return 152;
-        case Tier::heroSmall: return 132;   // 152 / 1.15
-        case Tier::primary:   return 76;
-        case Tier::compact:   return 44;
+        case Tier::hero:      return 120;   // arc Ø about 111
+        case Tier::heroSmall: return 102;   // 120 / 1.176, arc Ø about 93
+        case Tier::primary:   return 74;    // page knobs, clearly under the heroes
+        case Tier::compact:   return 52;
     }
-    return 68;
+    return 74;
 }
 
 // Dial bounds carry a 4-unit margin on every side for the focus ring.
@@ -182,24 +180,15 @@ void ConsoleKnob::resized()
 void ConsoleKnob::paint (juce::Graphics& g)
 {
     const auto m = metrics (dial_.tier);
-    const bool hero = dial_.tier == Tier::hero || dial_.tier == Tier::heroSmall;
     const bool hot = dial_.isMouseOverOrDragging() || isMouseOver (true);
-    const auto accent = accentColour (dial_.accent);
 
-    g.setFont (font (m.titlePx, true));
-    g.setColour (hero ? accent : (hot ? text() : muted()));
-    g.drawFittedText (title_, titleBox(), juce::Justification::centred, 1, 0.8f);
+    g.setFont (font (m.titlePx, Weight::medium));
+    g.setColour (hot ? primary() : secondary());
+    g.drawFittedText (title_, titleBox(), juce::Justification::centred, 1, 1.0f);
 
-    const auto cell = readoutBox().toFloat();
-    g.setColour (well());
-    g.fillRoundedRectangle (cell, 3.0f);
-    g.setColour (hot ? trackHover (accent) : hair());
-    g.drawRoundedRectangle (cell.reduced (0.5f), 3.0f, 1.0f);
-
-    g.setColour (text());
-    g.setFont (font (m.readoutPx, hero));
-    g.drawFittedText (valueText(), cell.toNearestInt().reduced (4, 0),
-                      juce::Justification::centred, 1, 0.8f);
+    g.setColour (primary());
+    g.setFont (font (m.readoutPx, Weight::semibold));
+    g.drawFittedText (valueText(), readoutBox(), juce::Justification::centred, 1, 1.0f);
 }
 
 // ---------------------------------------------------------------------------

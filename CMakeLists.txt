@@ -5,7 +5,7 @@ if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
 endif()
 
-project(FullReflectionReverb VERSION 1.2.11 LANGUAGES C CXX)
+project(FullReflectionReverb VERSION 1.2.12 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,6 +51,15 @@ if(FULLREFLECTION_BUILD_PLUGIN)
     )
     FetchContent_MakeAvailable(JUCE)
 
+    # Inter static cuts (OFL). See Assets/Fonts/OFL.txt.
+    juce_add_binary_data(FrrUiAssets
+        NAMESPACE FrrUiAssets
+        SOURCES
+            Assets/Fonts/Inter-Regular.ttf
+            Assets/Fonts/Inter-Medium.ttf
+            Assets/Fonts/Inter-SemiBold.ttf
+    )
+
     if(APPLE)
         set(FR_FORMATS VST3 AU Standalone)
         set(FR_COPY_AFTER_BUILD TRUE)
@@ -88,6 +97,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
         Source/ConsoleLook.cpp
         Source/ConsoleKnob.cpp
         Source/MeterBridge.cpp
+        Source/UiFonts.cpp
         Source/RoomPlanComponent.cpp
         Source/ElevationComponent.cpp
         Source/RoomPlanPanel.cpp
@@ -139,6 +149,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
 
     target_link_libraries(FullReflectionReverb
         PRIVATE
+            FrrUiAssets
             juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_recommended_config_flags
@@ -160,6 +171,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
         )
         target_link_libraries(FrrUiSnapshot
             PRIVATE
+                FrrUiAssets
                 juce::juce_audio_utils
                 juce::juce_dsp
                 juce::juce_recommended_config_flags

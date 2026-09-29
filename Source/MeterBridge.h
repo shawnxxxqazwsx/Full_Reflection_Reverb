@@ -22,6 +22,9 @@ namespace fr::ui
 
         void paint (juce::Graphics&) override;
 
+        /** Local rectangles the blueprint rays stay out of: title, scale, bars, readouts. */
+        juce::Array<juce::Rectangle<int>> clearRects() const;
+
         static constexpr float kFloorDb = -60.0f;
         static constexpr float kCeilDb  = 6.0f;
         static constexpr float kReleaseDbPerSec = 35.0f;   // 60 dB in ~1.7 s

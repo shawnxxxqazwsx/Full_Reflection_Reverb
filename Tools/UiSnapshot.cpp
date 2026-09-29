@@ -152,7 +152,7 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
 
-    juce::String out = "snapshot.png", tab;
+    juce::String out = "snapshot.png", tab, themeName;
     int scale = 100;
     bool signal = false, selftest = false;
     juce::String hover;
@@ -161,6 +161,7 @@ int main (int argc, char** argv)
         const juce::String a (argv[i]);
         if (a == "--scale" && i + 1 < argc)      scale = juce::String (argv[++i]).getIntValue();
         else if (a == "--tab" && i + 1 < argc)   tab = argv[++i];
+        else if (a == "--theme" && i + 1 < argc) themeName = argv[++i];
         else if (a == "--signal")                signal = true;
         else if (a == "--hover" && i + 1 < argc) hover = argv[++i];
         else if (a == "--selftest")              selftest = true;
@@ -181,6 +182,19 @@ int main (int argc, char** argv)
 
     if (scale != 100 && ! applyScale<FullReflectionReverbEditor> (*ed, scale))
         std::fprintf (stderr, "editor has no setUiScalePercent; scale ignored\n");
+
+    if (themeName.isNotEmpty())
+    {
+        if (auto* e = dynamic_cast<FullReflectionReverbEditor*> (ed.get()))
+        {
+            const auto theme = (themeName.equalsIgnoreCase ("blueprint") || themeName.equalsIgnoreCase ("c"))
+                                   ? fr::ui::Theme::blueprint
+                                   : fr::ui::Theme::minimal;
+            e->setUiTheme (theme);
+        }
+        else
+            std::fprintf (stderr, "editor has no theme switch; --theme ignored\n");
+    }
 
     if (tab.isNotEmpty())
     {

@@ -24,6 +24,9 @@ public:
     void setUiScalePercent (int percent);
     int getUiScalePercent() const noexcept { return scalePercent_; }
 
+    void setUiTheme (fr::ui::Theme);
+    fr::ui::Theme getUiTheme() const noexcept { return theme_; }
+
     void showTab (int index);
 
 private:
@@ -50,11 +53,12 @@ private:
         juce::String name;
         juce::String sentence;
         std::function<juce::String()> value;
-        juce::Colour colour;
+        bool dim = false;
     };
 
     void timerCallback() override;
     void paintConsole (juce::Graphics&);
+    void paintBlueprint (juce::Graphics&);
     void paintFooter (juce::Graphics&, juce::Rectangle<int>);
 
     void setupHeader();
@@ -66,7 +70,7 @@ private:
     void setupToggle (juce::ToggleButton&, juce::Component& parent, const char* id,
                       std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>&);
     void addHelp (juce::Component&, const juce::String& name, const juce::String& sentence,
-                  std::function<juce::String()> value, juce::Colour);
+                  std::function<juce::String()> value, bool dim = false);
     const Help* helpFor (juce::Component*) const;
 
     void layoutConsole();
@@ -134,7 +138,13 @@ private:
     juce::ComboBox matL_, matR_, matF_, matB_, matFl_, matC_;
 
     juce::TextButton scaleBtn_;
+    juce::TextButton themeMinimal_, themeBlueprint_;
     juce::ToggleButton bypass_ { "Bypass" };
+    fr::ui::Theme theme_ = fr::ui::Theme::minimal;
+    juce::Rectangle<int> themeCaption_;
+    int themePipeX_ = 0;
+    float titleBlockLeft_ = (float) fr::ui::kDesignW;
+    juce::String shownTags_;
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> randomizeAt_, binauralAt_, bypassAt_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAt_, ceilAt_,

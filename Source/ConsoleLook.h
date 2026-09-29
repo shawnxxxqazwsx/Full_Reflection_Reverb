@@ -4,12 +4,14 @@
 
 namespace fr::ui
 {
-    /** Flat silk-screen console. Buttons read their role from the "role"
-        property: "tab", "toggle", "header" (default). */
+    /** Flat paper console. Buttons read their role from the "role" property:
+        "tab", "theme", "header", "bypass" (toggle), "toggle". */
     class ConsoleLook final : public juce::LookAndFeel_V4
     {
     public:
         ConsoleLook();
+
+        void applyTheme();
 
         void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h,
                                float pos, float a0, float a1, juce::Slider&) override;
@@ -25,11 +27,16 @@ namespace fr::ui
         void positionComboBoxText (juce::ComboBox&, juce::Label&) override;
 
         void drawPopupMenuBackground (juce::Graphics&, int w, int h) override;
+        void drawPopupMenuItem (juce::Graphics&, const juce::Rectangle<int>& area,
+                                bool isSeparator, bool isActive, bool isHighlighted, bool isTicked,
+                                bool hasSubMenu, const juce::String& text, const juce::String& shortcutKeyText,
+                                const juce::Drawable* icon, const juce::Colour* textColour) override;
         juce::Font getPopupMenuFont() override;
 
         juce::Font getLabelFont (juce::Label&) override;
 
     private:
-        static void drawHeroTicks (juce::Graphics&, juce::Point<float> c, float r, float a0, float a1);
+        static void paintFocus (juce::Graphics&, juce::Rectangle<float> r, float radius);
+        static void paintPowerIcon (juce::Graphics&, juce::Point<float> c, juce::Colour colour, bool on);
     };
 }
