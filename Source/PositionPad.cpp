@@ -248,6 +248,16 @@ bool PositionPad::keyPressed (const juce::KeyPress& key)
     return true;
 }
 
+juce::Point<float> PositionPad::markerPosition (bool source) const
+{
+    const auto f = field();
+    const auto who = source ? Who::source : Who::listener;
+    const auto m = clampXY (who,
+                            read (source ? IDs::srcX : IDs::lisX),
+                            read (source ? IDs::srcY : IDs::lisY));
+    return toScreen (f, m.x, m.y);
+}
+
 void PositionPad::paint (juce::Graphics& g)
 {
     using namespace fr::ui;
