@@ -183,29 +183,79 @@ inline float earlyWetGain (float scatter) noexcept
     return 0.58f - 0.16f * scatter;
 }
 
-/** Wet-sum makeup so fully-wet pink noise at the default RT60 sits just
-    under the dry input. Measured total-power deficit versus bypass, before
-    this trim (uncorrelated stereo pink, each channel −18 dBFS RMS, 48 kHz,
-    steady 3–6 s, shipped defaults): stereo −10.58 dB, 9.1.6 −18.13 dB,
-    Auro 13.1 −18.06 dB, HOA3 −14.42 dB. The linear gains below are those
-    deficits minus 0.40 dB (stereo +10.18 dB, beds +17.70 dB, Ambisonics
-    +14.02 dB). Beds share one trim. FOA / HOA2 / HOA3 share the HOA3 trim:
-    lower orders omit the higher-ACN decode energy, so they land a little
-    quieter and still inside the same window. Applied after the ER/late
-    sum. Does not change outputGain, kEarly, FDN inputScale_, or decode
-    weights. */
-inline constexpr float kWetTrimStereo = 3.22849412f; // +10.18 dB
-inline constexpr float kWetTrimBed    = 7.67361489f; // +17.70 dB
-inline constexpr float kWetTrimAmbi   = 5.02342590f; // +14.02 dB
-
-inline float wetLoudnessTrim (bool ambisonic, bool speakerBed) noexcept
+/** Which listening bus the wet makeup belongs to. FOA / HOA2 / HOA3 do
+    not share a gain: their decode energies differ. */
+enum class WetTrimBus : int
 {
-    if (ambisonic)
-        return kWetTrimAmbi;
-    if (speakerBed)
-        return kWetTrimBed;
-    return kWetTrimStereo;
+    stereo = 0,
+    bed,
+    foa,
+    hoa2,
+    hoa3
+};
+
+/** Makeup after the 25 Hz wet high-pass. Measured gated BS.1770 deficit
+    versus encoded dry, trim = 1 (pink, each channel −18 dBFS RMS, 48 kHz,
+    shipped defaults, steady 3–6 s): stereo −20.36 LU, 9.1.6 and ITU −22.03,
+    Auro −22.13, FOA −23.91, HOA2 −24.22, HOA3 −24.37. The gains are those
+    deficits minus 1 LU, so fully-wet lands near −1 LU. Beds share the
+    9.1.6 figure (Auro is 0.1 LU quieter). LFE does not use this gain.
+    outputGain and decode weights are unchanged. */
+inline constexpr float kWetTrimStereo = 9.28966387f; // +19.36 dB
+inline constexpr float kWetTrimBed    = 11.25900469f; // +21.03 dB
+inline constexpr float kWetTrimFoa    = 13.97976915f; // +22.91 dB
+inline constexpr float kWetTrimHoa2   = 14.48771854f; // +23.22 dB
+inline constexpr float kWetTrimHoa3   = 14.74008541f; // +23.37 dB
+
+inline float wetLoudnessTrim (WetTrimBus bus) noexcept
+{
+    switch (bus)
+    {
+        case WetTrimBus::bed:  return kWetTrimBed;
+        case WetTrimBus::foa:  return kWetTrimFoa;
+        case WetTrimBus::hoa2: return kWetTrimHoa2;
+        case WetTrimBus::hoa3: return kWetTrimHoa3;
+        default:               return kWetTrimStereo;
+    }
 }
+
+/** 2nd-order Butterworth high-pass on the wet sum, before the makeup.
+    The late mid decode adds every tank line with weight 0.25, so near-DC
+    energy sums in phase. At a 3.2 s body T60 the loop gain is almost 1,
+    and that sub-bass dominates unweighted RMS while K-weighting (RLB,
+    roughly 38 Hz) removes it. 25 Hz, inside the 20–30 Hz brief. */
+struct WetHighpass
+{
+    static constexpr float kFc = 25.0f;
+    float b0 = 1.0f, b1 = -2.0f, b2 = 1.0f, a1 = 0.0f, a2 = 0.0f;
+
+    void setSampleRate (double sampleRate) noexcept
+    {
+        const float fs = std::max (1000.0f, (float) sampleRate);
+        const float k = std::tan (kPi * kFc / fs);
+        const float s2 = 1.41421356237f;
+        const float norm = 1.0f / (1.0f + s2 * k + k * k);
+        b0 = norm;
+        b1 = -2.0f * norm;
+        b2 = norm;
+        a1 = 2.0f * (k * k - 1.0f) * norm;
+        a2 = (1.0f - s2 * k + k * k) * norm;
+    }
+
+    struct State
+    {
+        float z1 = 0.0f, z2 = 0.0f;
+        void reset() noexcept { z1 = z2 = 0.0f; }
+    };
+
+    float tick (State& s, float x) const noexcept
+    {
+        const float y = b0 * x + s.z1;
+        s.z1 = b1 * x - a1 * y + s.z2;
+        s.z2 = b2 * x - a2 * y;
+        return y;
+    }
+};
 
 /** Linear dry/wet of two equal-RMS uncorrelated signals dips at partial
     mixes: at 0.38, (1−dw)²+dw² = 0.529 (−2.76 dB). This restores that dip.

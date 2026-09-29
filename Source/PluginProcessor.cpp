@@ -317,6 +317,9 @@ void FullReflectionReverbProcessor::prepareToPlay (double sampleRate, int sample
     dryWetSm_.setCurrentAndTargetValue (readParam (IDs::dryWet));
     mixSm_.setCurrentAndTargetValue (readParam (IDs::earlyLateMix));
     gainSm_.setCurrentAndTargetValue (fr::dbToGain (readParam (IDs::outputGain)));
+    wetHp_.setSampleRate (sampleRate);
+    for (auto& s : wetHpState_)
+        s.reset();
 
     geometryDirty_.store (false);
     lateDirty_.store (false);
@@ -330,6 +333,8 @@ void FullReflectionReverbProcessor::releaseResources()
     erBlur_.reset();
     lateDiff_.reset();
     bedDiff_.reset();
+    for (auto& s : wetHpState_)
+        s.reset();
 }
 
 namespace
@@ -709,6 +714,18 @@ void FullReflectionReverbProcessor::processorLayoutsChanged()
     geometryDirty_.store (true, std::memory_order_release);
 }
 
+fr::WetTrimBus FullReflectionReverbProcessor::wetTrimBus() const noexcept
+{
+    switch (immersiveKind_)
+    {
+        case fr::ImmersiveLayout::foa:  return fr::WetTrimBus::foa;
+        case fr::ImmersiveLayout::hoa2: return fr::WetTrimBus::hoa2;
+        case fr::ImmersiveLayout::hoa3: return fr::WetTrimBus::hoa3;
+        case fr::ImmersiveLayout::stereo: return fr::WetTrimBus::stereo;
+        default: return fr::WetTrimBus::bed;
+    }
+}
+
 void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& buffer,
                                                      int n, int nIn, int nOut)
 {
@@ -797,8 +814,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             bedDiff_.process (latePtr, nSpk, m, lfeIndex_);
 
         const float kEarly = fr::earlyWetGain (readParam (IDs::scatter));
-        const bool ambi = fr::isAmbisonicKind (immersiveKind_);
-        const float wetTrim = fr::wetLoudnessTrim (ambi, ! ambi);
+        const float wetTrim = fr::wetLoudnessTrim (wetTrimBus());
         float pIn = 0.0f, pOut = 0.0f, pEr = 0.0f, pLate = 0.0f;
         for (int i = 0; i < m; ++i)
         {
@@ -838,9 +854,13 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
                 pLate = std::max (pLate, std::abs (lateN_[(size_t) spk][(size_t) i]));
                 if (host < 0 || host >= nOut)
                     continue;
-                const float wet = (1.0f - mix) * earlyN_[(size_t) spk][(size_t) i] * kEarly
-                                + mix * lateN_[(size_t) spk][(size_t) i];
-                buffer.getWritePointer (host)[done + i] += wet * wetTrim * dw * g;
+                float wet = (1.0f - mix) * earlyN_[(size_t) spk][(size_t) i] * kEarly
+                          + mix * lateN_[(size_t) spk][(size_t) i];
+                wet = wetHp_.tick (wetHpState_[(size_t) spk], wet);
+                // LFE stays at the decode level. The makeup is for the listening bus.
+                if (spk != lfeIndex_)
+                    wet *= wetTrim;
+                buffer.getWritePointer (host)[done + i] += wet * dw * g;
                 pOut = std::max (pOut, std::abs (buffer.getWritePointer (host)[done + i]));
             }
         }
@@ -916,15 +936,17 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
                          fr::erImageBlurAmount (readParam (IDs::scatter)));
 
         const float kEarly = fr::earlyWetGain (readParam (IDs::scatter));
-        const float wetTrim = fr::wetLoudnessTrim (false, false);
+        const float wetTrim = fr::wetLoudnessTrim (fr::WetTrimBus::stereo);
         float pIn = 0.0f, pOut = 0.0f, pEr = 0.0f, pLate = 0.0f;
         for (int i = 0; i < m; ++i)
         {
             const float dw = dryWetSm_.getNextValue();
             const float mix = mixSm_.getNextValue();
             const float g = gainSm_.getNextValue() * fr::dryWetConstantPower (dw);
-            const float wetL = ((1.0f - mix) * earlyL_[(size_t) i] * kEarly + mix * lateL_[(size_t) i]) * wetTrim;
-            const float wetR = ((1.0f - mix) * earlyR_[(size_t) i] * kEarly + mix * lateR_[(size_t) i]) * wetTrim;
+            const float sumL = (1.0f - mix) * earlyL_[(size_t) i] * kEarly + mix * lateL_[(size_t) i];
+            const float sumR = (1.0f - mix) * earlyR_[(size_t) i] * kEarly + mix * lateR_[(size_t) i];
+            const float wetL = wetHp_.tick (wetHpState_[0], sumL) * wetTrim;
+            const float wetR = wetHp_.tick (wetHpState_[1], sumR) * wetTrim;
             outL[done + i] = (inL[done + i] * (1.0f - dw) + wetL * dw) * g;
             outR[done + i] = (inR[done + i] * (1.0f - dw) + wetR * dw) * g;
             pIn = std::max (pIn, std::max (std::abs (inL[done + i]), std::abs (inR[done + i])));
@@ -973,7 +995,11 @@ double FullReflectionReverbProcessor::getTailLengthSeconds() const
 
 void FullReflectionReverbProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    if (auto xml = apvts.copyState().createXml())
+    // Version tag for a future migration. No legacy gain path: sessions
+    // saved before the wet high-pass / K-weighted trim just load as-is.
+    auto state = apvts.copyState();
+    state.setProperty ("frrStateVersion", 1, nullptr);
+    if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
 

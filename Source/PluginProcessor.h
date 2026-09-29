@@ -64,6 +64,7 @@ private:
     void applyImmersiveRouting() noexcept;
     void processSurround (juce::AudioBuffer<float>&, int n, int nIn, int nOut);
     void pushPeaks (float inP, float outP, float erP, float lateP) noexcept;
+    fr::WetTrimBus wetTrimBus() const noexcept;
 
 public:
     float peakIn() const noexcept   { return peakIn_.load (std::memory_order_relaxed); }
@@ -105,6 +106,8 @@ private:
     std::array<float, fr::kMaxSpeakers> dryMono_ {};
     std::array<float, fr::kMaxSpeakers> dryL_ {};
     std::array<float, fr::kMaxSpeakers> dryR_ {};
+    fr::WetHighpass wetHp_ {};
+    std::array<fr::WetHighpass::State, fr::kMaxSpeakers> wetHpState_ {};
     bool dryEncoded_ = false;
     int layoutCount_ = 0;
     int lfeIndex_ = -1;

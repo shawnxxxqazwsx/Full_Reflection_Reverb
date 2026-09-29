@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace
@@ -198,6 +199,9 @@ int main()
         setParam (*src, IDs::dryWet, 0.38f);
         juce::MemoryBlock state;
         src->getStateInformation (state);
+        const std::string blob ((const char*) state.getData(), state.getSize());
+        expectTrue (blob.find ("frrStateVersion=\"1\"") != std::string::npos,
+                    "getStateInformation writes frrStateVersion 1");
         auto restored = std::make_unique<FullReflectionReverbProcessor>();
         restored->setStateInformation (state.getData(), (int) state.getSize());
         expectTrue (std::abs (rawParam (*restored, IDs::dryWet) - 0.38f) < 1.0e-4f,
@@ -651,19 +655,27 @@ int main()
 
         auto render = [&] (const juce::AudioChannelSet& outSet, float dryWet, bool bypass,
                            const std::vector<float>& inL, const std::vector<float>& inR,
-                           float earlyLate) -> juce::AudioBuffer<float>
+                           float earlyLate, float rt60, float rw, float rd, float rh) -> juce::AudioBuffer<float>
         {
-            FullReflectionReverbProcessor p;
-            setLayout (p, juce::AudioChannelSet::stereo(), outSet);
+            auto p = std::make_unique<FullReflectionReverbProcessor>();
+            setLayout (*p, juce::AudioChannelSet::stereo(), outSet);
             if (dryWet >= 0.0f)
-                setParam (p, IDs::dryWet, dryWet);
+                setParam (*p, IDs::dryWet, dryWet);
             if (earlyLate >= 0.0f)
-                setParam (p, IDs::earlyLateMix, earlyLate);
+                setParam (*p, IDs::earlyLateMix, earlyLate);
+            if (rt60 >= 0.0f)
+                setParam (*p, IDs::rt60, rt60);
+            if (rw > 0.0f)
+            {
+                setParam (*p, IDs::roomWidth, rw);
+                setParam (*p, IDs::roomDepth, rd);
+                setParam (*p, IDs::roomHeight, rh);
+            }
             if (bypass)
-                setParam (p, IDs::bypass, 1.0f);
-            p.prepareToPlay (fs, 256);
+                setParam (*p, IDs::bypass, 1.0f);
+            p->prepareToPlay (fs, 256);
             const int n = (int) inL.size();
-            const int nOut = p.getTotalNumOutputChannels();
+            const int nOut = p->getTotalNumOutputChannels();
             juce::AudioBuffer<float> buf (nOut, n);
             buf.clear();
             int done = 0;
@@ -679,7 +691,7 @@ int main()
                     if (chunk.getNumChannels() > 1)
                         chunk.setSample (1, i, inR[(size_t) (done + i)]);
                 }
-                p.processBlock (chunk, midi);
+                p->processBlock (chunk, midi);
                 for (int c = 0; c < nOut; ++c)
                     buf.copyFrom (c, done, chunk, c, 0, m);
                 done += m;
@@ -696,8 +708,8 @@ int main()
                      "wetSum ER coef=%.3f (%.2f dB) late coef=%.2f (%.2f dB)  "
                      "lateTailLift=%.3f (%.2f dB)  dry@0.38=%.2f dB  wet share@0.38=%.2f dB  "
                      "outputGain=0 dB  hadamard 1/sqrt(16)=%.2f dB (unitary)  "
-                     "wetTrim stereo %.2f / bed %.2f / ambi %.2f dB  "
-                     "constant-power @0.38 %.2f dB  APVTS dryWet default %.2f (norm 0 dB)\n",
+                     "wetTrim stereo %.2f bed %.2f foa %.2f hoa2 %.2f hoa3 %.2f dB  "
+                     "wet HPF %.0f Hz  constant-power @0.38 %.2f dB  dryWet default %.2f\n",
                      kEarly, 20.0 * std::log10 (kEarly), blur,
                      erCoef, 20.0 * std::log10 (erCoef),
                      fr::kDefaultEarlyLateMix, 20.0 * std::log10 (fr::kDefaultEarlyLateMix),
@@ -705,11 +717,94 @@ int main()
                      20.0 * std::log10 (1.0f - 0.38f),
                      20.0 * std::log10 (0.38f),
                      20.0 * std::log10 (0.25),
-                     20.0 * std::log10 (fr::kWetTrimStereo),
-                     20.0 * std::log10 (fr::kWetTrimBed),
-                     20.0 * std::log10 (fr::kWetTrimAmbi),
+                     20.0 * std::log10 (std::max (fr::kWetTrimStereo, 1.0e-8f)),
+                     20.0 * std::log10 (std::max (fr::kWetTrimBed, 1.0e-8f)),
+                     20.0 * std::log10 (std::max (fr::kWetTrimFoa, 1.0e-8f)),
+                     20.0 * std::log10 (std::max (fr::kWetTrimHoa2, 1.0e-8f)),
+                     20.0 * std::log10 (std::max (fr::kWetTrimHoa3, 1.0e-8f)),
+                     fr::WetHighpass::kFc,
                      20.0 * std::log10 (cp38),
                      fr::kDefaultDryWet);
+
+        auto chanW = [] (juce::AudioChannelSet::ChannelType t) -> float
+        {
+            using CT = juce::AudioChannelSet::ChannelType;
+            if (t == CT::LFE)
+                return 0.0f;
+            if (t == CT::leftSurround || t == CT::rightSurround
+                || t == CT::leftSurroundRear || t == CT::rightSurroundRear)
+                return 1.41253754f; // BS.1770 surround +1.5 dB
+            return 1.0f;
+        };
+        // BS.1770-4 gated loudness on [a, b). Channel weights per the output set.
+        // Ambisonic ACN channels stay at 1; LFE is excluded.
+        auto lufsOf = [&] (const juce::AudioBuffer<float>& buf,
+                           const juce::AudioChannelSet& set, int a, int b) -> double
+        {
+            const int nCh = buf.getNumChannels();
+            b = std::min (b, buf.getNumSamples());
+            a = std::max (0, std::min (a, b));
+            const int n = b - a;
+            if (n < 19200)
+                return -200.0;
+            std::vector<std::vector<float>> kw ((size_t) nCh);
+            std::vector<float> gw ((size_t) nCh, 1.0f);
+            for (int c = 0; c < nCh; ++c)
+            {
+                if (c < set.size())
+                    gw[(size_t) c] = chanW (set.getTypeOfChannel (c));
+                kw[(size_t) c].resize ((size_t) n);
+                auto shelf = kShelf;
+                auto rlb = kRlb;
+                const float* x = buf.getReadPointer (c);
+                for (int i = 0; i < n; ++i)
+                    kw[(size_t) c][(size_t) i] = rlb.tick (shelf.tick (x[a + i]));
+            }
+            const int blk = 19200;
+            const int hop = 4800;
+            std::vector<double> zBlocks;
+            for (int s = 0; s + blk <= n; s += hop)
+            {
+                double z = 0.0;
+                for (int c = 0; c < nCh; ++c)
+                {
+                    if (gw[(size_t) c] == 0.0f)
+                        continue;
+                    double e = 0.0;
+                    for (int i = 0; i < blk; ++i)
+                    {
+                        const double v = kw[(size_t) c][(size_t) (s + i)];
+                        e += v * v;
+                    }
+                    z += (double) gw[(size_t) c] * (e / (double) blk);
+                }
+                zBlocks.push_back (z);
+            }
+            const double zAbs = std::pow (10.0, (-70.0 + 0.691) / 10.0);
+            std::vector<double> kept;
+            for (double z : zBlocks)
+                if (z > zAbs)
+                    kept.push_back (z);
+            if (kept.empty())
+                return -200.0;
+            double mean = 0.0;
+            for (double z : kept)
+                mean += z;
+            mean /= (double) kept.size();
+            const double relLu = -0.691 + 10.0 * std::log10 (mean) - 10.0;
+            const double zRel = std::pow (10.0, (relLu + 0.691) / 10.0);
+            double acc = 0.0;
+            int nk = 0;
+            for (double z : kept)
+                if (z > zRel)
+                {
+                    acc += z;
+                    ++nk;
+                }
+            if (nk == 0)
+                return -200.0;
+            return -0.691 + 10.0 * std::log10 (acc / (double) nk);
+        };
 
         {
             FullReflectionReverbProcessor p;
@@ -770,38 +865,66 @@ int main()
 
         for (const auto& cs : cases)
         {
-            // dryWet < 0 leaves the APVTS default (100% wet) unset.
-            const auto byp = render (cs.set, -1.0f, true, pinkL, pinkR, -1.0f);
-            const auto def = render (cs.set, -1.0f, false, pinkL, pinkR, -1.0f);
-            const auto tr = render (cs.set, -1.0f, false, burstL, burstR, -1.0f);
-            const Lvl Lb = levels (byp, kMeasA, kPinkN);
-            const Lvl Ld = levels (def, kMeasA, kPinkN);
+            // Reference is encoded dry (dryWet 0), not host bypass. Bypass on an
+            // HOA bus would leave L on ACN0 and R on ACN1.
+            const auto dry = render (cs.set, 0.0f, false, pinkL, pinkR, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f);
+            const auto wet = render (cs.set, -1.0f, false, pinkL, pinkR, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f);
+            const auto mix = render (cs.set, 0.38f, false, pinkL, pinkR, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f);
+            const auto tr = render (cs.set, -1.0f, false, burstL, burstR, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f);
+            const double luDry = lufsOf (dry, cs.set, kMeasA, kPinkN);
+            const double luWet = lufsOf (wet, cs.set, kMeasA, kPinkN);
+            const double luMix = lufsOf (mix, cs.set, kMeasA, kPinkN);
+            const Lvl Lw = levels (wet, kMeasA, kPinkN);
+            const Lvl Lm = levels (mix, kMeasA, kPinkN);
             const Lvl Lt = levels (tr, 0, 48000);
-            const double wetDb = db (Ld.total) - db (Lb.total);
-            std::printf ("  level %-8s pink bypass  meanRMS %.2f  total %.2f  K %.2f  peak %.2f dBFS\n",
-                         cs.name, db (Lb.rms), db (Lb.total), db (Lb.k), db (Lb.peak));
-            std::printf ("  level %-8s pink default meanRMS %.2f  total %.2f  K %.2f  peak %.2f  "
-                         "vsBypass total %.2f dB\n",
-                         cs.name, db (Ld.rms), db (Ld.total), db (Ld.k), db (Ld.peak), wetDb);
-            std::printf ("  level %-8s burst default peak %.2f dBFS\n", cs.name, db (Lt.peak));
+            const double dWet = luWet - luDry;
+            const double dMix = luMix - luDry;
+            std::printf ("  lufs %-8s dry %.2f  wet100 %.2f (%.2f LU)  mix38 %.2f (%.2f LU)  "
+                         "wet peak %.2f  mix38 peak %.2f  burst peak %.2f\n",
+                         cs.name, luDry, luWet, dWet, luMix, dMix,
+                         db (Lw.peak), db (Lm.peak), db (Lt.peak));
             char msg[192];
             std::snprintf (msg, sizeof msg,
-                           "%s default 100%% wet total vs bypass %.2f dB is inside [-3, 0]",
-                           cs.name, wetDb);
-            expectTrue (wetDb >= -3.0 && wetDb <= 0.15, msg);
+                           "%s 100%% wet is %.2f LU vs encoded dry (want -3..0)",
+                           cs.name, dWet);
+            expectTrue (dWet >= -3.0 && dWet <= 0.15, msg);
             std::snprintf (msg, sizeof msg,
-                           "%s default peaks stay below 0 dBFS (pink %.2f, burst %.2f)",
-                           cs.name, db (Ld.peak), db (Lt.peak));
-            expectTrue (Ld.peak < 1.0 && Lt.peak < 1.0, msg);
-            if (std::strcmp (cs.name, "stereo") == 0)
+                           "%s 38%% mix is %.2f LU vs encoded dry (window -3..+1.5)",
+                           cs.name, dMix);
+            expectTrue (dMix >= -3.0 && dMix <= 1.5, msg);
+            std::snprintf (msg, sizeof msg,
+                           "%s -18 dBFS pink peaks stay finite and under 0 dBFS "
+                           "(wet %.2f, 38%% %.2f, burst %.2f)",
+                           cs.name, db (Lw.peak), db (Lm.peak), db (Lt.peak));
+            expectTrue (std::isfinite (Lw.peak) && std::isfinite (Lm.peak) && std::isfinite (Lt.peak)
+                        && db (Lw.peak) < 0.0 && db (Lm.peak) < 0.0 && db (Lt.peak) < 0.0,
+                        msg);
+            if (std::strcmp (cs.name, "9.1.6") == 0 || std::strcmp (cs.name, "Auro13.1") == 0)
             {
-                const auto explicitWet = render (cs.set, 1.0f, false, pinkL, pinkR, -1.0f);
-                const Lvl Le = levels (explicitWet, kMeasA, kPinkN);
-                const double match = db (Le.total) - db (Ld.total);
+                int lfe = -1, left = 0;
+                for (int c = 0; c < cs.set.size(); ++c)
+                {
+                    const auto t = cs.set.getTypeOfChannel (c);
+                    if (t == juce::AudioChannelSet::LFE) lfe = c;
+                    if (t == juce::AudioChannelSet::left) left = c;
+                }
+                double eL = 0, eF = 0;
+                const int n0 = kMeasA, n1 = kPinkN;
+                for (int i = n0; i < n1; ++i)
+                {
+                    const double sL = wet.getSample (left, i);
+                    const double sF = wet.getSample (lfe, i);
+                    eL += sL * sL;
+                    eF += sF * sF;
+                }
+                const double ratio = 10.0 * std::log10 ((eF + 1e-30) / (eL + 1e-30));
+                const double trimDb = 20.0 * std::log10 (std::max (fr::kWetTrimBed, 1.0e-8f));
+                std::printf ("  lfe %-8s LFE/L power %.2f dB  bed trim %.2f dB\n",
+                             cs.name, ratio, trimDb);
                 std::snprintf (msg, sizeof msg,
-                               "stereo explicit dryWet 1 matches the new default (%.3f dB)",
-                               match);
-                expectTrue (std::abs (match) < 0.05, msg);
+                               "%s LFE does not take the wet trim (LFE/L %.2f dB, trim %.2f dB)",
+                               cs.name, ratio, trimDb);
+                expectTrue (lfe >= 0 && ratio < -(trimDb - 6.0), msg);
             }
         }
 
@@ -814,13 +937,236 @@ int main()
                          "rt60=%.2f hf=%.2f\n",
                          cfg.handoffGain, inS, 20.0 * std::log10 (std::max (inS, 1.0e-8f)),
                          cfg.rt60, cfg.hfDamping);
-            const auto erOnly = render (juce::AudioChannelSet::stereo(), 1.0f, false, pinkL, pinkR, 0.0f);
-            const auto lateOnly = render (juce::AudioChannelSet::stereo(), 1.0f, false, pinkL, pinkR, 1.0f);
+            const auto erOnly = render (juce::AudioChannelSet::stereo(), 1.0f, false, pinkL, pinkR, 0.0f,
+                                         -1.0f, -1.0f, -1.0f, -1.0f);
+            const auto lateOnly = render (juce::AudioChannelSet::stereo(), 1.0f, false, pinkL, pinkR, 1.0f,
+                                          -1.0f, -1.0f, -1.0f, -1.0f);
             const Lvl Le = levels (erOnly, kMeasA, kPinkN);
             const Lvl Ll = levels (lateOnly, kMeasA, kPinkN);
             std::printf ("  level stereo pink ER-only total %.2f dB   late-only total %.2f dB\n",
                          db (Le.total), db (Ll.total));
         }
+
+        // Peak matrix. 100% wet (new-instance default). No clipper: the bound
+        // is a regression ceiling, not a product limit. -8 dBFS is +10 dB
+        // hotter than the -18 dBFS pink above. 3 s reaches >99% of the RT60
+        // 8 s steady state (time constant T60/13.8).
+        {
+            constexpr int kPeakN = 48000 * 3;
+            constexpr float kPlus10 = 3.16227766f;
+            std::vector<float> baseL (pinkL.begin(), pinkL.begin() + kPeakN);
+            std::vector<float> baseR (pinkR.begin(), pinkR.begin() + kPeakN);
+            std::vector<float> hotL ((size_t) kPeakN), hotR ((size_t) kPeakN);
+            for (int i = 0; i < kPeakN; ++i)
+            {
+                hotL[(size_t) i] = baseL[(size_t) i] * kPlus10;
+                hotR[(size_t) i] = baseR[(size_t) i] * kPlus10;
+            }
+            const float rt60s[] = { 0.30f, 3.20f, 8.00f };
+            struct Room { const char* name; float w, d, h; };
+            const Room rooms[] = {
+                { "small", -1.0f, -1.0f, -1.0f },
+                { "large", 20.0f, 16.0f, 12.0f },
+            };
+            struct Level { const char* name; const std::vector<float>* L; const std::vector<float>* R; };
+            const Level lvls[] = {
+                { "-18", &baseL, &baseR },
+                { "-8", &hotL, &hotR },
+            };
+            double worst = -200.0;
+            double worst18 = -200.0;
+            const char* worstTag = "";
+            bool allFinite = true;
+            bool hot18Under0 = true;
+            std::printf ("  peak-matrix 100%% wet, no limiter (dBFS peak)\n");
+            for (const auto& cs : cases)
+            {
+                for (float rt : rt60s)
+                {
+                    for (const auto& room : rooms)
+                    {
+                        for (const auto& lv : lvls)
+                        {
+                            const auto buf = render (cs.set, -1.0f, false, *lv.L, *lv.R,
+                                                     -1.0f, rt, room.w, room.d, room.h);
+                            double pk = 0.0;
+                            for (int c = 0; c < buf.getNumChannels(); ++c)
+                            {
+                                const float* x = buf.getReadPointer (c);
+                                for (int i = 0; i < buf.getNumSamples(); ++i)
+                                {
+                                    if (! std::isfinite (x[i]))
+                                        allFinite = false;
+                                    pk = std::max (pk, (double) std::abs (x[i]));
+                                }
+                            }
+                            const double pkDb = db (pk);
+                            if (pkDb > worst)
+                            {
+                                worst = pkDb;
+                                worstTag = cs.name;
+                            }
+                            if (std::strcmp (lv.name, "-18") == 0)
+                            {
+                                if (pkDb > worst18)
+                                    worst18 = pkDb;
+                                if (! (pkDb < 0.0))
+                                    hot18Under0 = false;
+                            }
+                            std::printf ("  peak %-8s rt60 %.2f  %-5s  in %s  %.2f dBFS\n",
+                                         cs.name, rt, room.name, lv.name, pkDb);
+                        }
+                    }
+                }
+            }
+            std::printf ("  peak-matrix worst %.2f dBFS (%s), worst at -18 dBFS RMS %.2f dBFS. "
+                         "Floating-point headroom, no clipper.\n",
+                         worst, worstTag, worst18);
+            expectTrue (allFinite, "peak matrix is finite on every layout / RT60 / room / level");
+            char msg[192];
+            std::snprintf (msg, sizeof msg,
+                           "peak matrix at -18 dBFS RMS stays under 0 dBFS (worst %.2f)",
+                           worst18);
+            expectTrue (hot18Under0, msg);
+            // Measured worst is +9.20 dBFS (stereo, RT60 8 s, small, -8 dBFS).
+            // +12 is regression headroom, not a limiter.
+            std::snprintf (msg, sizeof msg,
+                           "peak matrix worst %.2f dBFS stays under +12 dBFS", worst);
+            expectTrue (worst < 12.0, msg);
+        }
+    }
+
+    // Mid-band T30 through processBlock at the shipped defaults.
+    // RT60 is the mid-frequency T60. Broadband is printed as a reference only.
+    {
+        struct Biquad
+        {
+            float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+            float tick (float x) noexcept
+            {
+                const float y = b0 * x + z1;
+                z1 = b1 * x - a1 * y + z2;
+                z2 = b2 * x - a2 * y;
+                return y;
+            }
+        };
+        auto butterLow = [] (float fc, float sr)
+        {
+            const float k = std::tan (3.14159265358979323846f * fc / sr);
+            const float s2 = 1.41421356237f;
+            const float norm = 1.0f / (1.0f + s2 * k + k * k);
+            Biquad b;
+            b.b0 = k * k * norm;
+            b.b1 = 2.0f * b.b0;
+            b.b2 = b.b0;
+            b.a1 = 2.0f * (k * k - 1.0f) * norm;
+            b.a2 = (1.0f - s2 * k + k * k) * norm;
+            return b;
+        };
+        auto butterHigh = [] (float fc, float sr)
+        {
+            const float k = std::tan (3.14159265358979323846f * fc / sr);
+            const float s2 = 1.41421356237f;
+            const float norm = 1.0f / (1.0f + s2 * k + k * k);
+            Biquad b;
+            b.b0 = norm;
+            b.b1 = -2.0f * norm;
+            b.b2 = norm;
+            b.a1 = 2.0f * (k * k - 1.0f) * norm;
+            b.a2 = (1.0f - s2 * k + k * k) * norm;
+            return b;
+        };
+        auto t30Of = [] (const std::vector<float>& power, double sr) -> double
+        {
+            const int n = (int) power.size();
+            std::vector<double> sch ((size_t) n);
+            double acc = 0.0;
+            for (int i = n - 1; i >= 0; --i)
+            {
+                acc += (double) power[(size_t) i];
+                sch[(size_t) i] = acc;
+            }
+            if (sch[0] <= 1.0e-30)
+                return -1.0;
+            double sw = 0, st = 0, sd = 0, stt = 0, std_ = 0;
+            int count = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                if (sch[(size_t) i] <= 0.0)
+                    break;
+                const double dbv = 10.0 * std::log10 (sch[(size_t) i] / sch[0]);
+                if (dbv > -5.0)
+                    continue;
+                if (dbv < -35.0)
+                    break;
+                const double t = (double) i / sr;
+                sw += 1.0;
+                st += t;
+                sd += dbv;
+                stt += t * t;
+                std_ += t * dbv;
+                ++count;
+            }
+            if (count < 200)
+                return -1.0;
+            const double denom = sw * stt - st * st;
+            const double slope = (sw * std_ - st * sd) / denom;
+            return slope < 0.0 ? -60.0 / slope : -1.0;
+        };
+
+        constexpr double sr = 48000.0;
+        constexpr int n = 48000 * 8;
+        auto p = std::make_unique<FullReflectionReverbProcessor>();
+        p->prepareToPlay (sr, 256);
+        juce::AudioBuffer<float> buf (2, n);
+        buf.clear();
+        buf.setSample (0, 0, 1.0f);
+        buf.setSample (1, 0, 1.0f);
+        int done = 0;
+        juce::MidiBuffer midi;
+        while (done < n)
+        {
+            const int m = std::min (256, n - done);
+            juce::AudioBuffer<float> chunk (2, m);
+            chunk.clear();
+            if (done == 0)
+            {
+                chunk.setSample (0, 0, 1.0f);
+                chunk.setSample (1, 0, 1.0f);
+            }
+            p->processBlock (chunk, midi);
+            for (int c = 0; c < 2; ++c)
+                buf.copyFrom (c, done, chunk, c, 0, m);
+            done += m;
+        }
+        std::vector<float> broad ((size_t) n), band ((size_t) n);
+        auto hpL1 = butterHigh (500.0f, (float) sr);
+        auto hpL2 = butterHigh (500.0f, (float) sr);
+        auto lpL1 = butterLow (1000.0f, (float) sr);
+        auto lpL2 = butterLow (1000.0f, (float) sr);
+        auto hpR1 = butterHigh (500.0f, (float) sr);
+        auto hpR2 = butterHigh (500.0f, (float) sr);
+        auto lpR1 = butterLow (1000.0f, (float) sr);
+        auto lpR2 = butterLow (1000.0f, (float) sr);
+        for (int i = 0; i < n; ++i)
+        {
+            const float L = buf.getSample (0, i);
+            const float R = buf.getSample (1, i);
+            broad[(size_t) i] = L * L + R * R;
+            const float yL = lpL2.tick (lpL1.tick (hpL2.tick (hpL1.tick (L))));
+            const float yR = lpR2.tick (lpR1.tick (hpR2.tick (hpR1.tick (R))));
+            band[(size_t) i] = yL * yL + yR * yR;
+        }
+        const double tBroad = t30Of (broad, sr);
+        const double tBand = t30Of (band, sr);
+        std::printf ("  processBlock T30  defaults  broad=%.3f s (reference)  "
+                     "500-1k=%.3f s  knob=3.20\n",
+                     tBroad, tBand);
+        char msg[160];
+        std::snprintf (msg, sizeof msg,
+                       "processBlock 500 Hz-1 kHz T30 is %.3f s, within 10%% of 3.20 s",
+                       tBand);
+        expectTrue (tBand > 0.0 && std::abs (tBand - 3.20) / 3.20 < 0.10, msg);
     }
 
     if (gFails != 0)
