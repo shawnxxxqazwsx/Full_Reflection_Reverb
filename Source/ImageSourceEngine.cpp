@@ -65,18 +65,17 @@ void fillTapFromImage (IsmTap& tap, const IsmConfig& cfg,
 {
     const float rL = std::max (0.05f, dist3 (ix, iy, iz, earLx, cfg.lis.y, cfg.lis.z));
     const float rR = std::max (0.05f, dist3 (ix, iy, iz, earRx, cfg.lis.y, cfg.lis.z));
-    const float alphaLf = 0.20f * cfg.airAbsorption;
-    const float airL = std::exp (-alphaLf * rL);
-    const float airR = std::exp (-alphaLf * rR);
+    const AirFilter airL = airFilterFromDistance (rL, fs, cfg.airAbsorption);
+    const AirFilter airR = airFilterFromDistance (rR, fs, cfg.airAbsorption);
     tap.order = order;
     tap.betaProd = betaProd;
     tap.delaySeconds = 0.5f * (rL + rR) / c;
     packLagrange3 (std::max (1.0f, (rL / c) * fs), tap.delayIntL, tap.hL);
     packLagrange3 (std::max (1.0f, (rR / c) * fs), tap.delayIntR, tap.hR);
-    tap.airPoleL = airPoleFromDistance (rL, fs, cfg.airAbsorption);
-    tap.airPoleR = airPoleFromDistance (rR, fs, cfg.airAbsorption);
-    tap.gainL = betaProd * airL * inv4pi / rL;
-    tap.gainR = betaProd * airR * inv4pi / rR;
+    tap.airPoleL = airL.pole;
+    tap.airPoleR = airR.pole;
+    tap.gainL = betaProd * airL.gain * inv4pi / rL;
+    tap.gainR = betaProd * airR.gain * inv4pi / rR;
     const float dx = ix - cfg.lis.x;
     const float dy = iy - cfg.lis.y;
     const float dz = iz - cfg.lis.z;
@@ -466,6 +465,31 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     }
     tMix = clampf (tMix, 0.050f, 0.080f);
 
+    // Late bridge starts where the specular bins have fallen ~6 dB from the
+    // peak, at least 8 ms after that peak, and never after the D3 fade opens.
+    float peakE = 0.0f;
+    int peakB = 0;
+    for (int b = 0; b < kBins; ++b)
+    {
+        if (binE[b] > peakE)
+        {
+            peakE = binE[b];
+            peakB = b;
+        }
+    }
+    int takeB = std::min (kBins - 1, peakB + 2);
+    if (peakE > 1.0e-12f)
+    {
+        for (int b = peakB + 2; b < kBins; ++b)
+        {
+            if (binE[b] <= 0.25f * peakE)
+            {
+                takeB = b;
+                break;
+            }
+        }
+    }
+
     const float fade = fadeSecondsFromRoom (cfg.lx, cfg.ly, cfg.lz);
     const float fade0 = tMix - 0.5f * fade;
     const float fade1 = tMix + 0.5f * fade;
@@ -527,6 +551,8 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     // FDN target onset is fade0; with the default 8 ms predelay this lands near tMix
     // so the tank overlaps the ISM fade instead of starting after it.
     out.lateHandoffSeconds = fade0;
+    out.takeoverSeconds = clampf ((float) takeB * kBin, 0.012f,
+                                  std::max (0.012f, fade0 - 0.004f));
     out.handoffBandEnergy = bandEnergy;
     out.lateHandoffGain = handoffGainFromEdr (tMix, bandEnergy, cfg.rt60);
     out.fadeSeconds = fade;
@@ -607,6 +633,7 @@ void ImageSourceEngine::publishMeta (const IsmBuildResult& built) noexcept
     meta_.scatteredEnergy = built.scatteredEnergy;
     meta_.injectEnergy = built.injectEnergy;
     meta_.fadeSeconds = built.fadeSeconds > 1.0e-6f ? built.fadeSeconds : 0.018f;
+    meta_.takeoverSeconds = built.takeoverSeconds;
     metaSeq_.store (s + 2, std::memory_order_release);
 }
 
@@ -1097,6 +1124,11 @@ float ImageSourceEngine::publishedInjectEnergy() const noexcept
 float ImageSourceEngine::publishedFadeSeconds() const noexcept
 {
     return readMeta (&CommitMeta::fadeSeconds, 0.018f);
+}
+
+float ImageSourceEngine::publishedTakeoverSeconds() const noexcept
+{
+    return readMeta (&CommitMeta::takeoverSeconds, 0.020f);
 }
 
 } // namespace fr

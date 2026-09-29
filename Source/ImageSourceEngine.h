@@ -92,7 +92,8 @@ struct IsmBuildResult
     int   count = 0;
     float maxDelaySeconds = 0.0f;
     float energy = 0.0f;
-    float lateHandoffSeconds = 0.0f; // tMix, 50–80 ms (FDN target onset)
+    float lateHandoffSeconds = 0.0f; // fade0, FDN target onset (50–80 ms window)
+    float takeoverSeconds = 0.020f;  // ER time when specular energy has fallen; late bridge may start
     float lateHandoffGain = 0.0f;
     float handoffBandEnergy = 0.0f; // pre-fade ISM energy in the crossover window
     float fadeSeconds = 0.018f;     // D3 18–28 ms equal-power cosine
@@ -150,6 +151,7 @@ public:
     [[nodiscard]] float publishedScatteredEnergy() const noexcept;
     [[nodiscard]] float publishedInjectEnergy() const noexcept;
     [[nodiscard]] float publishedFadeSeconds() const noexcept;
+    [[nodiscard]] float publishedTakeoverSeconds() const noexcept;
 
 private:
     static constexpr int kBanks = 3;
@@ -169,6 +171,7 @@ private:
         float scatteredEnergy = 0.0f;
         float injectEnergy = 0.0f;
         float fadeSeconds = 0.018f;
+        float takeoverSeconds = 0.020f;
     };
 
     void publishMeta (const IsmBuildResult& built) noexcept;

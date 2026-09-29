@@ -210,6 +210,7 @@ void FdnReverb::prepare (double sampleRate)
 
     applyDelayLengths();
     updateModOscillators();
+    buildVelvet();
     reset();
     updateGains();
 }
@@ -302,6 +303,9 @@ void FdnReverb::reset() noexcept
     for (int c = 0; c < 16; ++c)
         std::fill (hoaPred_[(size_t) c].begin(), hoaPred_[(size_t) c].end(), 0.0f);
     predWrite_ = 0;
+    std::fill (velvetHist_.begin(), velvetHist_.end(), 0.0f);
+    for (int c = 0; c < 16; ++c)
+        velvetW_[c] = 0;
 }
 
 void FdnReverb::setConfig (const FdnConfig& cfg) noexcept
@@ -319,6 +323,8 @@ void FdnReverb::setConfig (const FdnConfig& cfg) noexcept
     // (carpet × low, glass × high) instead of squashing it back to 0.50–1.50.
     cfg_.t60HiRatio = clampf (cfg.t60HiRatio, 0.25f, 2.25f);
     cfg_.t60LoRatio = clampf (cfg.t60LoRatio, 0.25f, 2.25f);
+    cfg_.takeoverSeconds = cfg.takeoverSeconds;
+    cfg_.velvet = cfg.velvet >= 0.5f ? 1.0f : 0.0f;
     // length_[] stays the integer room scale, capped at 2.40× (the geometry
     // queue owns that). RT60 stretch is applied here, on top of that cap,
     // into delayNow_ in whole samples. The buffer is 2.40×1.85, so a hall
@@ -368,6 +374,8 @@ void FdnReverb::consumeQueuedUpdate() noexcept
     cfg_.ceilingColor = clampf (q.cfg.ceilingColor, 0.0f, 0.12f);
     cfg_.t60HiRatio = clampf (q.cfg.t60HiRatio, 0.25f, 2.25f);
     cfg_.t60LoRatio = clampf (q.cfg.t60LoRatio, 0.25f, 2.25f);
+    cfg_.takeoverSeconds = q.cfg.takeoverSeconds;
+    cfg_.velvet = q.cfg.velvet >= 0.5f ? 1.0f : 0.0f;
     if (q.cfg.sampleRate > 1.0f)
         cfg_.sampleRate = q.cfg.sampleRate;
     if (q.retune)
@@ -652,6 +660,118 @@ void FdnReverb::writeDelay (int i, float sample) noexcept
     write_[i] = w;
 }
 
+void FdnReverb::buildVelvet() noexcept
+{
+    const float fs = std::max (8000.0f, cfg_.sampleRate);
+    velvetTd_ = std::max (8, (int) std::lround (kVelvetTdSec * fs));
+    uint32_t rng = 0x51F1E7u;
+    auto rnd = [&rng]() noexcept
+    {
+        rng = rng * 1664525u + 1013904223u;
+        return rng;
+    };
+    for (int i = 0; i < kVelvetMax; ++i)
+    {
+        const int jitter = (i == 0) ? 0 : (int) (rnd() % (uint32_t) velvetTd_);
+        velvetAt_[(size_t) i] = i * velvetTd_ + jitter;
+        velvetSign_[(size_t) i] = (rnd() & 1u) ? 1.0f : -1.0f;
+    }
+    const int tankSamp = std::max (velvetTd_, (int) std::lround (kTankVelvetSec * fs));
+    velvetTankN_ = 1;
+    for (int i = 0; i < kVelvetMax; ++i)
+        if (velvetAt_[(size_t) i] < tankSamp)
+            velvetTankN_ = i + 1;
+    const int one = nextPowerOfTwo (velvetAt_[(size_t) (velvetTankN_ - 1)] + 8);
+    velvetHistLen_ = std::max (16, one);
+    velvetHist_.assign ((size_t) velvetHistLen_ * 16u, 0.0f);
+    for (int c = 0; c < 16; ++c)
+        velvetW_[c] = 0;
+}
+
+float FdnReverb::diffuseInject (int channel, float raw) noexcept
+{
+    if (cfg_.velvet < 0.5f || velvetTankN_ <= 0 || velvetHistLen_ <= 0 || velvetHist_.empty())
+        return raw;
+    const int ch = clampi (channel, 0, 15);
+    const int base = ch * velvetHistLen_;
+    const int mask = velvetHistLen_ - 1;
+    int w = velvetW_[ch];
+    if (w < 0 || w > mask)
+        w = 0;
+    velvetHist_[(size_t) (base + w)] = raw;
+    const float norm = 1.0f / std::sqrt ((float) velvetTankN_);
+    float y = 0.0f;
+    for (int i = 0; i < velvetTankN_; ++i)
+    {
+        const int idx = (w - velvetAt_[(size_t) i]) & mask;
+        y += velvetSign_[(size_t) i] * velvetHist_[(size_t) (base + idx)];
+    }
+    velvetW_[ch] = (w + 1) & mask;
+    return y * norm;
+}
+
+float FdnReverb::bridgeDrive (const float* pred, int pw, float predDelaySamples, float minLineSamples) noexcept
+{
+    if (pred == nullptr || cfg_.velvet < 0.5f || cfg_.takeoverSeconds < 0.0f || velvetTankN_ <= 0)
+        return 0.0f;
+    const float fs = std::max (1.0f, cfg_.sampleRate);
+    const float tankOnset = predDelaySamples + minLineSamples;
+    const float wantStart = (cfg_.predelaySeconds + cfg_.takeoverSeconds) * fs;
+    float span = tankOnset - wantStart;
+    if (span < 0.004f * fs)
+        return 0.0f;
+    const float spanMax = 0.040f * fs;
+    if (span > spanMax)
+        span = spanMax;
+    float bridgeStart = tankOnset - span;
+    if (bridgeStart < 4.0f)
+    {
+        span = tankOnset - 4.0f;
+        bridgeStart = 4.0f;
+        if (span < 0.004f * fs)
+            return 0.0f;
+    }
+    int nUse = 0;
+    for (int i = 0; i < kVelvetMax; ++i)
+    {
+        if ((float) velvetAt_[(size_t) i] >= span)
+            break;
+        ++nUse;
+    }
+    if (nUse <= 0)
+        return 0.0f;
+    // Same per-tap amplitude as the tank velvet, so the join level matches
+    // even when the bridge is longer than the 12 ms tank smear.
+    const float norm = 1.0f / std::sqrt ((float) velvetTankN_);
+    float y = 0.0f;
+    for (int i = 0; i < nUse; ++i)
+    {
+        const float d = bridgeStart + (float) velvetAt_[(size_t) i];
+        y += velvetSign_[(size_t) i] * interpolateLagrange3 (pred, predMask_, (float) pw - d);
+    }
+    int s = 0;
+    float minD = 1.0e9f;
+    for (int i = 0; i < kLines; ++i)
+    {
+        const float d = delayNow_[i] > 1.0f ? delayNow_[i] : (float) std::max (1, length_[i]);
+        if (d < minD)
+        {
+            minD = d;
+            s = i;
+        }
+    }
+    // absorb() on the first arrival: low = (1-p) s, y = gLo*low + gHi*(s-low).
+    const float p = dampPole_;
+    const float gLoop = (1.0f - p) * gain_[(size_t) s] + p * gainHi_[(size_t) s];
+    // The bridge is only the shortest line. On the default room the tank's
+    // first 20 ms is several lines, so one line sits under that body.
+    // 1.35 keeps the worst wet bin about 12 dB under the early peak.
+    // It does not pull the RT60 8 s / full-late loudness corner back inside
+    // −4 LU; that corner is documented, and the K-weight trims are not refit.
+    constexpr float kBridgeTrim = 1.35f;
+    return y * norm * inputScale_ * gLoop * inMix_[(size_t) s] * kBridgeTrim;
+}
+
 float FdnReverb::diffuseLong (int i, float x) noexcept
 {
     const int d = apD_[(size_t) i];
@@ -787,10 +907,15 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
     // Align first late energy with the ISM join: onset = predelay + handoff,
     // minus the shortest FDN line (otherwise the tank adds ~28 ms and hollows the join).
     float minD = 1.0e9f;
+    int shortLine = 0;
     for (int i = 0; i < kLines; ++i)
     {
         const float d = delayNow_[i] > 1.0f ? delayNow_[i] : (float) std::max (1, length_[i]);
-        minD = std::min (minD, d);
+        if (d < minD)
+        {
+            minD = d;
+            shortLine = i;
+        }
     }
     const float minLineSec = std::max (1.0f, minD) / fs;
     const float targetOnset = cfg_.predelaySeconds + cfg_.handoffSeconds;
@@ -811,7 +936,8 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
         advanceModulation();
         const bool modulate = modDepthNow_ > 1.0e-5f;
         pred[pw] = in[n];
-        const float x = readPredelay (pred, pw) * inputScale_;
+        const float raw = readPredelay (pred, pw);
+        const float x = diffuseInject (0, raw) * inputScale_;
         advancePredelayFade();
 
         float z[kLines];
@@ -825,6 +951,9 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
             accL += z[i] * outL_[i];
             accR += z[i] * outR_[i];
         }
+        const float bridge = bridgeDrive (pred, pw, predToS_, minD);
+        accL += bridge * outL_[(size_t) shortLine];
+        accR += bridge * outR_[(size_t) shortLine];
         accL *= lift;
         accR *= lift;
 
@@ -897,10 +1026,15 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
 
     const float fs = cfg_.sampleRate;
     float minD = 1.0e9f;
+    int shortLine = 0;
     for (int i = 0; i < kLines; ++i)
     {
         const float d = delayNow_[i] > 1.0f ? delayNow_[i] : (float) std::max (1, length_[i]);
-        minD = std::min (minD, d);
+        if (d < minD)
+        {
+            minD = d;
+            shortLine = i;
+        }
     }
     const float minLineSec = std::max (1.0f, minD) / fs;
     const float targetOnset = cfg_.predelaySeconds + cfg_.handoffSeconds;
@@ -922,7 +1056,8 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
         advanceModulation();
         const bool modulate = modDepthNow_ > 1.0e-5f;
         pred[pw] = in[n];
-        const float x = readPredelay (pred, pw) * inputScale_;
+        const float raw = readPredelay (pred, pw);
+        const float x = diffuseInject (0, raw) * inputScale_;
         advancePredelayFade();
 
         float z[kLines];
@@ -965,6 +1100,19 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
         for (int i = 0; i < kLines; ++i)
             writeDelay (i, z[i] * hadamardScale + x * inMix_[i]);
 
+        {
+            const float bridge = bridgeDrive (pred, pw, predToS_, minD);
+            const int rows = surroundCh_ > 0 ? (surroundCh_ < chUse ? surroundCh_ : chUse) : chUse;
+            for (int c = 0; c < rows; ++c)
+            {
+                const float w = surroundCh_ > 0
+                    ? surroundW_[(size_t) (c * kLines + shortLine)]
+                    : (c == 0 ? outL_[(size_t) shortLine]
+                              : (c == 1 ? outR_[(size_t) shortLine] : 0.0f));
+                acc[c] += bridge * w;
+            }
+        }
+
         for (int c = 0; c < chUse; ++c)
             acc[c] *= lift;
         const float width = widthSm_;
@@ -994,10 +1142,15 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
 
     const float fs = cfg_.sampleRate;
     float minD = 1.0e9f;
+    int shortLine = 0;
     for (int i = 0; i < kLines; ++i)
     {
         const float d = delayNow_[i] > 1.0f ? delayNow_[i] : (float) std::max (1, length_[i]);
-        minD = std::min (minD, d);
+        if (d < minD)
+        {
+            minD = d;
+            shortLine = i;
+        }
     }
     const float minLineSec = std::max (1.0f, minD) / fs;
     const float targetOnset = cfg_.predelaySeconds + cfg_.handoffSeconds;
@@ -1037,7 +1190,7 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
                 auto& pred = hoaPred_[(size_t) c];
                 if (pred.empty())
                     continue;
-                delayed[c] = readPredelay (pred.data(), pw);
+                delayed[c] = diffuseInject (c, readPredelay (pred.data(), pw));
             }
             for (int i = 0; i < kLines; ++i)
             {
@@ -1051,7 +1204,7 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
         {
             auto& pred0 = hoaPred_[0];
             const float x = pred0.empty() ? 0.0f
-                : readPredelay (pred0.data(), pw) * inputScale_;
+                : diffuseInject (0, readPredelay (pred0.data(), pw)) * inputScale_;
             for (int i = 0; i < kLines; ++i)
                 xLine[i] = x;
         }
@@ -1098,6 +1251,29 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
             // uses the same decorrelated mono inject as stereo.
             const float drive = haveEnc ? xLine[i] : xLine[i] * inMix_[i];
             writeDelay (i, z[i] * hadamardScale + drive);
+        }
+
+        {
+            auto& pred0 = hoaPred_[0];
+            const float bridge = pred0.empty() ? 0.0f
+                : bridgeDrive (pred0.data(), pw, predToS_, minD);
+            // Encoded HOA: W (channel 0) already carries the omni pressure.
+            // bridgeDrive includes the stereo inMix of the short line; undo it
+            // and use the W→line weight so the bridge matches that inject.
+            const float spatial = haveEnc
+                ? (std::abs (inMix_[(size_t) shortLine]) > 1.0e-6f
+                       ? surroundInW_[(size_t) shortLine] / inMix_[(size_t) shortLine]
+                       : 0.0f)
+                : 1.0f;
+            const int rows = surroundCh_ > 0 ? (surroundCh_ < chUse ? surroundCh_ : chUse) : chUse;
+            for (int c = 0; c < rows; ++c)
+            {
+                const float w = surroundCh_ > 0
+                    ? surroundW_[(size_t) (c * kLines + shortLine)]
+                    : (c == 0 ? outL_[(size_t) shortLine]
+                              : (c == 1 ? outR_[(size_t) shortLine] : 0.0f));
+                acc[c] += bridge * spatial * w;
+            }
         }
 
         for (int c = 0; c < chUse; ++c)

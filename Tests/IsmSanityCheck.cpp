@@ -439,6 +439,26 @@ int main()
                     && farT->airPoleL > nearT->airPoleL + 1.0e-4f,
                     "farther ISM path has a darker air one-pole");
         expectTrue (nearT != nullptr && nearT->airPoleL > 0.0f, "default air model engages per path");
+
+        // ISO 9613-1:1993 at 20 °C, 50 % RH, 101.325 kPa. The knob's default
+        // 0.0012 is 1× these coefficients, not α itself.
+        const float a1 = fr::iso9613AlphaDbPerM (1000.0f);
+        const float a8 = fr::iso9613AlphaDbPerM (8000.0f);
+        std::printf ("  ISO 9613-1  1 kHz %.6f dB/m  8 kHz %.6f dB/m\n", a1, a8);
+        expectTrue (std::abs (a1 - 0.004665f) < 5.0e-5f, "ISO 9613-1 at 1 kHz is 0.004665 dB/m");
+        expectTrue (std::abs (a8 - 0.105291f) < 5.0e-4f, "ISO 9613-1 at 8 kHz is 0.105291 dB/m");
+        const auto filt = fr::airFilterFromDistance (10.0f, 48000.0f, 0.0012f);
+        const float m1 = fr::airOnePoleMag (filt.pole, 1000.0f, 48000.0f) * filt.gain;
+        const float m8 = fr::airOnePoleMag (filt.pole, 8000.0f, 48000.0f) * filt.gain;
+        const float e1 = std::pow (10.0f, -a1 * 10.0f / 20.0f);
+        const float e8 = std::pow (10.0f, -a8 * 10.0f / 20.0f);
+        std::printf ("  10 m default knob  |H|·g  1 kHz %.5f (ISO %.5f)  8 kHz %.5f (ISO %.5f)\n",
+                     m1, e1, m8, e8);
+        expectTrue (std::abs (m1 - e1) < 1.0e-4f && std::abs (m8 - e8) < 1.0e-4f,
+                    "10 m one-pole matches ISO 9613-1 at 1 kHz and 8 kHz");
+        const auto bypass = fr::airFilterFromDistance (10.0f, 48000.0f, 0.0f);
+        expectTrue (bypass.pole == 0.0f && std::abs (bypass.gain - 1.0f) < 1.0e-6f,
+                    "airAbsorption 0 keeps Habets gain and bypasses the pole");
     }
 
     // Handoff smoke: 50–80 ms window, EDR gain finite, hybrid join not hollow/boomy.
@@ -3327,11 +3347,135 @@ int main()
                     "HF 0.28 dome air-band T30 is shorter than HF 0");
         // Factory point: body stays on the 3.20 s knob, air band is hfKeep≈0.58
         // (t60Hi 1.852 s). The −5…−35 dB full-band fit lands between them.
-        char msgFactory[160];
+        // The 12 ms velvet inject does not change the loop gain. It does move
+        // this broadband fit (2.651 s before the velvet → about 2.57 s), because
+        // the onset is no longer one sample. 6–10 kHz stays on the air band.
+        char msgFactory[180];
         std::snprintf (msgFactory, sizeof msgFactory,
-                       "factory HF 0.28 mod 30%% broadband T30 is %.3f s (window 2.60-2.72)",
+                       "factory HF 0.28 mod 30%% broadband T30 is %.3f s (window 2.50-2.72)",
                        factoryBroad);
-        expectTrue (factoryBroad > 2.60 && factoryBroad < 2.72, msgFactory);
+        expectTrue (factoryBroad > 2.50 && factoryBroad < 2.72, msgFactory);
+    }
+
+    // ISM→FDN energy handoff. ER is delayed by the 8 ms pre-delay, the same
+    // shift the processor applies, then mixed at Early/Late 0.70 with scatter 0
+    // (kEarly 0.58). The late bridge should be up while specular energy is
+    // falling, and it must not stack on the early peak.
+    {
+        fr::IsmConfig d;
+        d.lx = 6.0f;
+        d.ly = 4.0f;
+        d.lz = 3.0f;
+        d.src = { 2.0f, 1.5f, 1.6f };
+        d.lis = { 4.5f, 2.8f, 1.6f };
+        d.order = 3;
+        d.beta = 0.98f;
+        d.randomize = false;
+        d.sampleRate = 48000.0f;
+        d.airAbsorption = 0.0012f;
+        d.rt60 = 3.2f;
+        d.includeDirect = false;
+        d.applyMakeup = true;
+        d.scatter = 0.0f;
+        const auto early = fr::ImageSourceEngine::buildTaps (d);
+        expectTrue (early.takeoverSeconds + 0.004f < early.lateHandoffSeconds,
+                    "late bridge starts before the D3 fade");
+
+        fr::FdnConfig fc;
+        fc.sampleRate = 48000.0f;
+        fc.rt60 = 3.2f;
+        fc.hfDamping = 0.28f;
+        fc.predelaySeconds = 0.008f;
+        fc.handoffSeconds = early.lateHandoffSeconds;
+        fc.handoffGain = early.lateHandoffGain;
+        fc.roomMean = (6.0f + 4.0f + 3.0f) / 3.0f;
+        fc.modulation = 0.0f;
+        fc.lateWidth = 1.0f;
+        fc.velvet = 1.0f;
+        fc.takeoverSeconds = early.takeoverSeconds;
+
+        constexpr int n = 12000;
+        constexpr int pred = 384; // 8 ms
+        fr::ParallelRender r;
+        fr::renderErFdnFull (early, fc, early.injectScale, n, r);
+        const float wE = 0.30f * 0.58f;
+        const float wL = 0.70f;
+        std::vector<float> wetL ((size_t) n), wetR ((size_t) n);
+        constexpr int kBin = 192; // 4 ms
+        const int nBin = n / kBin;
+        std::vector<double> eEr ((size_t) nBin), eFd ((size_t) nBin), eW ((size_t) nBin);
+        for (int b = 0; b < nBin; ++b)
+        {
+            double er = 0, fd = 0, ww = 0;
+            for (int i = 0; i < kBin; ++i)
+            {
+                const int k = b * kBin + i;
+                const int erI = k - pred;
+                const float el = erI >= 0 ? r.erL[(size_t) erI] : 0.0f;
+                const float ergt = erI >= 0 ? r.erR[(size_t) erI] : 0.0f;
+                const float fl = r.fdnL[(size_t) k];
+                const float frs = r.fdnR[(size_t) k];
+                er += (double) el * el + (double) ergt * ergt;
+                fd += (double) fl * fl + (double) frs * frs;
+                const float wl = wE * el + wL * fl;
+                const float wr = wE * ergt + wL * frs;
+                ww += (double) wl * wl + (double) wr * wr;
+                wetL[(size_t) k] = wl;
+                wetR[(size_t) k] = wr;
+            }
+            eEr[(size_t) b] = er;
+            eFd[(size_t) b] = fd;
+            eW[(size_t) b] = ww;
+        }
+        auto db = [] (double e) { return 10.0 * std::log10 (std::max (e, 1.0e-20)); };
+        std::printf ("  takeover %.2f ms  fade0 %.2f ms  fade %.2f ms\n",
+                     early.takeoverSeconds * 1000.0f,
+                     early.lateHandoffSeconds * 1000.0f,
+                     early.fadeSeconds * 1000.0f);
+        std::printf ("  handoff 4 ms bins (ER delayed 8 ms, mix 0.70, scatter 0)\n");
+        std::printf ("  ms      ER dB    FDN dB   wet dB\n");
+        int peakB = 0;
+        for (int b = 0; b < nBin && b < 30; ++b)
+        {
+            if (eW[(size_t) b] > eW[(size_t) peakB])
+                peakB = b;
+            std::printf ("  %5.1f  %7.2f  %7.2f  %7.2f\n",
+                         (b * kBin) / 48.0, db (eEr[(size_t) b]), db (eFd[(size_t) b]), db (eW[(size_t) b]));
+        }
+        const double peak = eW[(size_t) peakB];
+        double worst = peak;
+        double hottest = peak;
+        for (int b = peakB; b < nBin && b * kBin < 100 * 48; ++b)
+        {
+            worst = std::min (worst, eW[(size_t) b]);
+            hottest = std::max (hottest, eW[(size_t) b]);
+        }
+        std::printf ("  peak bin %.1f ms  %.2f dB   worst after peak %.2f dB (%.2f dB down)  hottest %.2f dB\n",
+                     peakB * 4.0, db (peak), db (worst), db (peak) - db (worst), db (hottest));
+        expectTrue (db (peak) - db (worst) < 13.5,
+                    "wet energy after the early peak stays within 13.5 dB (no handoff hole)");
+        expectTrue (db (hottest) < db (peak) + 1.5,
+                    "no later bin exceeds the early peak by 1.5 dB (no doubled onset)");
+        expectTrue (eFd[(size_t) peakB] * 100.0 < eEr[(size_t) peakB],
+                    "the late field is quiet on the early-energy peak");
+
+        const int tail0 = (int) std::lround ((0.008 + early.lateHandoffSeconds + early.fadeSeconds) * 48000.0);
+        const int tail1 = std::min (n, tail0 + 960);
+        double erTail = 0, fdTail = 0;
+        for (int i = tail0; i < tail1; ++i)
+        {
+            const int erI = i - pred;
+            if (erI >= 0)
+                erTail += (double) r.erL[(size_t) erI] * r.erL[(size_t) erI]
+                        + (double) r.erR[(size_t) erI] * r.erR[(size_t) erI];
+            fdTail += (double) r.fdnL[(size_t) i] * r.fdnL[(size_t) i]
+                    + (double) r.fdnR[(size_t) i] * r.fdnR[(size_t) i];
+        }
+        std::printf ("  after fade  ER %.2f dB  FDN %.2f dB\n", db (erTail), db (fdTail));
+        expectTrue (fdTail > erTail * 4.0,
+                    "after the D3 fade the FDN holds the energy");
+        (void) wetL;
+        (void) wetR;
     }
 
     if (gFails != 0)

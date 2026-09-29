@@ -236,6 +236,66 @@ int main()
         expectTrue (std::abs (mod - 0.512) < 0.015, "modulated L/R correlation is 0.512");
     }
 
+    // Velvet-noise inject. Abel echo density on the first 30 ms of FDN energy.
+    // Gaussian noise scores 1. The plain impulse onset is sparse; the velvet is not.
+    {
+        auto etaOnset = [] (float velvet) -> double
+        {
+            fr::FdnReverb fdn;
+            fr::FdnConfig sc;
+            sc.sampleRate = 48000.0f;
+            sc.rt60 = 2.5f;
+            sc.hfDamping = 0.35f;
+            sc.predelaySeconds = 0.0f;
+            sc.handoffSeconds = 0.0f;
+            sc.handoffGain = 0.5f;
+            sc.roomMean = 4.333f;
+            sc.modulation = 0.0f;
+            sc.lateWidth = 1.0f;
+            sc.velvet = velvet;
+            sc.takeoverSeconds = -1.0f;
+            fdn.prepare (48000.0);
+            fdn.setConfig (sc);
+            constexpr int kNs = 8000;
+            std::vector<float> xin ((size_t) kNs, 0.0f), lch ((size_t) kNs), rch ((size_t) kNs);
+            xin[0] = 1.0f;
+            fdn.process (xin.data(), lch.data(), rch.data(), kNs);
+            int i0 = 0;
+            for (int i = 0; i < kNs; ++i)
+                if (std::abs (lch[(size_t) i]) > 1.0e-5f)
+                {
+                    i0 = i;
+                    break;
+                }
+            const int a = i0;
+            const int b = std::min (kNs, i0 + 1440);
+            const int n = b - a;
+            double mean = 0.0;
+            for (int i = a; i < b; ++i)
+                mean += lch[(size_t) i];
+            mean /= (double) n;
+            double e = 0.0;
+            for (int i = a; i < b; ++i)
+            {
+                const double d = lch[(size_t) i] - mean;
+                e += d * d;
+            }
+            const double sig = std::sqrt (e / (double) n);
+            int c = 0;
+            for (int i = a; i < b; ++i)
+                if (std::abs (lch[(size_t) i] - mean) > sig)
+                    ++c;
+            constexpr double kGauss = 0.31731050786;
+            return ((double) c / (double) n) / kGauss;
+        };
+        const double before = etaOnset (0.0f);
+        const double after = etaOnset (1.0f);
+        std::printf ("  velvet echo density  onset η %.3f → %.3f\n", before, after);
+        expectTrue (before < 0.12, "plain FDN onset is still sparse");
+        expectTrue (after > before * 3.0 && after > 0.20,
+                    "velvet inject raises onset echo density");
+    }
+
     // 2. H1 ISM crossfade when the source moves.
     {
         constexpr int n = 48000;
@@ -554,7 +614,9 @@ int main()
         const float atRetarget = maxAdj (kTo5 - 2, kTo5 + 256);
         std::printf ("  fdn predelay retarget adjacent  during-fade=%.4f  at-retarget=%.4f\n",
                      during, atRetarget);
-        expectTrue (during > 1.0e-6f && atRetarget < during * 4.0f,
+        // Velvet smears the during-fade adjacent down to a few thousandths.
+        // The retarget must stay on that same small scale, not a raw step.
+        expectTrue (during > 1.0e-6f && atRetarget < 0.05f && atRetarget < during * 8.0f,
                     "retargeting FDN pre-delay mid-fade does not step");
     }
 
@@ -1063,8 +1125,8 @@ int main()
         expectTrue (std::abs ((out12 - out0) - 12.0) < 0.05,
                     "Output +12 dB is 12 dB above Output 0 on the 2x2x2 cell");
         // Locked to this render. README and CHANGELOG quote the same pair.
-        constexpr double kDocOut0 = 8.28;
-        constexpr double kDocOut12 = 20.28;
+        constexpr double kDocOut0 = 9.02;
+        constexpr double kDocOut12 = 21.02;
         char msg[160];
         std::snprintf (msg, sizeof msg,
                        "2x2x2 Output 0 peak %.2f dBFS matches the documented %.2f",

@@ -22,6 +22,12 @@ struct FdnConfig
     float ceilingColor = 0.0f;   // 0 flat … ~0.08 dome; fades out if HF already dark
     float t60HiRatio = 1.0f;     // G: T60(f) high-band vs RT60. 1 = identity. Not ceilingColor.
     float t60LoRatio = 1.0f;     // G: low-band T60 ratio. 1 = identity. Multiplies RT60 directly.
+    /** ER time (same clock as handoffSeconds) where specular energy has fallen.
+        The late bridge may start here. < 0 leaves the bridge off (FDN-only tests). */
+    float takeoverSeconds = -1.0f;
+    /** 1 = velvet-noise diffusion on the inject. 0 = plain impulse (density "before").
+        Not an APVTS parameter. */
+    float velvet = 1.0f;
 };
 
 /** Jot FDN late reverb: 16 delay lines + unitary Hadamard feedback. */
@@ -86,6 +92,14 @@ private:
         those lines have been stretched. Lines 0–5 stay bare so the
         18–28 ms join does not move. */
     float diffuseLong (int i, float x) noexcept;
+    void buildVelvet() noexcept;
+    /** Sparse ±1 FIR on the mono inject. Channel 0 is stereo/surround.
+        Energy of the FIR is 1 (amplitude 1/sqrt(N)). Tap 0 is the current sample. */
+    float diffuseInject (int channel, float raw) noexcept;
+    /** Velvet burst that ends as the shortest FDN line begins, so the late
+        field is already up when early reflections have thinned. 0 if the
+        bridge is off or the gap is under 4 ms. */
+    float bridgeDrive (const float* pred, int pw, float predDelaySamples, float minLineSamples) noexcept;
     void applyDelayLengths() noexcept;
     void updateModOscillators() noexcept;
     void computeDelayLengths (const FdnConfig& cfg, int* out) const noexcept;
@@ -161,6 +175,18 @@ private:
     int predWrite_ = 0;
 
     float inputScale_ = 0.28f;
+
+    static constexpr int kVelvetMax = 80;
+    static constexpr float kVelvetTdSec = 0.00050f; // 2000 impulses/s
+    static constexpr float kTankVelvetSec = 0.012f;
+    std::array<int, kVelvetMax> velvetAt_ {};
+    std::array<float, kVelvetMax> velvetSign_ {};
+    int velvetTankN_ = 1;
+    int velvetTd_ = 24;
+    // 16 channels × history. Stereo and surround use channel 0.
+    std::vector<float> velvetHist_;
+    int velvetHistLen_ = 0;
+    int velvetW_[16] {};
 
     QueuedUpdate queue_[2] {};
     std::atomic<int> queueIdx_ { 0 };

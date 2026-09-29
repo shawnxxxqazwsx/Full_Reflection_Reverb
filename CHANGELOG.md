@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased: DSP batch 3
+
+No version bump. Parameter IDs and ranges are unchanged. `dryWet` stays default 1.0. Size still does not write RT60. The five K-weight trims and the bus ratios \(R\) are not refit. This branch stacks on DSP batch 2.
+
+- **ISM→FDN handoff.** Early energy on the default 6×4×3 m room (scatter 0, RT60 3.2 s) falls to a quarter of its peak at **32.00 ms**. D3 fade0 is **41.00 ms**, fade **18.00 ms**. The shortest FDN line is still about 46 ms, so the tank cannot start in that gap. A parallel velvet reads the pre-delay buffer and is added on the shortest line’s output, spanning at most the last 40 ms before the line onset. Trim is 1.35. `IsmSanityCheck` mixes ER (delayed by the 8 ms pre-delay) and FDN at Early/Late 0.70 and prints 4 ms bins. The early peak is 28 ms at **−20.48 dB**. The deepest later bin through 100 ms is 52 ms at **−32.53 dB** (**12.05 dB** down; the assert is 13.5 dB). No later bin exceeds the peak (hottest is the peak). FDN energy in the peak bin is under 1% of the ER energy. After the fade, ER is **−200 dB** and FDN is **−18.88 dB**.
+
+  | ms | ER dB | FDN dB | wet dB |
+  | ---: | ---: | ---: | ---: |
+  | 16 | −13.11 | −200 | −28.30 |
+  | 20 | −7.87 | −200 | −23.06 |
+  | 24 | −6.64 | −200 | −21.83 |
+  | 28 | −5.29 | −200 | −20.48 |
+  | 32 | −10.01 | −200 | −25.20 |
+  | 36 | −12.26 | −127 | −27.45 |
+  | 40 | −20.17 | −30.36 | −31.30 |
+  | 44 | −23.60 | −30.36 | −32.34 |
+  | 48 | −19.39 | −31.38 | −31.54 |
+  | 52 | −29.48 | −29.71 | −32.53 |
+  | 56 | −31.50 | −26.48 | −29.71 |
+  | 60 | −35.71 | −23.80 | −26.89 |
+  | 64 | −200 | −23.65 | −26.74 |
+
+- **Velvet-noise diffusion.** The documented injection path (after the fractional pre-delay, before `inputScale_` and the delay lines) is a deterministic sparse ±1 FIR built in `prepare` (LCG seed `0x51F1E7`). Td = 0.5 ms, first tap at sample 0, tank uses taps inside 12 ms, amplitude \(1/\sqrt{N}\). Lines 0–5 stay bare. Abel echo density η on the first 30 ms: **0.046 → 0.390**. Unmodulated L/R correlation **0.570**, modulated **0.509**, floor 0.50. `FrrDspBatch2` asserts the density rise and the correlation floor. Loop gain is unchanged. Factory broadband T30 (HF 0.28, modulation 30%, room mean 4.333 m) moves **2.651 → 2.571 s** because the −5…−35 dB fit no longer starts on a one-sample onset. 6–10 kHz stays **2.295 s**. `IsmSanityCheck` window is **2.50–2.72 s**. Processor broadband on the shipped defaults is **2.568 s**; 500 Hz–1 kHz is **3.146 s**.
+- **Air, ISO 9613-1:1993, fixed atmosphere.** 20 °C, 50% RH, 101.325 kPa. No new parameter. `airAbsorption` stays 0…0.02, default 0.0012, unit 1/m. The knob is a scale, not α in dB/m. 0 bypasses (pole 0, gain 1). 0.0012 means 1× ISO. α(1 kHz) = **0.004665 dB/m**, α(8 kHz) = **0.105291 dB/m**. A one-pole plus a broadband gain matches \(10^{-\alpha r \cdot\mathrm{scale}/20}\) only at those two frequencies. At 10 m and the default knob, |H|·g is **0.99464** and **0.88584**. Limits: below 1 kHz the level stays at the 1 kHz loss; a one-pole can add at most about 18 dB more loss at 8 kHz than at 1 kHz and longer paths sit on a 180 Hz pole floor; the 1 kHz term does not saturate. `wetSettingGain` does not include this absorption. The 1.1.0 cutoff (2.2–14 kHz) and \(\mathrm{e}^{-0.2\alpha r}\) are not what the code implements.
+- **Loudness, re-measured, trims not refit.** Gated BS.1770 versus encoded dry, pink −18 dBFS RMS, 48 kHz, steady 3–6 s. Defaults: stereo **−1.04 LU** (38% −0.26), 9.1.6 **−0.79** (−0.19), ITU **−0.68** (−0.17), Auro **−1.33** (−0.32), FOA **−0.64** (−0.17, W-only −0.27), HOA2 **−0.63** (−0.17, W-only +0.04), HOA3 **−0.61** (−0.16, W-only +0.19). Spreads: stereo **−4.17…+2.01**, 9.1.6 **−3.77…−0.35**, HOA3 **−4.02…−0.50**, ITU **−3.73…+0.02**, Auro **−4.38…−0.40**, FOA **−4.10…−0.54**, HOA2 **−4.06…−0.53**. The +2.01 cell is stereo, RT60 0.50 s, mix 0, scatter 1, HF 1, cathedral (early path, ISO air). The −4.38 cell is Auro, RT60 8 s, mix 1, scatter 0, HF 0, Vocal Booth. `FrrDspBatch1` now requires **−4.50…+2.15 LU**, and HOA W-only **−3…+0.25 LU**. Stereo level-linearity stays **−1.04 LU** from scale 0.0593 through 2.97. Transient **−0.32 LU** at full level and at −20 dB. Stereo at 44.1 kHz **−0.98 LU**, T30 **3.148 s**; at 96 kHz **−1.13 LU**, T30 **3.192 s**.
+- **Peaks on this tree, no limiter.** Full-early combined corner (2×2×2 m, RT60 8 s, Early/Late 0, Output +12, −8 dBFS): stereo **+18.76**, 9.1.6 **+14.86**, ITU **+16.51**, Auro **+14.11**, FOA **+20.49**, HOA2 **+20.97**, HOA3 **+21.14 dBFS**. Default Early/Late 0.70, same room, HOA3: Output 0 **+9.02 dBFS**, Output +12 **+21.02 dBFS**. Gain-0 matrix worst **+10.12 dBFS** (HOA3, RT60 0.30 s, large room, −8). Output-+12 sweep worst **+21.37 dBFS** (HOA3, RT60 3.20 s, 2×2×2, −8). Early-only sweep worst **+9.60 dBFS**. 6×4×3 m at −18 dBFS worst **−1.49 dBFS**. History only: pre-compensation early-only +23.55 dBFS, and the batch 2 locks +20.99 / +8.28 / +20.28.
+
 ## Unreleased: DSP batch 2
 
 No version bump. Parameter IDs and ranges are unchanged. `dryWet` stays default 1.0. Size still does not write RT60. This branch stacks on DSP batch 1.
@@ -341,8 +368,8 @@ DSP-only sprint toward true full-reflection stereo, plus 12 factory shoe-box Siz
 
 ### Frequency-dependent air absorption
 
-- Replaces broadband \(\mathrm{e}^{-\alpha r}\) on the ISM path
-- Per-path one-pole (farther → lower cutoff) + mild LF residual \(\mathrm{e}^{-0.2\alpha r}\)
+- Replaces broadband \(\mathrm{e}^{-\alpha r}\) on the ISM path. The 2.2–14 kHz cutoff and \(\mathrm{e}^{-0.2\alpha r}\) below are the 1.1.0 heuristic. DSP batch 3 replaces both: the knob is an ISO 9613-1 scale matched only at 1 kHz and 8 kHz
+- Per-path one-pole (farther → lower cutoff) + mild LF residual \(\mathrm{e}^{-0.2\alpha r}\) (1.1.0; not what the current code implements)
 - New host ID `airAbsorption` (default 0.0012 /m, hidden). α = 0 bypasses poles so Habets 1/(4πr) checks stay exact
 - One-pole state is preallocated; reset on geometry publish (no alloc in `processBlock`)
 
@@ -373,7 +400,7 @@ DSP-only sprint toward true full-reflection stereo, plus 12 factory shoe-box Siz
 - Join: 18 ms equal-power fade; EDR gain compresses high-β makeup, boosts short RT60 so booths/control rooms do not hole out; FDN keeps six short lines ≤ ~55 ms in large halls so onset can still hit 50–80 ms
 - Density / brightness: slightly more incommensurate FDN lengths; Jot HF pole `0.80 × hfDamping` (was 0.72) so high-β rooms are less brittle
 - Width: late matrix Mid 0.25 / Side 0.095 (Pearson ~0.84); Mid stays well above Side
-- Air: one-pole cutoff 2.2–14 kHz (farther darker, no mud / ice); α = 0 still Habets-exact
+- Air (1.1.0 heuristic, superseded by DSP batch 3): one-pole cutoff 2.2–14 kHz; α = 0 still Habets-exact. The current law matches ISO 9613-1 at 1 kHz and 8 kHz only
 - β: `scaledWallBeta()` is the documented global×trim map; lower β measurably cuts ISM energy after 30 ms
 - RIM default On: compare Randomize ISM off vs on with a noise sweep in a cubic-ish box to hear sweeping-echo come and go
 - `IsmSanityCheck` now sweeps all 12 Size presets plus RT60 0.35 / 4.5 s

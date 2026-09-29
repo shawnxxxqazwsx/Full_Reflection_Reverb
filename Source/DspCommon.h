@@ -124,19 +124,116 @@ inline float dbToGain (float db) noexcept
     return std::pow (10.0f, db * 0.05f);
 }
 
-/** Distance-dependent one-pole coefficient for air absorption.
-    Returns g in y = (1-g) x + g y_prev. g→0 is transparent (high fc).
-    airAbsorption == 0 ⇒ 0 (bypass, Habets amplitude unchanged).
-    Cutoff stays in 2.2–14 kHz so far paths darken without mud or ice. */
-inline float airPoleFromDistance (float distanceM, float sampleRate, float airAbsorption) noexcept
+/** ISO 9613-1:1993 pure-tone attenuation, dB/m.
+    Fixed atmosphere only: 20 °C, 50 % RH, 101.325 kPa. The Air Absorption
+    parameter does not select temperature, humidity or pressure.
+    h is the molar water-vapour concentration in percent (hr = 50). */
+inline float iso9613AlphaDbPerM (float freqHz) noexcept
 {
+    constexpr float T = 293.15f;
+    constexpr float T0 = 293.15f;
+    constexpr float T01 = 273.16f;
+    constexpr float pr = 101.325f;
+    constexpr float pa = 101.325f;
+    constexpr float hr = 50.0f;
+    const float f = std::max (1.0f, freqHz);
+    const float psat = pr * std::pow (10.0f, -6.8346f * std::pow (T01 / T, 1.261f) + 4.6151f);
+    const float h = hr * psat / pa;
+    const float frO = (pa / pr) * (24.0f + 4.04e4f * h * (0.02f + h) / (0.391f + h));
+    const float frN = (pa / pr) * std::sqrt (T0 / T)
+                    * (9.0f + 280.0f * h * std::exp (-4.170f * (std::pow (T / T0, -1.0f / 3.0f) - 1.0f)));
+    const float relax = (T / T0) * (T / T0) * std::sqrt (T / T0); // (T/T0)^{2.5}; invert below
+    const float termO = 0.01275f * std::exp (-2239.1f / T) / (frO + (f * f) / frO);
+    const float termN = 0.1068f * std::exp (-3352.0f / T) / (frN + (f * f) / frN);
+    const float classical = 1.84e-11f * (pr / pa) * std::sqrt (T / T0);
+    return 8.686f * f * f * (classical + (termO + termN) / relax);
+}
+
+struct AirFilter
+{
+    float pole = 0.0f; // one-pole g; 0 = bypass
+    float gain = 1.0f; // broadband multiplier on the Habets amplitude
+};
+
+/** Distance law for the existing `airAbsorption` knob (0…0.02, default 0.0012).
+    The knob stays a 1/m scale. It is not α in dB/m.
+    0 bypasses (Habets exact). 0.0012 means 1× the ISO coefficient below.
+    Matched frequencies are 1 kHz and 8 kHz only:
+      |H(f)| · gain = 10^(−α_iso(f) · r · (airAbsorption/0.0012) / 20)
+    The one-pole is that ratio, not α(f) at any other frequency.
+    Below 1 kHz the level stays at the 1 kHz loss (a little too much bass absorption).
+    A one-pole can give at most ~18 dB more loss at 8 kHz than at 1 kHz; longer
+    paths at a high knob saturate there. The 1 kHz term does not saturate.
+    `process` still skips poles ≤ 1e-6 (they are already transparent). */
+inline AirFilter airFilterFromDistance (float distanceM, float sampleRate, float airAbsorption) noexcept
+{
+    AirFilter out;
     if (airAbsorption <= 1.0e-8f)
-        return 0.0f;
+        return out;
 
     const float r = std::max (0.0f, distanceM);
     const float fs = std::max (1.0f, sampleRate);
-    const float fc = clampf (14000.0f / (1.0f + 55.0f * airAbsorption * r), 2200.0f, 14000.0f);
-    return std::exp (-kTwoPi * fc / fs);
+    const float scale = airAbsorption / 0.0012f;
+    const float a1 = iso9613AlphaDbPerM (1000.0f) * scale * r;
+    const float a8 = iso9613AlphaDbPerM (8000.0f) * scale * r;
+    const float tilt = std::max (0.0f, a8 - a1);
+
+    auto mag = [fs] (float pole, float freq) noexcept
+    {
+        if (pole <= 1.0e-8f)
+            return 1.0f;
+        const float w = kTwoPi * freq / fs;
+        const float den = 1.0f - 2.0f * pole * std::cos (w) + pole * pole;
+        const float num = (1.0f - pole) * (1.0f - pole);
+        return std::sqrt (num / std::max (den, 1.0e-12f));
+    };
+
+    // Digital one-pole, not the analog 1/sqrt(1+(f/fc)^2) curve. Binary search
+    // g so |H(8 kHz)| / |H(1 kHz)| equals the ISO tilt. A one-pole bottoms out
+    // near g→1; if the tilt is steeper than that, keep g at the 180 Hz floor.
+    float g = 0.0f;
+    if (tilt > 0.02f)
+    {
+        const float want = std::pow (10.0f, -tilt * 0.05f);
+        const float floorG = std::exp (-kTwoPi * 180.0f / fs);
+        float lo = 0.0f;
+        float hi = floorG;
+        for (int n = 0; n < 24; ++n)
+        {
+            const float mid = 0.5f * (lo + hi);
+            const float ratio = mag (mid, 8000.0f) / std::max (mag (mid, 1000.0f), 1.0e-8f);
+            if (ratio > want)
+                lo = mid;
+            else
+                hi = mid;
+        }
+        g = 0.5f * (lo + hi);
+        const float darkest = mag (floorG, 8000.0f) / std::max (mag (floorG, 1000.0f), 1.0e-8f);
+        if (want < darkest)
+            g = floorG;
+    }
+    out.pole = g;
+
+    const float target1k = std::pow (10.0f, -a1 * 0.05f);
+    out.gain = target1k / std::max (mag (g, 1000.0f), 1.0e-4f);
+    return out;
+}
+
+inline float airOnePoleMag (float pole, float freqHz, float sampleRate) noexcept
+{
+    if (pole <= 1.0e-8f)
+        return 1.0f;
+    const float fs = std::max (1.0f, sampleRate);
+    const float w = kTwoPi * std::max (1.0f, freqHz) / fs;
+    const float den = 1.0f - 2.0f * pole * std::cos (w) + pole * pole;
+    const float num = (1.0f - pole) * (1.0f - pole);
+    return std::sqrt (num / std::max (den, 1.0e-12f));
+}
+
+/** Pole only. Prefer airFilterFromDistance when the broadband gain is needed. */
+inline float airPoleFromDistance (float distanceM, float sampleRate, float airAbsorption) noexcept
+{
+    return airFilterFromDistance (distanceM, sampleRate, airAbsorption).pole;
 }
 
 /** Editor/host mapping: face trim around 0.98, scaled by the global Wall Beta. */

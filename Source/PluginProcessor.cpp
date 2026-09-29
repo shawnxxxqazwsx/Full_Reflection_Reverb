@@ -270,6 +270,7 @@ void FullReflectionReverbProcessor::rebuildEarly() noexcept
     ism_.publish (built);
 
     auto fdnCfg = currentFdnConfig (built.lateHandoffSeconds, built.lateHandoffGain);
+    fdnCfg.takeoverSeconds = built.takeoverSeconds;
     const bool scaleChanged = std::abs (fdnCfg.roomMean - fdnRoomMean_) > 1.0e-3f
                               || std::abs (fdnCfg.sampleRate - fdnScaleFs_) > 0.5f;
     if (scaleChanged)
@@ -292,6 +293,7 @@ void FullReflectionReverbProcessor::applyLateConfig() noexcept
     const float gain = fr::handoffGainFromEdr (tMix, ism_.publishedHandoffBandEnergy(),
                                               readParam (IDs::rt60));
     auto fdnCfg = currentFdnConfig (fade0, gain);
+    fdnCfg.takeoverSeconds = ism_.publishedTakeoverSeconds();
     fdn_.setConfig (fdnCfg); // no allocation — safe on the audio thread
 }
 
