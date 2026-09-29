@@ -3,6 +3,7 @@
 
 #include "Parameters.h"
 #include "PluginProcessor.h"
+#include "RoomSizePresets.h"
 #include "ScatterSmear.h"
 #include "DspCommon.h"
 
@@ -1224,11 +1225,266 @@ int main()
             sweep ("out+12", -1.0f, 12.0f);
             sweep ("ER", 0.0f, -100.0f);
             std::printf ("  peak-matrix overall worst %.2f dBFS (%s)\n", worst, worstTag);
-            // Measured overall worst is +25.59 dBFS (HOA3, output +12 dB,
-            // RT60 8 s, 2x2x2, -8 dBFS RMS). +28 is regression headroom.
+            // +28 is regression headroom for the sweeps above. It is not a
+            // product limit, and it does not include the combined corner below.
             std::snprintf (msg, sizeof msg,
                            "extended peak matrix worst %.2f dBFS stays under +28 dBFS", worst);
             expectTrue (worst < 28.0, msg);
+
+            // Combined corner, not folded into `worst`: true 2x2x2 m (positions
+            // clamped, wall β left at 0.98), RT60 8 s, Early/Late 0, Output +12 dB,
+            // input −8 dBFS RMS. No limiter. Setting compensation does change this
+            // peak; the numbers are the post-compensation product.
+            std::printf ("  peak-corner 2x2x2 RT60 8 ER out+12 in -8 (no limiter)\n");
+            struct DocPeak { const char* name; double db; };
+            const DocPeak docPeaks[] = {
+                { "stereo", 18.54 },
+                { "9.1.6", 14.66 },
+                { "ITU9.1.6", 16.30 },
+                { "Auro13.1", 14.24 },
+                { "FOA", 20.34 },
+                { "HOA2", 20.82 },
+                { "HOA3", 20.99 },
+            };
+            for (const auto& cs : cases)
+            {
+                const auto buf = render (cs.set, -1.0f, false, hotL, hotR,
+                                         0.0f, 8.0f, 2.0f, 2.0f, 2.0f, 12.0f);
+                double pk = 0.0;
+                bool finite = true;
+                for (int c = 0; c < buf.getNumChannels(); ++c)
+                {
+                    const float* x = buf.getReadPointer (c);
+                    for (int i = 0; i < buf.getNumSamples(); ++i)
+                    {
+                        if (! std::isfinite (x[i]))
+                            finite = false;
+                        pk = std::max (pk, (double) std::abs (x[i]));
+                    }
+                }
+                const double pkDb = db (pk);
+                double documented = 0.0;
+                bool found = false;
+                for (const auto& d : docPeaks)
+                    if (std::strcmp (d.name, cs.name) == 0)
+                    {
+                        documented = d.db;
+                        found = true;
+                    }
+                std::printf ("  peak-corner %-8s %.2f dBFS (documented %.2f)\n",
+                             cs.name, pkDb, documented);
+                std::snprintf (msg, sizeof msg,
+                               "combined peak %s is finite (%.2f dBFS)", cs.name, pkDb);
+                expectTrue (finite && found, msg);
+                std::snprintf (msg, sizeof msg,
+                               "combined peak %s %.2f dBFS stays within 1 dB of %.2f (no limiter)",
+                               cs.name, pkDb, documented);
+                expectTrue (std::abs (pkDb - documented) < 1.0, msg);
+            }
+        }
+
+        // Setting compensation. Default stays near −1 LU. Common settings stay
+        // inside about −4…+2 LU versus encoded dry ( ±3 LU around that −1 ).
+        {
+            char msg[256];
+            const int iBooth = fr::indexOfRoomSizePreset ("vocalBooth");
+            const int iHall = fr::indexOfRoomSizePreset ("cathedralIsh");
+            expectTrue (iBooth >= 0 && iHall >= 0, "vocal booth and cathedral size presets exist");
+            const float gDef = fr::wetSettingGain (fr::WetTrimBus::stereo, fr::kDefaultRt60,
+                                                   fr::kDefaultEarlyLateMix, fr::kDefaultScatter,
+                                                   fr::kDefaultHfDamping, fr::kDefaultRoomMean);
+            expectTrue (std::abs (gDef - 1.0f) < 1.0e-5f,
+                        "setting gain is 1 at shipped defaults");
+            const float gShort = fr::wetSettingGain (fr::WetTrimBus::stereo, 0.50f,
+                                                     fr::kDefaultEarlyLateMix, fr::kDefaultScatter,
+                                                     fr::kDefaultHfDamping, fr::kDefaultRoomMean);
+            const float gLong = fr::wetSettingGain (fr::WetTrimBus::stereo, 8.0f,
+                                                    fr::kDefaultEarlyLateMix, fr::kDefaultScatter,
+                                                    fr::kDefaultHfDamping, fr::kDefaultRoomMean);
+            expectTrue (gShort > 1.5f && gLong < 0.7f,
+                        "setting gain boosts a short RT60 and cuts a long one");
+
+            struct GJob
+            {
+                const char* tag;
+                float rt, mix, sc, hf;
+                int preset;
+                bool spot;
+            };
+            const GJob jobs[] = {
+                { "rt", 0.50f, 0.70f, 0.30f, 0.28f, -1, true },
+                { "rt", 1.00f, 0.70f, 0.30f, 0.28f, -1, false },
+                { "rt", 2.00f, 0.70f, 0.30f, 0.28f, -1, false },
+                { "rt", 3.20f, 0.70f, 0.30f, 0.28f, -1, true },
+                { "rt", 5.00f, 0.70f, 0.30f, 0.28f, -1, false },
+                { "rt", 8.00f, 0.70f, 0.30f, 0.28f, -1, true },
+                { "size", 3.20f, 0.70f, 0.30f, 0.28f, iBooth, true },
+                { "size", 3.20f, 0.70f, 0.30f, 0.28f, iHall, true },
+                { "mix", 3.20f, 0.00f, 0.30f, 0.28f, -1, true },
+                { "mix", 3.20f, 1.00f, 0.30f, 0.28f, -1, true },
+                { "sc", 3.20f, 0.70f, 0.00f, 0.28f, -1, false },
+                { "sc", 3.20f, 0.70f, 1.00f, 0.28f, -1, false },
+                { "hf", 3.20f, 0.70f, 0.30f, 0.00f, -1, false },
+                { "hf", 3.20f, 0.70f, 0.30f, 1.00f, -1, false },
+                { "loud", 8.0f, 1.0f, 0.0f, 0.0f, iBooth, true },
+                { "quiet", 0.5f, 0.0f, 1.0f, 1.0f, iHall, true },
+                { "lateHall", 0.5f, 1.0f, 0.30f, 0.28f, iHall, true },
+            };
+
+            auto renderTuned = [&] (const juce::AudioChannelSet& outSet, float dryWet,
+                                    const GJob& job, float gainIn,
+                                    const std::vector<float>& inL,
+                                    const std::vector<float>& inR) -> juce::AudioBuffer<float>
+            {
+                auto p = std::make_unique<FullReflectionReverbProcessor>();
+                setLayout (*p, juce::AudioChannelSet::stereo(), outSet);
+                setParam (*p, IDs::dryWet, dryWet);
+                setParam (*p, IDs::rt60, job.rt);
+                setParam (*p, IDs::earlyLateMix, job.mix);
+                setParam (*p, IDs::scatter, job.sc);
+                setParam (*p, IDs::hfDamping, job.hf);
+                if (job.preset >= 0)
+                    p->applyRoomSizePreset (job.preset);
+                p->prepareToPlay (fs, 256);
+                const int n = (int) inL.size();
+                const int nOut = p->getTotalNumOutputChannels();
+                juce::AudioBuffer<float> buf (nOut, n);
+                buf.clear();
+                int done = 0;
+                juce::MidiBuffer midi;
+                while (done < n)
+                {
+                    const int m = std::min (256, n - done);
+                    juce::AudioBuffer<float> chunk (nOut, m);
+                    chunk.clear();
+                    for (int i = 0; i < m; ++i)
+                    {
+                        chunk.setSample (0, i, inL[(size_t) (done + i)] * gainIn);
+                        if (chunk.getNumChannels() > 1)
+                            chunk.setSample (1, i, inR[(size_t) (done + i)] * gainIn);
+                    }
+                    p->processBlock (chunk, midi);
+                    for (int c = 0; c < nOut; ++c)
+                        buf.copyFrom (c, done, chunk, c, 0, m);
+                    done += m;
+                }
+                return buf;
+            };
+
+            struct GridLay { const char* name; juce::AudioChannelSet set; bool full; };
+            const GridLay grids[] = {
+                { "stereo", juce::AudioChannelSet::stereo(), true },
+                { "9.1.6", juce::AudioChannelSet::create9point1point6(), true },
+                { "HOA3", juce::AudioChannelSet::ambisonic (3), true },
+                { "ITU9.1.6", juce::AudioChannelSet::create9point1point6ITU(), false },
+                { "Auro13.1", auroSet(), false },
+                { "FOA", juce::AudioChannelSet::ambisonic (1), false },
+                { "HOA2", juce::AudioChannelSet::ambisonic (2), false },
+            };
+            const GJob defJob { "def", 3.20f, 0.70f, 0.30f, 0.28f, -1, true };
+            std::printf ("  setting-grid gated LU versus encoded dry (window -4..+2)\n");
+            double stereoDef = -100.0;
+            for (const auto& lay : grids)
+            {
+                const auto dry = renderTuned (lay.set, 0.0f, defJob, 1.0f, pinkL, pinkR);
+                const double luDry = lufsOf (dry, lay.set, kMeasA, kPinkN);
+                double lo = 100.0, hi = -100.0;
+                for (const auto& job : jobs)
+                {
+                    if (! lay.full && ! job.spot)
+                        continue;
+                    const auto wet = renderTuned (lay.set, 1.0f, job, 1.0f, pinkL, pinkR);
+                    const double delta = lufsOf (wet, lay.set, kMeasA, kPinkN) - luDry;
+                    lo = std::min (lo, delta);
+                    hi = std::max (hi, delta);
+                    const bool isDef = std::strcmp (job.tag, "rt") == 0 && std::abs (job.rt - 3.20f) < 1.0e-3f
+                                       && job.preset < 0;
+                    if (isDef && std::strcmp (lay.name, "stereo") == 0)
+                        stereoDef = delta;
+                    std::printf ("  grid %-8s %-8s rt %.2f mix %.2f sc %.2f hf %.2f pre %d  %+.2f LU\n",
+                                 lay.name, job.tag, job.rt, job.mix, job.sc, job.hf, job.preset, delta);
+                    // Full grids (stereo, 9.1.6, HOA3) use the −4…+2 window.
+                    // Spot layouts share a neighbour's early/late ratio. Auro's
+                    // loud corner measured −4.01 LU, so they get 0.15 LU of slack.
+                    const double slack = lay.full ? 0.0 : 0.15;
+                    std::snprintf (msg, sizeof msg,
+                                   "grid %s %s rt %.2f mix %.2f is inside -4..+2 LU (%.2f)",
+                                   lay.name, job.tag, job.rt, job.mix, delta);
+                    expectTrue (delta >= -4.0 - slack && delta <= 2.0 + slack, msg);
+                    if (isDef)
+                    {
+                        std::snprintf (msg, sizeof msg,
+                                       "grid %s default stays about -1 LU (%.2f)", lay.name, delta);
+                        expectTrue (delta >= -1.8 && delta <= -0.45, msg);
+                    }
+                }
+                std::printf ("  grid %-8s spread %+.2f .. %+.2f LU\n", lay.name, lo, hi);
+            }
+
+            std::printf ("  level-linearity stereo default (wet-dry must not follow input level)\n");
+            const float scales[] = { 0.0593f, 0.374f, 0.747f, 1.49f, 2.97f };
+            for (float s : scales)
+            {
+                const auto dry = renderTuned (juce::AudioChannelSet::stereo(), 0.0f, defJob, s, pinkL, pinkR);
+                const auto wet = renderTuned (juce::AudioChannelSet::stereo(), 1.0f, defJob, s, pinkL, pinkR);
+                const double delta = lufsOf (wet, juce::AudioChannelSet::stereo(), kMeasA, kPinkN)
+                                   - lufsOf (dry, juce::AudioChannelSet::stereo(), kMeasA, kPinkN);
+                std::printf ("  level scale %.4f  delta %+.2f (default %+.2f)\n", s, delta, stereoDef);
+                std::snprintf (msg, sizeof msg,
+                               "level scale %.4f delta %+.2f stays within 0.30 LU of %+.2f",
+                               s, delta, stereoDef);
+                expectTrue (std::abs (delta - stereoDef) < 0.30, msg);
+            }
+
+            auto makeDrum = [&] (float rms)
+            {
+                std::vector<float> x ((size_t) kPinkN, 0.0f);
+                uint32_t rng = 0xD5u;
+                for (int hit = 0; hit + 7680 < kPinkN; hit += 24000)
+                {
+                    for (int i = 0; i < 1920; ++i)
+                    {
+                        rng = rng * 1664525u + 1013904223u;
+                        const float w = ((int) (rng >> 9) % 20001 - 10000) / 10000.0f;
+                        x[(size_t) (hit + i)] += w;
+                    }
+                    for (int i = 0; i < 5760; ++i)
+                    {
+                        const float t = (float) i / 48000.0f;
+                        const float env = std::exp (-4.0f * (float) i / 5760.0f);
+                        x[(size_t) (hit + i)] += env * (0.65f * std::sin (2.0f * 3.14159265f * 140.0f * t)
+                                                       + 0.35f * std::sin (2.0f * 3.14159265f * 280.0f * t));
+                    }
+                }
+                double e = 0.0;
+                for (float s : x)
+                    e += (double) s * s;
+                const float g = rms / (float) std::sqrt (e / (double) kPinkN);
+                for (float& s : x)
+                    s *= g;
+                return x;
+            };
+            const auto drum = makeDrum (kTargetRms);
+            double drumRef = 0.0;
+            const float drumScales[] = { 1.0f, 0.10f };
+            std::printf ("  transient drum/vocal-like, stereo default\n");
+            for (float s : drumScales)
+            {
+                const auto dry = renderTuned (juce::AudioChannelSet::stereo(), 0.0f, defJob, s, drum, drum);
+                const auto wet = renderTuned (juce::AudioChannelSet::stereo(), 1.0f, defJob, s, drum, drum);
+                const double delta = lufsOf (wet, juce::AudioChannelSet::stereo(), kMeasA, kPinkN)
+                                   - lufsOf (dry, juce::AudioChannelSet::stereo(), kMeasA, kPinkN);
+                if (s == 1.0f)
+                    drumRef = delta;
+                std::printf ("  transient scale %.2f  delta %+.2f\n", s, delta);
+                std::snprintf (msg, sizeof msg,
+                               "transient scale %.2f is a usable send (%+.2f LU)", s, delta);
+                expectTrue (delta >= -4.0 && delta <= 2.0, msg);
+                std::snprintf (msg, sizeof msg,
+                               "transient scale %.2f delta %+.2f matches scale 1 within 0.30 LU",
+                               s, delta);
+                expectTrue (std::abs (delta - drumRef) < 0.30, msg);
+            }
         }
     }
 

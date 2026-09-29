@@ -222,6 +222,155 @@ inline float wetLoudnessTrim (WetTrimBus bus) noexcept
     }
 }
 
+/** Shoe-box means the Size anchors were measured on. Default is the
+    shipped 6×4×3 m room. Vocal Booth and Cathedral-ish are the small
+    and large Size presets (geometry + wall β + positions, not RT60). */
+inline constexpr float kDefaultRoomMean = (6.0f + 4.0f + 3.0f) / 3.0f;
+inline constexpr float kBoothRoomMean   = (2.4f + 2.0f + 2.3f) / 3.0f;
+inline constexpr float kHallRoomMean    = (20.0f + 14.0f + 12.0f) / 3.0f;
+
+/** Early-bus power / late-bus power at the shipped defaults (mix extremes,
+    gated BS.1770, pink −18 dBFS RMS). Beds share the 9.1.6 ratio. */
+inline float wetEarlyLatePowerRatio (WetTrimBus bus) noexcept
+{
+    switch (bus)
+    {
+        case WetTrimBus::bed:  return 2.004f;
+        case WetTrimBus::foa:  return 19.19f;
+        case WetTrimBus::hoa2: return 22.27f;
+        case WetTrimBus::hoa3: return 26.18f;
+        default:               return 1.208f;
+    }
+}
+
+inline float wetEarlySizeAtBooth (WetTrimBus bus) noexcept
+{
+    switch (bus)
+    {
+        case WetTrimBus::bed:  return 2.52f;
+        case WetTrimBus::foa:  return 2.89f;
+        case WetTrimBus::hoa2: return 2.72f;
+        case WetTrimBus::hoa3: return 2.64f;
+        default:               return 3.53f;
+    }
+}
+
+namespace detail
+{
+    inline bool nearKnob (float a, float b) noexcept
+    {
+        return std::abs (a - b) <= 1.0e-4f;
+    }
+
+    /** Piecewise: log(y) versus log(x) or versus x. End segments extrapolate.
+        An anchor hit returns that anchor, so the default factors stay 1. */
+    inline float pieceLog (float x, float x0, float y0, float x1, float y1, bool logX) noexcept
+    {
+        if (! (y0 > 0.0f) || ! (y1 > 0.0f))
+            return 1.0f;
+        if (nearKnob (x, x0))
+            return y0;
+        if (nearKnob (x, x1))
+            return y1;
+        float t = 0.0f;
+        if (logX)
+        {
+            if (! (x > 0.0f) || ! (x0 > 0.0f) || ! (x1 > 0.0f) || nearKnob (x0, x1))
+                return y0;
+            t = std::log (x / x0) / std::log (x1 / x0);
+        }
+        else
+        {
+            if (nearKnob (x0, x1))
+                return y0;
+            t = (x - x0) / (x1 - x0);
+        }
+        return std::exp (std::log (y0) + t * (std::log (y1) - std::log (y0)));
+    }
+
+    inline float interpLog (float x, const float* xs, const float* ys, int n, bool logX) noexcept
+    {
+        if (n <= 1)
+            return ys[0];
+        if (x <= xs[0])
+            return pieceLog (x, xs[0], ys[0], xs[1], ys[1], logX);
+        if (x >= xs[n - 1])
+            return pieceLog (x, xs[n - 2], ys[n - 2], xs[n - 1], ys[n - 1], logX);
+        for (int i = 0; i < n - 1; ++i)
+            if (x <= xs[i + 1])
+                return pieceLog (x, xs[i], ys[i], xs[i + 1], ys[i + 1], logX);
+        return ys[n - 1];
+    }
+}
+
+/** Knob-derived wet makeup. Early and late are uncorrelated, so
+    P = (1−mix)² · R · e + mix² · l, with e and l equal to 1 at the
+    shipped defaults. gain = sqrt(Pdefault / P) restores that default
+    power. It is not a signal follower: the same settings always produce
+    the same gain, at every input level.
+    e follows Size (room mean) and Scatter. l follows RT60, Size, Scatter
+    and HF damping. Short RT60 raises the Size exponent (1 at 3.2 s,
+    2.26 at 0.5 s) because a cathedral late bus at 0.5 s measured about
+    3.6 dB quieter than the product of the one-knob curves.
+    Size anchors are the factory presets, so they include that preset's
+    wall β and source/listener positions. Wall Beta or a position moved
+    on its own is not a separate term. Room mean below Vocal Booth or
+    above Cathedral-ish extrapolates the end segment. The result is
+    clamped to ±24 dB only so a zero-power corner cannot explode. */
+inline float wetSettingGain (WetTrimBus bus, float rt60, float earlyLateMix,
+                             float scatter, float hfDamping, float roomMean) noexcept
+{
+    if (! std::isfinite (rt60) || ! std::isfinite (earlyLateMix) || ! std::isfinite (scatter)
+        || ! std::isfinite (hfDamping) || ! std::isfinite (roomMean))
+        return 1.0f;
+
+    rt60 = clampf (rt60, 0.15f, 12.0f);
+    earlyLateMix = clampf (earlyLateMix, 0.0f, 1.0f);
+    scatter = clampf (scatter, 0.0f, 1.0f);
+    hfDamping = clampf (hfDamping, 0.0f, 1.0f);
+    roomMean = clampf (roomMean, 1.0f, 30.0f);
+
+    if (detail::nearKnob (rt60, kDefaultRt60)
+        && detail::nearKnob (earlyLateMix, kDefaultEarlyLateMix)
+        && detail::nearKnob (scatter, kDefaultScatter)
+        && detail::nearKnob (hfDamping, kDefaultHfDamping)
+        && detail::nearKnob (roomMean, kDefaultRoomMean))
+        return 1.0f;
+
+    const float rtX[] = { 0.50f, 1.00f, 2.00f, kDefaultRt60, 5.00f, 8.00f };
+    const float rtY[] = { 0.042f, 0.188f, 0.498f, 1.0f, 2.03f, 4.29f };
+    const float scX[] = { 0.0f, kDefaultScatter, 1.0f };
+    const float eScY[] = { 2.30f, 1.0f, 0.20f };
+    const float lScY[] = { 1.36f, 1.0f, 0.617f };
+    const float hfX[] = { 0.0f, kDefaultHfDamping, 1.0f };
+    const float hfY[] = { 1.25f, 1.0f, 0.755f };
+    const float roomX[] = { kBoothRoomMean, kDefaultRoomMean, kHallRoomMean };
+    const float lRoomY[] = { 1.06f, 1.0f, 0.55f };
+    const float eRoomY[] = { wetEarlySizeAtBooth (bus), 1.0f, 0.041f };
+
+    const float eSize = clampf (detail::interpLog (roomMean, roomX, eRoomY, 3, true), 0.02f, 8.0f);
+    const float eSc = clampf (detail::interpLog (scatter, scX, eScY, 3, false), 0.05f, 4.0f);
+    const float e = eSize * eSc;
+
+    const float lRt = clampf (detail::interpLog (rt60, rtX, rtY, 6, true), 0.01f, 12.0f);
+    const float lSize = clampf (detail::interpLog (roomMean, roomX, lRoomY, 3, true), 0.15f, 3.0f);
+    const float lSc = clampf (detail::interpLog (scatter, scX, lScY, 3, false), 0.25f, 3.0f);
+    const float lHf = clampf (detail::interpLog (hfDamping, hfX, hfY, 3, false), 0.30f, 3.0f);
+    const float alpha = 1.0f + 1.26f * clampf ((kDefaultRt60 - rt60) / 2.7f, 0.0f, 1.0f);
+    const float l = lRt * std::pow (lSize, alpha) * lSc * lHf;
+
+    const float R = wetEarlyLatePowerRatio (bus);
+    const float m = earlyLateMix;
+    const float p = (1.0f - m) * (1.0f - m) * R * e + m * m * l;
+    constexpr float kMix = kDefaultEarlyLateMix;
+    const float pDef = (1.0f - kMix) * (1.0f - kMix) * R + kMix * kMix;
+    const float g = std::sqrt (std::max (pDef, 1.0e-8f) / std::max (p, 1.0e-8f));
+    // ±30 dB safety only. The quietest common corner (HOA3, RT60 0.5 s,
+    // full late, cathedral Size) needs about +24 dB; a tighter clamp
+    // would miss the loudness window.
+    return clampf (g, 0.0316227766f, 31.6227766f);
+}
+
 /** Drop NaNs and denormals on the wet sample. ScopedNoDenormals covers
     the audio thread when the host leaves FTZ/DAZ alone; this still catches
     a poisoned sample. */

@@ -314,9 +314,11 @@ void FullReflectionReverbProcessor::prepareToPlay (double sampleRate, int sample
     dryWetSm_.reset (sampleRate, ramp);
     mixSm_.reset (sampleRate, ramp);
     gainSm_.reset (sampleRate, ramp);
+    settingSm_.reset (sampleRate, ramp);
     dryWetSm_.setCurrentAndTargetValue (readParam (IDs::dryWet));
     mixSm_.setCurrentAndTargetValue (readParam (IDs::earlyLateMix));
     gainSm_.setCurrentAndTargetValue (fr::dbToGain (readParam (IDs::outputGain)));
+    settingSm_.setCurrentAndTargetValue (wetSettingTarget());
     wetHp_.setSampleRate (sampleRate);
     for (auto& s : wetHpState_)
         s.reset();
@@ -763,6 +765,18 @@ fr::WetTrimBus FullReflectionReverbProcessor::wetTrimBus() const noexcept
     }
 }
 
+float FullReflectionReverbProcessor::wetSettingTarget() const noexcept
+{
+    const float room = (readParam (IDs::roomWidth) + readParam (IDs::roomDepth)
+                        + readParam (IDs::roomHeight)) / 3.0f;
+    return fr::wetSettingGain (wetTrimBus(),
+                               readParam (IDs::rt60),
+                               readParam (IDs::earlyLateMix),
+                               readParam (IDs::scatter),
+                               readParam (IDs::hfDamping),
+                               room);
+}
+
 void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& buffer,
                                                      int n, int nIn, int nOut)
 {
@@ -858,6 +872,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             const float dw = dryWetSm_.getNextValue();
             const float mix = mixSm_.getNextValue();
             const float g = gainSm_.getNextValue() * fr::dryWetConstantPower (dw);
+            const float sg = settingSm_.getNextValue();
 
             const float in0 = nIn > 0 ? buffer.getReadPointer (0)[done + i] : 0.0f;
             const float in1 = nIn > 1 ? buffer.getReadPointer (1)[done + i] : 0.0f;
@@ -875,7 +890,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
                 const int host = hostMap_[(size_t) spk];
                 const float er = fr::finiteOrZero (earlyN_[(size_t) spk][(size_t) i]);
                 const float late = fr::finiteOrZero (lateN_[(size_t) spk][(size_t) i]);
-                const float trim = (spk == lfeIndex_) ? 1.0f : wetTrim;
+                const float trim = (spk == lfeIndex_) ? 1.0f : wetTrim * sg;
                 // Meters follow the post-trim buses, still before Dry/Wet.
                 pEr = std::max (pEr, std::abs (er * kEarly * trim));
                 pLate = std::max (pLate, std::abs (late * trim));
@@ -883,9 +898,9 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
                     continue;
                 float wet = (1.0f - mix) * er * kEarly + mix * late;
                 wet = wetHp_.tick (wetHpState_[(size_t) spk], wet);
-                // LFE stays at the decode level. The makeup is for the listening bus.
-                if (spk != lfeIndex_)
-                    wet *= wetTrim;
+                // LFE trim is 1. Other channels take the K-weight trim and the
+                // knob-derived setting gain. Meters above use the same trim.
+                wet *= trim;
                 wet = fr::finiteOrZero (wet);
                 buffer.getWritePointer (host)[done + i] += wet * dw * g;
                 pOut = std::max (pOut, std::abs (buffer.getWritePointer (host)[done + i]));
@@ -925,6 +940,7 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
     dryWetSm_.setTargetValue (readParam (IDs::dryWet));
     mixSm_.setTargetValue (readParam (IDs::earlyLateMix));
     gainSm_.setTargetValue (fr::dbToGain (readParam (IDs::outputGain)));
+    settingSm_.setTargetValue (wetSettingTarget());
 
     if (nOut > 2)
     {
@@ -973,20 +989,22 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
             const float dw = dryWetSm_.getNextValue();
             const float mix = mixSm_.getNextValue();
             const float g = gainSm_.getNextValue() * fr::dryWetConstantPower (dw);
+            const float sg = settingSm_.getNextValue();
+            const float wetScale = wetTrim * sg;
             const float erL = fr::finiteOrZero (earlyL_[(size_t) i]);
             const float erR = fr::finiteOrZero (earlyR_[(size_t) i]);
             const float ltL = fr::finiteOrZero (lateL_[(size_t) i]);
             const float ltR = fr::finiteOrZero (lateR_[(size_t) i]);
             const float sumL = (1.0f - mix) * erL * kEarly + mix * ltL;
             const float sumR = (1.0f - mix) * erR * kEarly + mix * ltR;
-            const float wetL = fr::finiteOrZero (wetHp_.tick (wetHpState_[0], sumL) * wetTrim);
-            const float wetR = fr::finiteOrZero (wetHp_.tick (wetHpState_[1], sumR) * wetTrim);
+            const float wetL = fr::finiteOrZero (wetHp_.tick (wetHpState_[0], sumL) * wetScale);
+            const float wetR = fr::finiteOrZero (wetHp_.tick (wetHpState_[1], sumR) * wetScale);
             outL[done + i] = (inL[done + i] * (1.0f - dw) + wetL * dw) * g;
             outR[done + i] = (inR[done + i] * (1.0f - dw) + wetR * dw) * g;
             pIn = std::max (pIn, std::max (std::abs (inL[done + i]), std::abs (inR[done + i])));
-            pEr = std::max (pEr, std::max (std::abs (erL * kEarly * wetTrim),
-                                           std::abs (erR * kEarly * wetTrim)));
-            pLate = std::max (pLate, std::max (std::abs (ltL * wetTrim), std::abs (ltR * wetTrim)));
+            pEr = std::max (pEr, std::max (std::abs (erL * kEarly * wetScale),
+                                           std::abs (erR * kEarly * wetScale)));
+            pLate = std::max (pLate, std::max (std::abs (ltL * wetScale), std::abs (ltR * wetScale)));
             pOut = std::max (pOut, std::max (std::abs (outL[done + i]), std::abs (outR[done + i])));
         }
         pushPeaks (pIn, pOut, pEr, pLate);

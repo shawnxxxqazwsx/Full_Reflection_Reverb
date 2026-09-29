@@ -68,6 +68,7 @@ private:
     float dryAtHost (int host, int nIn, float in0, float in1, float passthrough) const noexcept;
     void pushPeaks (float inP, float outP, float erP, float lateP) noexcept;
     fr::WetTrimBus wetTrimBus() const noexcept;
+    float wetSettingTarget() const noexcept;
 
 public:
     float peakIn() const noexcept   { return peakIn_.load (std::memory_order_relaxed); }
@@ -90,6 +91,8 @@ private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> dryWetSm_;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mixSm_;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> gainSm_;
+    /** Knob-derived wet loudness compensation. 30 ms, same as output gain. */
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> settingSm_;
 
     std::array<float, 4096> inScratch_ {};
     std::array<float, 4096> earlyL_ {};

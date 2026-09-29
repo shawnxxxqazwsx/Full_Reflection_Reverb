@@ -47,7 +47,7 @@ No version bump. Parameter IDs and ranges are unchanged. The one default change 
 
   `FrrDspBatch1` requires 100% wet in [−3, +0.15] LU and the 38% mix in [−3, +1.5] LU, both versus encoded dry. At −18 dBFS RMS on the default room, wet, 38% mix and a 50 ms burst all peak under 0 dBFS (loudest wet −2.36 dBFS on HOA3, loudest 38% mix −4.06 dBFS on HOA3, loudest burst −3.51 dBFS on HOA3). LFE/L power is −32.18 dB (9.1.6) and −32.93 dB (Auro), about 21 dB below a trimmed full-range channel. C2 did not cause the old deficit: the cross-line term was applied after the output read, and lengthening T60 raised steady-state energy by about 2.5 dB.
 
-  **Peaks, 100% wet, no limiter.** Pink, 3 s. The earlier “small room” was the default **6×4×3 m** (`rw = −1`), not a booth. A real **2×2×2 m** room is in the matrix now, plus output **+12 dB** and an early-only mix (Early/Late = 0), each at −18 and −8 dBFS RMS. On 6×4×3 m at output 0 dB the loudest peak is still **+9.20 dBFS** (stereo, RT60 8 s, −8 dBFS), and every −18 dBFS row on that room stays under 0 dBFS (loudest −0.80 dBFS). The gain-0 matrix including 2×2×2 m peaks at **+13.59 dBFS** (HOA3, RT60 8 s, −8 dBFS; test ceiling +16 dBFS). Output +12 dB on 2×2×2 m peaks at **+25.59 dBFS** (HOA3, RT60 8 s, −8 dBFS). Early-only on that room peaks at **+23.55 dBFS** (HOA3, −8 dBFS). Overall test ceiling **+28 dBFS**, regression headroom, not a clip point.
+  **Peaks, 100% wet. The plug-in does not limit and does not soft-clip.** Pink, 3 s. Users have to gain-stage: the combined corner below exceeds 0 dBFS on every layout. The cell table further down is the measurement from before setting compensation (gain-0 worst +13.59 dBFS, output +12 worst +25.59 dBFS, early-only worst +23.55 dBFS). Current figures are in the setting-compensation note. Regression ceilings stay +16 dBFS (gain-0 matrix) and +28 dBFS (the separate output-+12 and early-only sweeps). They are headroom checks, not a product limit, and they do not include the combined corner.
 
   W-only Ambisonic loudness versus encoded-dry W: FOA −0.60 LU, HOA2 −0.29 LU, HOA3 −0.14 LU. Stereo at 44.1 kHz is −1.05 LU with 500 Hz–1 kHz T30 **3.184 s**; at 96 kHz it is −1.42 LU and **3.193 s**. K-weighting coefficients are computed per sample rate from BS.1770 and checked against the 48 kHz table.
 
@@ -97,6 +97,47 @@ No version bump. Parameter IDs and ranges are unchanged. The one default change 
   | HOA3 | 3.20 s | large | −13.86 | −3.86 |
   | HOA3 | 8.00 s | 6×4×3 | −1.60 | +8.40 |
   | HOA3 | 8.00 s | large | −10.96 | −0.97 |
+
+- **No limiter.** Output is not limited or soft-clipped. The worst case in the peak matrix is one corner, not the separate sweeps above: input **−8 dBFS RMS**, a true **2×2×2 m** room (positions clamped, wall β left at 0.98), **RT60 8 s**, Early/Late **0** (full early), Output **+12 dB**, 100% wet, pink, 3 s. `FrrDspBatch1` requires each layout within 1 dB of:
+
+  | Layout | Peak |
+  | --- | ---: |
+  | Stereo | +18.54 dBFS |
+  | 9.1.6 | +14.66 dBFS |
+  | ITU 9.1.6 | +16.30 dBFS |
+  | Auro 13.1 | +14.24 dBFS |
+  | FOA | +20.34 dBFS |
+  | HOA2 | +20.82 dBFS |
+  | HOA3 | **+20.99 dBFS** |
+
+  After setting compensation the gain-0 matrix (output 0 dB) peaks at **+9.25 dBFS** (HOA3, RT60 0.30 s, large room, −8 dBFS RMS; ceiling +16). The separate output-+12 sweep peaks at **+20.87 dBFS** (HOA3, RT60 3.20 s, 2×2×2, −8). The separate early-only sweep peaks at **+9.18 dBFS** (HOA3, large, −8). Every −18 dBFS row on 6×4×3 m stays under 0 dBFS (loudest **−1.56 dBFS**). Gain-stage the send. A 0 dBFS bus will clip the combined corner.
+
+- **Setting loudness compensation.** `wetSettingGain` is computed from RT60, Early/Late, Scatter, HF damping and room mean. It is not a signal follower, so it does not pump and the wet/dry ratio does not depend on input level. Early and late are uncorrelated: \(P=(1-m)^2 R e+m^2 l\), \(g=\sqrt{P_\mathrm{def}/P}\), with \(e\) and \(l\) equal to 1 at the shipped defaults, so \(g=1\) there and the K-weight trim is unchanged (defaults stay −1.00 / −0.82 / −0.73 / −1.41 / −1.00 / −1.00 / −1.00 LU). \(R\) is per bus (stereo 1.208, 9.1.6 and ITU 2.004, FOA 19.19, HOA2 22.27, HOA3 26.18; Auro shares the 9.1.6 ratio). \(e\) follows Size and Scatter. \(l\) follows RT60, Size, Scatter and HF damping. Short RT60 raises the Size exponent (1 at 3.2 s, 2.26 at 0.5 s). Size anchors are Vocal Booth, the default room and Cathedral-ish, so they include that preset’s wall β and positions. Wall Beta or a position moved alone is not a separate term. The gain is a 30 ms linear smoother (snapped in `prepareToPlay`), applied with the wet trim, not on LFE, and the ER/LATE meters use it. A ±30 dB clamp is only a divide-by-zero safety; the grid below does not hit it. While the gain tracks a knob in about 30 ms, the tank still settles over the decay.
+
+  The wet path is linear. Stereo defaults, gated BS.1770, 3–6 s: pink from about **−40 LUFS to −6 LUFS** (scales 0.0593, 0.374, 0.747, 1.49, 2.97 versus −18 dBFS RMS, plus the −18 dBFS RMS pink itself) all read **−1.00 LU** versus encoded dry. A drum/vocal-like transient (40 ms noise plus 120 ms harmonic decay, one hit each 0.5 s) reads **−0.30 LU** at full level and at −20 dB.
+
+  Spread versus encoded dry, gated BS.1770. **Before** is the uncompensated bus (modulation 0, 2–4 s of a 4 s render; the default row there is a few tenths off the 3–6 s figure). **After** is the product (modulation 30%, 3–6 s of 6 s). Loud = RT60 8 s, full late, Scatter 0, HF 0, Vocal Booth. Quiet = RT60 0.5 s, full early, Scatter 1, HF 1, Cathedral-ish.
+
+  | Point | Stereo before | Stereo after | 9.1.6 before | 9.1.6 after | HOA3 before | HOA3 after |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | RT60 0.5 s | −7.48 | −1.03 | −5.89 | −0.76 | −1.68 | −0.99 |
+  | RT60 1 s | −5.60 | −1.00 | −4.55 | −0.73 | −1.55 | −1.00 |
+  | RT60 2 s | −3.00 | −0.96 | −2.68 | −0.81 | −1.30 | −1.00 |
+  | RT60 3.2 s | −0.75 | −1.00 | −0.70 | −0.82 | −0.90 | −1.00 |
+  | RT60 5 s | +1.95 | −1.14 | +1.71 | −0.90 | −0.18 | −1.04 |
+  | RT60 8 s | +4.99 | −1.06 | +4.53 | −0.89 | +1.05 | −1.07 |
+  | Size booth | +1.08 | −1.17 | +0.87 | −0.94 | +2.86 | −1.02 |
+  | Size cathedral | −4.35 | −1.13 | −4.15 | −0.43 | −9.80 | −1.08 |
+  | Full early | +2.32 | −0.97 | +4.05 | −0.82 | +8.74 | −1.00 |
+  | Full late | +1.50 | −1.01 | +1.03 | −0.82 | −5.44 | −1.06 |
+  | Scatter 0 | +1.07 | −1.01 | +1.38 | −0.80 | +2.47 | −0.92 |
+  | Scatter 1 | −3.31 | −0.91 | −3.73 | −0.87 | −6.99 | −1.45 |
+  | HF 0 | +0.10 | −1.10 | 0.00 | −0.85 | −0.71 | −1.02 |
+  | HF 1 | −1.76 | −0.91 | −1.54 | −0.81 | −1.08 | −0.99 |
+  | Loud corner | +8.53 | −3.38 | +7.51 | −3.26 | +1.41 | −3.46 |
+  | Quiet corner | −16.14 | +1.57 | −17.06 | −1.02 | −12.31 | −1.16 |
+
+  Spot-check spreads after compensation: ITU **−3.21…+0.38 LU**, Auro **−4.01…−0.21 LU** (Auro shares the 9.1.6 ratio; the loud corner is 0.01 LU past −4), FOA **−3.52…−1.00 LU**, HOA2 **−3.49…−1.00 LU**. `FrrDspBatch1` requires stereo, 9.1.6 and HOA3 inside **−4…+2 LU**, and the spot layouts inside that window with 0.15 LU of slack. Defaults stay inside the existing −3…+0.15 LU check.
 
 ## 1.2.11 — Knobs console polish (UI only)
 
