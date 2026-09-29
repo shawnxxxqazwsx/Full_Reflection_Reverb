@@ -93,6 +93,27 @@ private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> gainSm_;
     /** Knob-derived wet loudness compensation. 30 ms, same as output gain. */
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> settingSm_;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> bypassSm_;
+    float kEarlySm_ = 0.532f;
+    float injSm_ = 0.16f;
+    float audioSmooth_ = 1.0f;
+
+    struct ErPredelay
+    {
+        void prepare (double sr) noexcept;
+        void reset() noexcept;
+        void process (float** ch, int nCh, int n, float delaySec) noexcept;
+        std::vector<float> buf;
+        int mask = 0;
+        int write = 0;
+        double sr = 48000.0;
+        float fromS = 0.0f;
+        float toS = 0.0f;
+        int fadeLeft = 0;
+        int fadeLen = 1;
+        bool primed = false;
+    };
+    ErPredelay erPredelay_;
 
     std::array<float, 4096> inScratch_ {};
     std::array<float, 4096> earlyL_ {};

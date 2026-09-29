@@ -24,7 +24,7 @@ inline constexpr float kScaleMax   = 1.62f;
 inline constexpr float kHorseshoeOpenScale = 1.22f;
 inline constexpr int   kMaxWalls      = 20;
 inline constexpr int   kMaxPlanImages = 1024;  // keep-best pool after Valid+Visible
-inline constexpr int   kMaxFrontier   = 4096;  // DFS visit cap; energy-prune when full
+inline constexpr int   kMaxFrontier   = 4096;  // visit cap; BFS energy-prunes, DFS kept for comparison
 inline constexpr int   kMaxIsmOrder   = 5;
 inline constexpr float kBoundTol      = 2.0e-3f; // Valid: reflection may sit on the edge
 
@@ -39,13 +39,17 @@ struct Wall
 {
     Vec2 a {}, b {};
     int  face = 0; // 0 Left, 1 Right, 2 Front, 3 Back (matches WallFace)
+    // A second wall with the same outward cardinal (L-notch, vineyard step)
+    // does not reuse that face's β. It takes the global β instead.
+    bool sharedBeta = false;
 };
 
 struct PlanImage
 {
     float x = 0.f, y = 0.f;
     int   order = 0;
-    int   hits[4] {}; // L R F B
+    int   hits[4] {}; // L R F B — unique cardinal walls only
+    int   hitsShared = 0; // duplicate cardinals, global β
     float score = 0.f; // 1/r · β^hits proxy for frontier prune
 };
 
@@ -406,6 +410,62 @@ inline int buildPlanWalls (PlanShape shape, float Lx, float Ly,
         const Vec2 b = pts[closed ? ((i + 1) % n) : (i + 1)];
         addWall (walls, w, maxWalls, a, b);
     }
+    int best[4] = { -1, -1, -1, -1 };
+    float bestLen[4] = {};
+    for (int i = 0; i < w; ++i)
+    {
+        const float ex = walls[i].b.x - walls[i].a.x;
+        const float ey = walls[i].b.y - walls[i].a.y;
+        const float len = std::sqrt (ex * ex + ey * ey);
+        const int f = walls[i].face;
+        if (f < 0 || f > 3)
+            continue;
+        if (best[f] < 0 || len > bestLen[f])
+        {
+            best[f] = i;
+            bestLen[f] = len;
+        }
+    }
+    // Only an offset, parallel copy of the longest wall of that cardinal
+    // uses the global β. That is the L inner step, which faceFromOutward
+    // bins onto the same face as the outer wall. Fan and ellipse segments
+    // are not parallel, so they keep the face trim.
+    for (int i = 0; i < w; ++i)
+        walls[i].sharedBeta = false;
+    for (int f = 0; f < 4; ++f)
+    {
+        const int b = best[f];
+        if (b < 0)
+            continue;
+        const float bx = walls[b].b.x - walls[b].a.x;
+        const float by = walls[b].b.y - walls[b].a.y;
+        const float bl = std::sqrt (bx * bx + by * by);
+        if (bl < 1.0e-6f)
+            continue;
+        const float ux = bx / bl;
+        const float uy = by / bl;
+        for (int i = 0; i < w; ++i)
+        {
+            if (i == b || walls[i].face != f)
+                continue;
+            const float ex = walls[i].b.x - walls[i].a.x;
+            const float ey = walls[i].b.y - walls[i].a.y;
+            const float el = std::sqrt (ex * ex + ey * ey);
+            if (el < 1.0e-6f)
+                continue;
+            const float dot = std::abs ((ex * ux + ey * uy) / el);
+            const float mx = 0.5f * (walls[i].a.x + walls[i].b.x);
+            const float my = 0.5f * (walls[i].a.y + walls[i].b.y);
+            const float vx = mx - walls[b].a.x;
+            const float vy = my - walls[b].a.y;
+            const float dist = std::abs (vx * uy - vy * ux);
+            // Fan side-walls sit ~8 cm off the longest segment's line.
+            // The L inner step is more than a metre off. 0.25 m keeps the
+            // fan on the face trim and the inner corner on the global β.
+            if (dot > 0.985f && dist > 0.25f)
+                walls[i].sharedBeta = true;
+        }
+    }
     return w;
 }
 
@@ -603,7 +663,9 @@ struct CollectCtx
     Vec2 images[kMaxIsmOrder + 1] {};
     int  seq[kMaxIsmOrder] {};
     int  hits[4] {};
+    int  hitsShared = 0;
     int  frontier = 0;
+    int  frontierCap = kMaxFrontier;
     int  droppedInvalid = 0;
     int  droppedOccluded = 0;
 };
@@ -692,7 +754,7 @@ inline float imageScore (const CollectCtx& ctx, int depth) noexcept
     const float dx = ctx.images[depth].x - ctx.lis.x;
     const float dy = ctx.images[depth].y - ctx.lis.y;
     const float r = std::sqrt (dx * dx + dy * dy);
-    const int h = ctx.hits[0] + ctx.hits[1] + ctx.hits[2] + ctx.hits[3];
+    const int h = ctx.hits[0] + ctx.hits[1] + ctx.hits[2] + ctx.hits[3] + ctx.hitsShared;
     return std::pow (0.98f, (float) h) / std::max (0.05f, r);
 }
 
@@ -706,6 +768,7 @@ inline void keepImage (CollectCtx& ctx, int depth) noexcept
     im.hits[1] = ctx.hits[1];
     im.hits[2] = ctx.hits[2];
     im.hits[3] = ctx.hits[3];
+    im.hitsShared = ctx.hitsShared;
     im.score = imageScore (ctx, depth);
     if (ctx.count < ctx.maxOut)
     {
@@ -722,7 +785,7 @@ inline void keepImage (CollectCtx& ctx, int depth) noexcept
 
 inline void collectDfs (CollectCtx& ctx, int depth, int lastWall) noexcept
 {
-    if (ctx.frontier >= kMaxFrontier)
+    if (ctx.frontier >= ctx.frontierCap)
         return;
     ++ctx.frontier;
 
@@ -741,7 +804,7 @@ inline void collectDfs (CollectCtx& ctx, int depth, int lastWall) noexcept
             keepImage (ctx, depth);
     }
 
-    if (depth >= ctx.maxOrder || ctx.frontier >= kMaxFrontier)
+    if (depth >= ctx.maxOrder || ctx.frontier >= ctx.frontierCap)
         return;
 
     for (int w = 0; w < ctx.nWalls; ++w)
@@ -751,9 +814,16 @@ inline void collectDfs (CollectCtx& ctx, int depth, int lastWall) noexcept
         ctx.images[depth + 1] = reflectPoint (ctx.images[depth],
                                               ctx.walls[w].a, ctx.walls[w].b);
         ctx.seq[depth] = w;
-        ctx.hits[ctx.walls[w].face] += 1;
+        const bool shared = ctx.walls[w].sharedBeta;
+        if (shared)
+            ctx.hitsShared += 1;
+        else
+            ctx.hits[ctx.walls[w].face] += 1;
         collectDfs (ctx, depth + 1, w);
-        ctx.hits[ctx.walls[w].face] -= 1;
+        if (shared)
+            ctx.hitsShared -= 1;
+        else
+            ctx.hits[ctx.walls[w].face] -= 1;
     }
 }
 
@@ -782,13 +852,113 @@ inline int compactPlanImages (PlanImage* imgs, int n) noexcept
     return w;
 }
 
+/** Breadth-first Valid+Visible. Same gates as collectDfs. A truncated DFS
+    drops later siblings; BFS keeps every image the DFS path kept when the
+    BFS budget is at least as large, and prunes only inaudible branches. */
+inline void collectBfs (CollectCtx& ctx) noexcept
+{
+    struct Node
+    {
+        float x = 0.f, y = 0.f, score = 0.f;
+        int parent = -1;
+        int lastWall = -1;
+        int depth = 0;
+        int hits[4] {};
+        int hitsShared = 0;
+    };
+    // Heap, not the audio thread. A 4096-node table is too large for the stack.
+    static Node* nodes = nullptr;
+    if (nodes == nullptr)
+        nodes = new Node[kMaxFrontier];
+    nodes[0].x = ctx.images[0].x;
+    nodes[0].y = ctx.images[0].y;
+    nodes[0].score = 1.0f;
+    int qt = 1;
+    int qh = 0;
+    float best = 1.0f;
+    while (qh < qt && ctx.frontier < ctx.frontierCap)
+    {
+        const int ni = qh++;
+        const Node node = nodes[ni];
+        ++ctx.frontier;
+
+        int chain[kMaxIsmOrder + 1];
+        int nChain = 0;
+        for (int p = ni; p >= 0 && nChain <= kMaxIsmOrder; p = nodes[p].parent)
+            chain[nChain++] = p;
+        for (int k = 0; k < nChain; ++k)
+        {
+            const Node& src = nodes[chain[nChain - 1 - k]];
+            ctx.images[k] = { src.x, src.y };
+            if (k > 0)
+                ctx.seq[k - 1] = src.lastWall;
+        }
+        for (int h = 0; h < 4; ++h)
+            ctx.hits[h] = node.hits[h];
+        ctx.hitsShared = node.hitsShared;
+
+        const int depth = node.depth;
+        if (depth == 0)
+        {
+            keepImage (ctx, depth);
+        }
+        else
+        {
+            Vec2 hits[kMaxIsmOrder + 2] {};
+            if (! validReflection (ctx, depth, hits))
+                ++ctx.droppedInvalid;
+            else if (! visibleSegments (ctx, hits, depth + 2))
+                ++ctx.droppedOccluded;
+            else
+            {
+                keepImage (ctx, depth);
+                if (node.score > best)
+                    best = node.score;
+            }
+        }
+
+        if (depth >= ctx.maxOrder || ctx.frontier >= ctx.frontierCap)
+            continue;
+        if (depth > 0 && node.score < 1.0e-4f && node.score < 0.02f * best)
+            continue;
+
+        for (int w = 0; w < ctx.nWalls; ++w)
+        {
+            if (w == node.lastWall || qt >= kMaxFrontier)
+                continue;
+            Node child;
+            const Vec2 img = reflectPoint ({ node.x, node.y }, ctx.walls[w].a, ctx.walls[w].b);
+            child.x = img.x;
+            child.y = img.y;
+            child.parent = ni;
+            child.lastWall = w;
+            child.depth = depth + 1;
+            for (int h = 0; h < 4; ++h)
+                child.hits[h] = node.hits[h];
+            child.hitsShared = node.hitsShared;
+            if (ctx.walls[w].sharedBeta)
+                child.hitsShared += 1;
+            else if (ctx.walls[w].face >= 0 && ctx.walls[w].face < 4)
+                child.hits[ctx.walls[w].face] += 1;
+            const float dx = child.x - ctx.lis.x;
+            const float dy = child.y - ctx.lis.y;
+            const float r = std::sqrt (dx * dx + dy * dy);
+            const int nh = child.hits[0] + child.hits[1] + child.hits[2] + child.hits[3] + child.hitsShared;
+            child.score = std::pow (0.98f, (float) nh) / std::max (0.05f, r);
+            nodes[qt++] = child;
+        }
+    }
+}
+
 /** 2D piecewise-linear images, including the order-0 source. Returns 0 if
     unusable (src/lis outside). Polygon mode always runs Valid+Visible;
-    invalid/occluded images are dropped — never a shoe-box retopology. */
-inline int collectPlanImages (PlanShape shape, float Lx, float Ly,
-                              float srcX, float srcY, float lisX, float lisY,
-                              int maxOrder, PlanImage* out, int maxOut,
-                              CollectStats* stats = nullptr) noexcept
+    invalid/occluded images are dropped — never a shoe-box retopology.
+    Product path is BFS. `dfs == true` keeps the old truncated walk for tests. */
+inline int collectPlanImagesWalk (PlanShape shape, float Lx, float Ly,
+                                  float srcX, float srcY, float lisX, float lisY,
+                                  int maxOrder, PlanImage* out, int maxOut,
+                                  bool dfs, int frontierCap,
+                                  CollectStats* stats = nullptr) noexcept
 {
     if (stats != nullptr)
         *stats = {};
@@ -813,7 +983,11 @@ inline int collectPlanImages (PlanShape shape, float Lx, float Ly,
     ctx.out = out;
     ctx.maxOut = maxOut < kMaxPlanImages ? maxOut : kMaxPlanImages;
     ctx.images[0] = { srcX, srcY };
-    collectDfs (ctx, 0, -1);
+    ctx.frontierCap = frontierCap < 1 ? 1 : (frontierCap > kMaxFrontier ? kMaxFrontier : frontierCap);
+    if (dfs)
+        collectDfs (ctx, 0, -1);
+    else
+        collectBfs (ctx);
     const int kept = compactPlanImages (out, ctx.count);
     if (stats != nullptr)
     {
@@ -823,6 +997,33 @@ inline int collectPlanImages (PlanShape shape, float Lx, float Ly,
         stats->frontier = ctx.frontier;
     }
     return kept;
+}
+
+inline int collectPlanImages (PlanShape shape, float Lx, float Ly,
+                              float srcX, float srcY, float lisX, float lisY,
+                              int maxOrder, PlanImage* out, int maxOut,
+                              CollectStats* stats = nullptr) noexcept
+{
+    return collectPlanImagesWalk (shape, Lx, Ly, srcX, srcY, lisX, lisY,
+                                  maxOrder, out, maxOut, false, kMaxFrontier, stats);
+}
+
+inline int collectPlanImagesDfs (PlanShape shape, float Lx, float Ly,
+                                 float srcX, float srcY, float lisX, float lisY,
+                                 int maxOrder, PlanImage* out, int maxOut,
+                                 int frontierCap, CollectStats* stats = nullptr) noexcept
+{
+    return collectPlanImagesWalk (shape, Lx, Ly, srcX, srcY, lisX, lisY,
+                                  maxOrder, out, maxOut, true, frontierCap, stats);
+}
+
+inline int collectPlanImagesBfs (PlanShape shape, float Lx, float Ly,
+                                 float srcX, float srcY, float lisX, float lisY,
+                                 int maxOrder, PlanImage* out, int maxOut,
+                                 int frontierCap, CollectStats* stats = nullptr) noexcept
+{
+    return collectPlanImagesWalk (shape, Lx, Ly, srcX, srcY, lisX, lisY,
+                                  maxOrder, out, maxOut, false, frontierCap, stats);
 }
 
 inline bool usesPolygonalIsm (PlanShape shape) noexcept

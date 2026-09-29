@@ -169,6 +169,27 @@ if(FULLREFLECTION_BUILD_PLUGIN)
                 juce::juce_dsp
                 juce::juce_recommended_config_flags)
         add_test(NAME FrrDspBatch1 COMMAND FrrDspBatch1)
+
+        juce_add_console_app(FrrDspBatch2 PRODUCT_NAME "FrrDspBatch2")
+        target_sources(FrrDspBatch2 PRIVATE
+            Tests/DspBatch2.cpp
+            Source/PluginProcessor.cpp
+            ${FR_DSP_SOURCES})
+        target_include_directories(FrrDspBatch2 PRIVATE Source)
+        target_compile_definitions(FrrDspBatch2
+            PRIVATE
+                JUCE_WEB_BROWSER=0
+                JUCE_USE_CURL=0
+                JUCE_MODAL_LOOPS_PERMITTED=1
+                FRR_DSP_BATCH1_TEST=1
+                FRR_LISTENING_DEBUG_UI=1
+                FRR_DEV_DEBUG_UI=0)
+        target_link_libraries(FrrDspBatch2
+            PRIVATE
+                juce::juce_audio_utils
+                juce::juce_dsp
+                juce::juce_recommended_config_flags)
+        add_test(NAME FrrDspBatch2 COMMAND FrrDspBatch2)
     endif()
 
     # Headless editor → PNG (docs/ui screenshots). Run under Xvfb on Linux.

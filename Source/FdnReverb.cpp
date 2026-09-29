@@ -163,9 +163,12 @@ void FdnReverb::prepare (double sampleRate)
         outR_[(size_t) i] = kMidW - kSideW * sUnit[i];
     }
 
-    // Mono inject is not the all-ones Walsh mode (that mode comes back as a
-    // sticky Mid image). The extra pattern is zero-mean and orthogonal to
-    // the output Side vector so L and R stay level-matched. Σ b² = 16.
+    // The diff pattern is zero-mean and orthogonal to the output Side
+    // vector so L and R stay level-matched. A common term stays in the
+    // inject: it is the musical Mid image (L/R correlation). Dropping it
+    // makes the tank side-only. The all-ones loop is stopped by the 8 Hz
+    // blocker in absorb(), not by orthogonalising the decode (that would
+    // silence Mid). The 25 Hz wet high-pass stays a safety net. Σ b² = 16.
     float u[kLines];
     float uMean = 0.0f;
     for (int i = 0; i < kLines; ++i)
@@ -190,6 +193,8 @@ void FdnReverb::prepare (double sampleRate)
     for (int i = 0; i < kLines; ++i)
         u[i] *= uInv;
 
+    // Same mix as before the loop blocker (diff 0.46). The blocker, not a
+    // smaller common term, is what removes the DC eigenmode.
     constexpr float kInDiff = 0.46f;
     const float kInCommon = std::sqrt (std::max (0.0f, 1.0f - kInDiff * kInDiff));
     float mixE = 0.0f;
@@ -260,7 +265,11 @@ void FdnReverb::applyDelayLengths() noexcept
             write_[i] %= allocated_[i];
     updateDelayTargets();
     for (int i = 0; i < kLines; ++i)
+    {
         delayNow_[i] = delayTarget_[i];
+        delayFadeFrom_[i] = delayTarget_[i];
+    }
+    delayFadeLeft_ = 0;
 }
 
 void FdnReverb::reset() noexcept
@@ -276,9 +285,16 @@ void FdnReverb::reset() noexcept
         thiranY_[(size_t) i] = 0.0f;
         apW_[(size_t) i] = 0;
         apBuf_[(size_t) i].fill (0.0f);
+        dcX_[(size_t) i] = 0.0f;
+        dcY_[(size_t) i] = 0.0f;
     }
     modDepthSm_ = 0.0f;
     modDepthNow_ = 0.0f;
+    heardAudio_ = false;
+    predPrimed_ = false;
+    predFadeLeft_ = 0;
+    delayFadeLeft_ = 0;
+    widthSm_ = cfg_.lateWidth;
     std::fill (predelay_.begin(), predelay_.end(), 0.0f);
     for (int c = 0; c < 16; ++c)
         std::fill (hoaPred_[(size_t) c].begin(), hoaPred_[(size_t) c].end(), 0.0f);
@@ -305,10 +321,9 @@ void FdnReverb::setConfig (const FdnConfig& cfg) noexcept
     // into delayNow_ in whole samples. The buffer is 2.40×1.85, so a hall
     // already on the room-scale ceiling still opens lines 6–15. Lines 0–5
     // stay within 10% of the handoff. Not a fractional Lagrange read.
-    // A hard jump can tick once.
-    updateDelayTargets();
-    for (int i = 0; i < kLines; ++i)
-        delayNow_[i] = delayTarget_[i];
+    // The audible read crossfades between the old and new integer lengths
+    // (~20 ms, equal power). tunedDelaySamples reports the new length.
+    noteDelayRetune();
     updateModOscillators();
     updateGains();
 }
@@ -361,12 +376,10 @@ void FdnReverb::consumeQueuedUpdate() noexcept
                 write_[i] %= allocated_[i];
         }
     }
-    updateDelayTargets();
     if (q.retune)
-    {
-        for (int i = 0; i < kLines; ++i)
-            delayNow_[i] = delayTarget_[i];
-    }
+        noteDelayRetune();
+    else
+        updateDelayTargets();
     updateModOscillators();
     updateGains();
     appliedQueueGen_ = g;
@@ -387,6 +400,108 @@ void FdnReverb::updateDelayTargets() noexcept
     }
 }
 
+void FdnReverb::noteDelayRetune() noexcept
+{
+    std::array<float, kLines> prevTarget = delayNow_;
+    const int prevLeft = delayFadeLeft_;
+    const int prevLen = std::max (1, delayFadeLen_);
+    updateDelayTargets();
+    bool changed = false;
+    for (int i = 0; i < kLines; ++i)
+        if (std::abs (prevTarget[(size_t) i] - delayTarget_[i]) > 0.5f)
+            changed = true;
+    if (! heardAudio_ || ! changed)
+    {
+        for (int i = 0; i < kLines; ++i)
+        {
+            delayNow_[i] = delayTarget_[i];
+            delayFadeFrom_[i] = delayTarget_[i];
+        }
+        delayFadeLeft_ = 0;
+        return;
+    }
+    const float fs = std::max (1.0f, cfg_.sampleRate);
+    delayFadeLen_ = std::max (1, (int) std::lround (0.020f * fs));
+    if (prevLeft > 0)
+    {
+        const float t = 1.0f - (float) prevLeft / (float) prevLen;
+        const float w1 = std::sin (t * 1.5707963f);
+        const float w = w1 * w1;
+        for (int i = 0; i < kLines; ++i)
+            delayFadeFrom_[i] += w * (prevTarget[(size_t) i] - delayFadeFrom_[i]);
+    }
+    else
+    {
+        for (int i = 0; i < kLines; ++i)
+            delayFadeFrom_[i] = prevTarget[(size_t) i];
+    }
+    for (int i = 0; i < kLines; ++i)
+        delayNow_[i] = delayTarget_[i];
+    delayFadeLeft_ = delayFadeLen_;
+}
+
+void FdnReverb::tickSmoothers() noexcept
+{
+    if (heardAudio_)
+    {
+        const float a = gainSmoothCoeff_;
+        for (int i = 0; i < kLines; ++i)
+        {
+            gain_[i] += a * (gainTarget_[i] - gain_[i]);
+            gainHi_[i] += a * (gainHiTarget_[i] - gainHi_[i]);
+        }
+        const float dw = cfg_.lateWidth - widthSm_;
+        if (dw > widthStep_)
+            widthSm_ += widthStep_;
+        else if (dw < -widthStep_)
+            widthSm_ -= widthStep_;
+        else
+            widthSm_ = cfg_.lateWidth;
+        inputScale_ += a * (inputScaleTarget_ - inputScale_);
+    }
+    if (delayFadeLeft_ > 0)
+        --delayFadeLeft_;
+}
+
+void FdnReverb::armPredelay (float targetSamples) noexcept
+{
+    if (! predPrimed_ || ! heardAudio_)
+    {
+        predFromS_ = predToS_ = targetSamples;
+        predFadeLeft_ = 0;
+        predPrimed_ = true;
+        return;
+    }
+    if (predFadeLeft_ > 0)
+    {
+        predToS_ = targetSamples;
+        return;
+    }
+    if (std::abs (targetSamples - predToS_) > 0.5f)
+    {
+        predFromS_ = predToS_;
+        predToS_ = targetSamples;
+        predFadeLen_ = std::max (1, (int) std::lround (0.020f * std::max (1.0f, cfg_.sampleRate)));
+        predFadeLeft_ = predFadeLen_;
+    }
+    else
+    {
+        predToS_ = targetSamples;
+    }
+}
+
+float FdnReverb::readPredelay (const float* pred, int pw) noexcept
+{
+    if (predFadeLeft_ <= 0)
+        return interpolateLagrange3 (pred, predMask_, (float) pw - predToS_);
+    const float t = 1.0f - (float) predFadeLeft_ / (float) std::max (1, predFadeLen_);
+    const float g0 = std::cos (t * 1.5707963f);
+    const float g1 = std::sin (t * 1.5707963f);
+    const float a = interpolateLagrange3 (pred, predMask_, (float) pw - predFromS_);
+    const float b = interpolateLagrange3 (pred, predMask_, (float) pw - predToS_);
+    return g0 * a + g1 * b;
+}
+
 void FdnReverb::beginBlock (int numSamples) noexcept
 {
     consumeQueuedUpdate();
@@ -394,10 +509,24 @@ void FdnReverb::beginBlock (int numSamples) noexcept
     updateGains();
 }
 
-float FdnReverb::readDelay (int i, bool modulate, float invFs) noexcept
+float FdnReverb::readLine (int i, bool modulate, float invFs) noexcept
+{
+    if (delayFadeLeft_ <= 0)
+        return readDelay (i, delayNow_[i], modulate, invFs);
+    const float t = 1.0f - (float) delayFadeLeft_ / (float) std::max (1, delayFadeLen_);
+    const float g0 = std::cos (t * 1.5707963f);
+    const float g1 = std::sin (t * 1.5707963f);
+    // One modulation advance. Both taps are fixed lengths, so the mix is
+    // not a pitch glide. Thiran runs on the destination only.
+    const float a = readDelay (i, delayFadeFrom_[i], false, invFs);
+    const float b = readDelay (i, delayTarget_[i], modulate, invFs);
+    return g0 * a + g1 * b;
+}
+
+float FdnReverb::readDelay (int i, float delay, bool modulate, float invFs) noexcept
 {
     const int cap = std::max (8, allocated_[i]);
-    float d = delayNow_[i] > 4.0f ? delayNow_[i] : (float) std::max (17, length_[i]);
+    float d = delay > 4.0f ? delay : (float) std::max (17, length_[i]);
     if (modulate)
     {
         // Quadrature recursion. One rotation per sample; renorm every 128
@@ -493,12 +622,21 @@ float FdnReverb::diffuseLong (int i, float x) noexcept
 
 float FdnReverb::absorb (int i, float s) noexcept
 {
-    // Complementary split around ~4 kHz. DC gain = gLo (RT60 × T60 Low).
-    // The air band follows gHi (RT60 × T60 High × HF damping).
+    // Complementary split around ~4 kHz. DC gain of this split = gLo
+    // (RT60 × T60 Low). The air band follows gHi.
     const float p = dampPole_;
     const float low = p * lpState_[i] + (1.0f - p) * s;
     lpState_[i] = low;
-    return gain_[i] * low + gainHi_[i] * (s - low);
+    const float y = gain_[i] * low + gainHi_[i] * (s - low);
+    // 8 Hz one-pole high-pass inside the loop. The all-ones mode would
+    // otherwise circulate at gLo. Magnitude is ~1 above a few hundred hertz.
+    const float R = dcBlockR_;
+    float hp = y - dcX_[i] + R * dcY_[i];
+    dcX_[i] = y;
+    if (! std::isfinite (hp) || std::abs (hp) < 1.0e-20f)
+        hp = 0.0f;
+    dcY_[i] = hp;
+    return hp;
 }
 
 void FdnReverb::updateGains() noexcept
@@ -509,19 +647,36 @@ void FdnReverb::updateGains() noexcept
                   cfg_.roomMean, cfg_.ceilingColor, tLo, tHi);
     // ~4 kHz split: body follows T60 Low, air follows T60 High.
     dampPole_ = std::exp (-kTwoPi * 4000.0f / fs);
+    dcBlockR_ = std::exp (-kTwoPi * 8.0f / fs);
+    gainSmoothCoeff_ = 1.0f - std::exp (-1.0f / (fs * 0.020f));
+    widthStep_ = 1.0f / (fs * 0.020f);
     const float pole = dampPole_;
 
     for (int i = 0; i < kLines; ++i)
     {
-        const float m = delayNow_[i] > 1.0f ? delayNow_[i] : (float) std::max (1, length_[i]);
-        gain_[(size_t) i] = clampf (std::pow (10.0f, -3.0f * m / (tLo * fs)), 0.0f, 0.999f);
-        gainHi_[(size_t) i] = clampf (std::pow (10.0f, -3.0f * m / (tHi * fs)), 0.0f, 0.999f);
+        // Gains follow the destination length so T60 tracks the knob while
+        // the read is still crossfading.
+        const float m = delayTarget_[i] > 1.0f ? delayTarget_[i]
+                                                : (delayNow_[i] > 1.0f ? delayNow_[i]
+                                                                        : (float) std::max (1, length_[i]));
+        gainTarget_[(size_t) i] = clampf (std::pow (10.0f, -3.0f * m / (tLo * fs)), 0.0f, 0.999f);
+        gainHiTarget_[(size_t) i] = clampf (std::pow (10.0f, -3.0f * m / (tHi * fs)), 0.0f, 0.999f);
         lp_[(size_t) i] = pole;
+        if (! heardAudio_)
+        {
+            gain_[(size_t) i] = gainTarget_[(size_t) i];
+            gainHi_[(size_t) i] = gainHiTarget_[(size_t) i];
+        }
     }
 
     // 0.56 (was 0.50): the tail has to be loud enough to hear once ER
     // precedence is reduced. Still scaled by the EDR handoff gain.
-    inputScale_ = 0.56f * cfg_.handoffGain;
+    inputScaleTarget_ = 0.56f * cfg_.handoffGain;
+    if (! heardAudio_)
+    {
+        inputScale_ = inputScaleTarget_;
+        widthSm_ = cfg_.lateWidth;
+    }
 }
 
 float FdnReverb::tunedDelaySeconds() const noexcept
@@ -531,6 +686,14 @@ float FdnReverb::tunedDelaySeconds() const noexcept
     for (int i = 0; i < kLines; ++i)
         seconds += (float) tunedDelaySamples (i) / fs;
     return seconds;
+}
+
+float FdnReverb::inputDcSum() const noexcept
+{
+    float s = 0.0f;
+    for (int i = 0; i < kLines; ++i)
+        s += inMix_[(size_t) i];
+    return s;
 }
 
 int FdnReverb::tunedDelaySamples (int line) const noexcept
@@ -580,10 +743,9 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
     const float predSec = clampf (targetOnset - minLineSec, 1.0f / fs, 0.70f);
     const float maxPred = (float) predMask_ - 4.0f;
     const float predDelay = clampf (predSec * fs, 1.0f, maxPred);
-    const float inS = inputScale_;
+    armPredelay (predDelay);
     const float hadamardScale = 0.25f; // 1/sqrt(16) — unitary Hadamard
     const float invFs = 1.0f / std::max (1.0f, fs);
-    const float width = cfg_.lateWidth;
     const float lift = lateTailLift (cfg_.rt60);
 
     float* pred = predelay_.data();
@@ -591,14 +753,17 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
 
     for (int n = 0; n < numSamples; ++n)
     {
+        tickSmoothers();
         advanceModulation();
         const bool modulate = modDepthNow_ > 1.0e-5f;
         pred[pw] = in[n];
-        const float x = interpolateLagrange3 (pred, predMask_, (float) pw - predDelay) * inS;
+        const float x = readPredelay (pred, pw) * inputScale_;
+        if (predFadeLeft_ > 0)
+            --predFadeLeft_;
 
         float z[kLines];
         for (int i = 0; i < kLines; ++i)
-            z[i] = diffuseLong (i, absorb (i, readDelay (i, modulate, invFs)));
+            z[i] = diffuseLong (i, absorb (i, readLine (i, modulate, invFs)));
 
         float accL = 0.0f;
         float accR = 0.0f;
@@ -628,6 +793,7 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
         for (int i = 0; i < kLines; ++i)
             writeDelay (i, z[i] * hadamardScale + x * inMix_[i]);
 
+        const float width = widthSm_;
         if (std::abs (width - 1.0f) < 1.0e-5f)
         {
             outL[n] = accL;
@@ -643,6 +809,7 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
         pw = (pw + 1) & predMask_;
     }
 
+    heardAudio_ = true;
     predWrite_ = pw;
 }
 
@@ -687,11 +854,10 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
     const float predSec = clampf (targetOnset - minLineSec, 1.0f / fs, 0.70f);
     const float maxPred = (float) predMask_ - 4.0f;
     const float predDelay = clampf (predSec * fs, 1.0f, maxPred);
-    const float inS = inputScale_;
+    armPredelay (predDelay);
     const float hadamardScale = 0.25f;
     const int chUse = clampi (nOut, 1, 16);
     const float invFs = 1.0f / std::max (1.0f, fs);
-    const float width = cfg_.lateWidth;
     const float lift = lateTailLift (cfg_.rt60);
 
     float* pred = predelay_.data();
@@ -699,14 +865,17 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
 
     for (int n = 0; n < numSamples; ++n)
     {
+        tickSmoothers();
         advanceModulation();
         const bool modulate = modDepthNow_ > 1.0e-5f;
         pred[pw] = in[n];
-        const float x = interpolateLagrange3 (pred, predMask_, (float) pw - predDelay) * inS;
+        const float x = readPredelay (pred, pw) * inputScale_;
+        if (predFadeLeft_ > 0)
+            --predFadeLeft_;
 
         float z[kLines];
         for (int i = 0; i < kLines; ++i)
-            z[i] = diffuseLong (i, absorb (i, readDelay (i, modulate, invFs)));
+            z[i] = diffuseLong (i, absorb (i, readLine (i, modulate, invFs)));
 
         float acc[16] {};
         if (surroundCh_ > 0)
@@ -746,6 +915,7 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
 
         for (int c = 0; c < chUse; ++c)
             acc[c] *= lift;
+        const float width = widthSm_;
         if (lateWidthHoa_)
             applyLateWidthHoa (acc, chUse, width);
         else
@@ -758,6 +928,7 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
         pw = (pw + 1) & predMask_;
     }
 
+    heardAudio_ = true;
     predWrite_ = pw;
 }
 
@@ -781,20 +952,20 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
     const float predSec = clampf (targetOnset - minLineSec, 1.0f / fs, 0.70f);
     const float maxPred = (float) predMask_ - 4.0f;
     const float predDelay = clampf (predSec * fs, 1.0f, maxPred);
-    const float inS = inputScale_;
+    armPredelay (predDelay);
     const float hadamardScale = 0.25f;
     const int chUse = clampi (nOut, 1, 16);
     const int inUse = clampi (nIn, 1, surroundInCh_ > 0 ? surroundInCh_ : nIn);
     const int inRows = clampi (inUse, 1, 16);
     const float invFs = 1.0f / std::max (1.0f, fs);
     const bool haveEnc = surroundInCh_ > 0;
-    const float width = cfg_.lateWidth;
     const float lift = lateTailLift (cfg_.rt60);
 
     int pw = predWrite_;
 
     for (int n = 0; n < numSamples; ++n)
     {
+        tickSmoothers();
         advanceModulation();
         const bool modulate = modDepthNow_ > 1.0e-5f;
         for (int c = 0; c < inRows; ++c)
@@ -814,28 +985,28 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
                 auto& pred = hoaPred_[(size_t) c];
                 if (pred.empty())
                     continue;
-                delayed[c] = interpolateLagrange3 (pred.data(), predMask_, (float) pw - predDelay);
+                delayed[c] = readPredelay (pred.data(), pw);
             }
             for (int i = 0; i < kLines; ++i)
             {
                 float x = 0.0f;
                 for (int c = 0; c < inRows; ++c)
                     x += delayed[c] * surroundInW_[(size_t) (c * kLines + i)];
-                xLine[i] = x * inS;
+                xLine[i] = x * inputScale_;
             }
         }
         else
         {
             auto& pred0 = hoaPred_[0];
             const float x = pred0.empty() ? 0.0f
-                : interpolateLagrange3 (pred0.data(), predMask_, (float) pw - predDelay) * inS;
+                : readPredelay (pred0.data(), pw) * inputScale_;
             for (int i = 0; i < kLines; ++i)
                 xLine[i] = x;
         }
 
         float z[kLines];
         for (int i = 0; i < kLines; ++i)
-            z[i] = diffuseLong (i, absorb (i, readDelay (i, modulate, invFs)));
+            z[i] = diffuseLong (i, absorb (i, readLine (i, modulate, invFs)));
 
         float acc[16] {};
         if (surroundCh_ > 0)
@@ -879,7 +1050,9 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
 
         for (int c = 0; c < chUse; ++c)
             acc[c] *= lift;
-        applyLateWidthHoa (acc, chUse, width);
+        applyLateWidthHoa (acc, chUse, widthSm_);
+        if (predFadeLeft_ > 0)
+            --predFadeLeft_;
 
         for (int c = 0; c < chUse; ++c)
             if (out[c] != nullptr)
@@ -888,6 +1061,7 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
         pw = (pw + 1) & predMask_;
     }
 
+    heardAudio_ = true;
     predWrite_ = pw;
 }
 

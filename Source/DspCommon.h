@@ -195,16 +195,17 @@ enum class WetTrimBus : int
     hoa3
 };
 
-/** Makeup after the 25 Hz wet high-pass. The trim is a safety net on top
-    of the FDN's DC-aligned mode: the Hadamard +1 eigenvector circulates
-    with only the absorption loss, so a DC resonance builds in the tank.
-    Measured gated BS.1770 deficit versus encoded dry, trim = 1, after the
-    high-pass (pink, each channel −18 dBFS RMS, 48 kHz, shipped defaults,
-    steady 3–6 s): stereo −20.36 LU, 9.1.6 and ITU −22.03, Auro −22.13,
-    FOA −23.91, HOA2 −24.22, HOA3 −24.37. The gains are those deficits
-    minus 1 LU, so fully-wet lands near −1 LU. Beds share the 9.1.6 figure
-    (Auro is 0.1 LU quieter). LFE does not use this gain. outputGain and
-    decode weights are unchanged. The APVTS RT60 range stops at 8 s. */
+/** Makeup after the 25 Hz wet high-pass. The Hadamard +1 eigenvector
+    circulates with only the absorption loss, so a DC resonance builds in
+    the tank. An 8 Hz one-pole high-pass inside the loop absorption removes
+    that mode; this high-pass and the trims stay as the safety net. The
+    gains were fit at trim = 1 after the 25 Hz high-pass (pink, each channel
+    −18 dBFS RMS, 48 kHz, shipped defaults, steady 3–6 s): stereo −20.36 LU,
+    9.1.6 and ITU −22.03, Auro −22.13, FOA −23.91, HOA2 −24.22, HOA3 −24.37.
+    Trim = deficit − 1 LU. Re-measured with the loop blocker in place, the
+    same gains still land near −1 LU, so they were not refit. Beds share
+    the 9.1.6 figure. LFE does not use this gain. outputGain and decode
+    weights are unchanged. The APVTS RT60 range stops at 8 s. */
 inline constexpr float kWetTrimStereo = 9.28966387f; // +19.36 dB
 inline constexpr float kWetTrimBed    = 11.25900469f; // +21.03 dB
 inline constexpr float kWetTrimFoa    = 13.97976915f; // +22.91 dB

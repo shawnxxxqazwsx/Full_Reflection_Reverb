@@ -151,22 +151,33 @@ public:
     [[nodiscard]] float publishedFadeSeconds() const noexcept;
 
 private:
-    static constexpr int kBanks = 2;
+    static constexpr int kBanks = 3;
+
+    void startFadeLocked (int newIndex) noexcept;
+    void finishFadeIfNeeded() noexcept;
 
     std::vector<float> delay_;
     int delayMask_ = 0;
     int writePos_ = 0;
     float sampleRate_ = 48000.0f;
 
-    IsmBuildResult banks_[kBanks];
+    std::vector<IsmBuildResult> banks_;
     std::array<float, IsmBuildResult::kMaxTaps> airStateL_ {};
     std::array<float, IsmBuildResult::kMaxTaps> airStateR_ {};
+    std::array<float, IsmBuildResult::kMaxTaps> airFadeL_ {};
+    std::array<float, IsmBuildResult::kMaxTaps> airFadeR_ {};
     std::atomic<int> publishedIndex_ { 0 };
     std::atomic<uint32_t> publishedGen_ { 0 };
     std::atomic<uint32_t> audioGen_ { 0 };
+    std::atomic<int> audioBusy_ { 0 };
     uint32_t lastAirGen_ = 0;
     int lastAirCount_ = -1;
-    int writeBank_ = 1;
+    int spare_ = 1;
+    int fadeFrom_ = -1;
+    int queued_ = -1;
+    int fadePos_ = 0;
+    int fadeLen_ = 1;
+    bool primed_ = false;
 };
 
 } // namespace fr

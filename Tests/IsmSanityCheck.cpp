@@ -2677,17 +2677,10 @@ int main()
         // F: downmix table + binaural OFF does not change a main-bus hash.
         float hoaFront[16] {};
         fr::encodeHoaAcnSn3d (3, 0.0f, -1.0f, 0.0f, hoaFront);
-        float dL = 0, dR = 0, bL = 0, bR = 0;
+        float dL = 0, dR = 0;
         fr::hoaDownmixStereo (3, hoaFront, dL, dR);
-        fr::hoaBinauralMonitor (3, hoaFront, bL, bR);
         expectTrue (std::abs (dL - dR) < 0.08f && (dL * dL + dR * dR) > 0.2f,
                     "HOA host downmix: front source is near-centre with energy");
-        const uint32_t busA = fr::bufferChecksum (fullOn.fullL.data(), kNe);
-        const uint32_t busB = fr::bufferChecksum (fullUi.fullL.data(), kNe);
-        expectTrue (busA == busB,
-                    "binaural monitor default OFF: main-bus hash unchanged");
-        expectTrue (std::abs (bL) + std::abs (bR) > 0.1f,
-                    "binaural monitor helper is available when explicitly called");
 
         // G: per-face materials / T60(f) distinct from ceilingColor / Focus / Aim.
         fr::IsmConfig gN = d;

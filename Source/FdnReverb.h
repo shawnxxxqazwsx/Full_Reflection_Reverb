@@ -63,15 +63,23 @@ public:
     /** Sum of the delays the tank is actually reading (room scale × RT60 stretch). */
     [[nodiscard]] float tunedDelaySeconds() const noexcept;
     [[nodiscard]] int tunedDelaySamples (int line) const noexcept;
+    /** Sum of the mono inject. Zero means it is orthogonal to the all-ones mode. */
+    [[nodiscard]] float inputDcSum() const noexcept;
 
 private:
     void updateGains() noexcept;
     void updateDelayTargets() noexcept;
     void beginBlock (int numSamples) noexcept;
     void advanceModulation() noexcept;
-    float readDelay (int i, bool modulate, float invFs) noexcept;
+    float readDelay (int i, float delay, bool modulate, float invFs) noexcept;
+    /** Fixed-length crossfade when Size / RT60 moves the read. Not a doppler slew. */
+    float readLine (int i, bool modulate, float invFs) noexcept;
     void writeDelay (int i, float sample) noexcept;
     float absorb (int i, float s) noexcept;
+    void noteDelayRetune() noexcept;
+    void tickSmoothers() noexcept;
+    void armPredelay (float targetSamples) noexcept;
+    float readPredelay (const float* pred, int pw) noexcept;
     /** Unitary Schroeder allpass on lines 6–15 only. |H|=1 so T60
         stays the loop gain. Different lengths raise echo density when
         those lines have been stretched. Lines 0–5 stay bare so the
@@ -101,6 +109,24 @@ private:
     std::array<float, kLines> lpState_ {};
     std::array<float, kLines> delayNow_ {};
     std::array<float, kLines> delayTarget_ {};
+    std::array<float, kLines> delayFadeFrom_ {};
+    int delayFadeLeft_ = 0;
+    int delayFadeLen_ = 1;
+    bool heardAudio_ = false;
+    std::array<float, kLines> gainTarget_ {};
+    std::array<float, kLines> gainHiTarget_ {};
+    float gainSmoothCoeff_ = 1.0f;
+    std::array<float, kLines> dcX_ {};
+    std::array<float, kLines> dcY_ {};
+    float dcBlockR_ = 0.999f;
+    float widthSm_ = 1.0f;
+    float widthStep_ = 1.0f;
+    float inputScaleTarget_ = 0.28f;
+    float predFromS_ = 0.0f;
+    float predToS_ = 0.0f;
+    int predFadeLeft_ = 0;
+    int predFadeLen_ = 1;
+    bool predPrimed_ = false;
     static constexpr int kApMax = 1024;
     std::array<std::array<float, kApMax>, kLines> apBuf_ {};
     std::array<int, kLines> apW_ {};
