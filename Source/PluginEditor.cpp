@@ -88,7 +88,7 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
 {
     setLookAndFeel (&look_);
     setResizable (false, false);
-    setTitle ("Full Reflection Reverb");
+    setTitle ("Lumora Veil");
 
     console_.setFocusContainerType (juce::Component::FocusContainerType::keyboardFocusContainer);
     addAndMakeVisible (console_);
@@ -537,7 +537,7 @@ void FullReflectionReverbEditor::paintConsole (juce::Graphics& g)
         auto f = font (17.0f, Weight::regular).withExtraKerningFactor (1.6f / 17.0f);
         g.setFont (f);
         g.setColour (text());
-        g.drawText ("Full Reflection Reverb", 392, 62, 316, 24, juce::Justification::centred, false);
+        g.drawText ("Lumora Veil", 392, 62, 316, 24, juce::Justification::centred, false);
         g.setColour (text2().withAlpha (0.45f));
         g.drawLine (470.0f, 94.0f, 630.0f, 94.0f, 1.0f);
     }

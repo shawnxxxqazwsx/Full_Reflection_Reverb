@@ -1,4 +1,4 @@
-# 全反射混响 / Full Reflection Reverb
+# Lumora Veil
 
 Real-time **VST3 + AU** plugin for macOS. **Early** = Allen–Berkley **ISM**. **Late** = Jot **FDN**. Default bus is **stereo**; hosts may also open 9.1.6 (Atmos + ITU), Auro 13.1, or AmbiX FOA / HOA2 / HOA3 (ACN+SN3D, VST3 ≤ 3OA, Scheme I MIMO).
 
@@ -16,7 +16,7 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
 
 ### 这是什么
 
-「全反射混响」是一个面向 Mac 的效果器（JUCE，VST3 / AU）。**早期**用 **Allen–Berkley 镜像声源法（ISM）** 算几何反射；**后期**用 **Jot 反馈延迟网络（FDN）**。默认总线是**立体声**；宿主也可以开 9.1.6（Atmos / ITU）、Auro 13.1，或 AmbiX FOA / HOA2 / HOA3（ACN+SN3D，Scheme I MIMO，VST3 ≤ 3OA）。墙面默认 β ≈ 0.98（接近全反射，但仍有损耗），**不是**把整段混响都做成超高阶 ISM，也 **不是** 只用无损 FDN 冒充房间。
+**Lumora Veil** 是一个面向 Mac 的效果器（JUCE，VST3 / AU）。**早期**用 **Allen–Berkley 镜像声源法（ISM）** 算几何反射；**后期**用 **Jot 反馈延迟网络（FDN）**。默认总线是**立体声**；宿主也可以开 9.1.6（Atmos / ITU）、Auro 13.1，或 AmbiX FOA / HOA2 / HOA3（ACN+SN3D，Scheme I MIMO，VST3 ≤ 3OA）。墙面默认 β ≈ 0.98（接近全反射，但仍有损耗），**不是**把整段混响都做成超高阶 ISM，也 **不是** 只用无损 FDN 冒充房间。
 
 本版**没有**：Scheme L、衍射 portal、卷积主路径、3OA 以上。出厂界面是旋钮台（RT60、Dry/Wet、Early/Late、Scatter 常驻）。Plan / Elevation 仍编译，默认隐藏（`FRR_LISTENING_DEBUG_UI` 默认 **开**）。
 
@@ -75,9 +75,9 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release \
 cmake --build build --config Release -j$(sysctl -n hw.ncpu)
 
 # 产物（路径随 CMake/JUCE 略有差异）
-# VST3: build/FullReflectionReverb_artefacts/Release/VST3/Full Reflection Reverb.vst3
-# AU:   build/FullReflectionReverb_artefacts/Release/AU/Full Reflection Reverb.component
-# Host display name: Full Reflection Reverb
+# VST3: build/FullReflectionReverb_artefacts/Release/VST3/Lumora Veil.vst3
+# AU:   build/FullReflectionReverb_artefacts/Release/AU/Lumora Veil.component
+# Host display name: Lumora Veil
 ```
 
 安装到系统插件目录（宿主才能扫描到）：
@@ -112,10 +112,10 @@ cmake --build build-tests -j
 
 1. 把 `.vst3` / `.component` 拷到上面的目录。  
 2. 重启 DAW（Logic、Live、Reaper、GarageBand 等）。  
-3. 在效果器列表里找 **Full Reflection Reverb**（分类 Reverb；文档里仍可用中文名「全反射混响」）。  
+3. 在效果器列表里找 **Lumora Veil**（分类 Reverb）。若列表里还留着旧的 **Full Reflection Reverb**，删掉旧的 `.vst3` / `.component` / Standalone，避免同一个插件出现两次。  
 4. 插在立体声轨上。AU 若看不到：`killall -9 AudioComponentRegistrar` 后再开宿主；必要时用 `auval -v aufx FrRv FlRf` 校验。  
 5. 本仓库在 Linux 上可编 VST3 做冒烟；**AU / 通用二进制 / 公证签名只能在 Mac 完成**。可选 ad-hoc：  
-   `codesign --force --deep --sign - ".../Full Reflection Reverb.vst3"`
+   `codesign --force --deep --sign - ".../Lumora Veil.vst3"`
 
 ### 参数（默认）
 
@@ -142,7 +142,7 @@ cmake --build build-tests -j
 
 出厂界面是旋钮台，不是 Plan。Dev（镜像计数、EDC dump、Focus 元数据）默认关闭。EDC dump 不是产品控件。显示或隐藏 UI 不改音频。
 
-宿主自动化列表与插件 GUI 内的控件文字均为 **英文**（Room Width、ISM Order、Dry/Wet…），避免 VST3/AU 及部分 Mac 字体把中文显示成乱码。文档里仍可用中文产品名「全反射混响」。
+宿主自动化列表与插件 GUI 内的控件文字均为 **英文**（Room Width、ISM Order、Dry/Wet…），产品名是 ASCII 的 **Lumora Veil**，避免 VST3/AU 及部分 Mac 字体把非 ASCII 显示成乱码。
 
 **Size 预设**（只改 `roomWidth/Depth/Height`、`src/lis XYZ`、`wallBeta`；**不改 `rt60`**。表内 RT60 是建议值，选 Size 不会把正在听的衰减打回 0.35–4.5 s。鞋盒行另把 Shape 设为 Shoe-box/Corridor、天花 Flat。Fan/Wrap 行再写 `planShape` / `ceilingType`）。**也不改** `ismOrder`、`randomizeIsm`（建议保持 On）、`earlyLateMix`、`dryWet`、`preDelay`、`hfDamping`、`outputGain`、`bypass`。近镜面组标 ★。`planShape` 会脏几何：Fan / Ellipse / Horseshoe / Vineyard / L / Polygon 用折线墙镜像（C1/E3，不是轮廓缩放）；鞋盒/走廊仍是精确格点。凹槽外的声源会钳回折线内，不会静默变回鞋盒。天花曲线进 DSP（E2：有效 Lz + scatter + 轻度 FDN 色，不抬 `airAbsorption`）。
 
@@ -186,7 +186,7 @@ cmake --build build-tests -j
 
 ### What it is
 
-**全反射混响 / Full Reflection Reverb** is a Mac-ready effect (JUCE 8, **VST3 + AU**). **Early** field: **Allen–Berkley image sources**. **Late** field: **Jot feedback delay network**. Default I/O is stereo; immersive buses are optional (see below). “Full reflection” means **near-specular walls (β → 1)**, not optical TIR.
+**Lumora Veil** is a Mac-ready effect (JUCE 8, **VST3 + AU**). **Early** field: **Allen–Berkley image sources**. **Late** field: **Jot feedback delay network**. Default I/O is stereo; immersive buses are optional (see below). “Full reflection” means **near-specular walls (β → 1)**, not optical TIR.
 
 The hybrid split is intentional:
 
@@ -273,7 +273,7 @@ Cubic rooms + high β make image arrival times nearly harmonic. Sweeps and noise
 
 ### Mac / Standalone listening checklist
 
-Load **Full Reflection Reverb** (Standalone or VST3/AU). Shipped defaults: Dry/Wet **100%** (saved sessions keep their stored value), Early/Late **0.70**, Scatter **0.30**, RT60 **3.20 s**, Late Width **1.20**, Randomize ISM **On**. A short snare / clap and a pink-noise sweep.
+Load **Lumora Veil** (Standalone or VST3/AU). Shipped defaults: Dry/Wet **100%**, Early/Late **0.70**, Scatter **0.30**, RT60 **3.20 s**, Late Width **1.20**, Randomize ISM **On**. A short snare / clap and a pink-noise sweep.
 
 | Size | Listen for |
 |------|------------|
@@ -333,7 +333,7 @@ cmake --build build-tests -j
 
 1. Copy VST3 / AU into `~/Library/Audio/Plug-Ins/VST3` and `.../Components`.  
 2. Restart the DAW; scan plugins if needed.  
-3. Insert **Full Reflection Reverb** on a stereo track (Reverb category).  
+3. Insert **Lumora Veil** on a stereo track (Reverb category). If an older **Full Reflection Reverb** bundle is still installed, remove that `.vst3`, `.component`, or Standalone app so the host does not list the plugin twice.  
 4. AU validation: `auval -v aufx FrRv FlRf`.
 
 ### Parameters

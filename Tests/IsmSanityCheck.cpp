@@ -300,7 +300,7 @@ namespace
 
 int main()
 {
-    std::printf ("Full Reflection Reverb — ISM / FDN sanity\n");
+    std::printf ("Lumora Veil — ISM / FDN sanity\n");
     std::printf ("Allen–Berkley shoe-box image times (c = 343 m/s)\n\n");
 
     fr::IsmConfig cfg;

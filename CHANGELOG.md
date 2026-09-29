@@ -285,9 +285,12 @@ No version bump. Parameter IDs and ranges are unchanged. The one default change 
 
   Spot-check spreads on this branch: ITU **−3.14…+0.40 LU**, Auro **−3.76…−0.01 LU** (own \(R = 2.310\); the Vocal Booth / RT60 8 s / full-late / Scatter 0 / HF 0 corner is −3.76 LU; it was −4.01 LU while Auro borrowed the 9.1.6 ratio), FOA **−3.55…−0.98 LU**, HOA2 **−3.52…−0.99 LU**. On batch 1 alone (no 8 Hz blocker) those spreads were stereo −3.38…+1.57, 9.1.6 −3.26…−0.08, HOA3 −3.46…−0.92, ITU −3.21…+0.38, Auro −3.83…−0.03, FOA −3.52…−1.00, HOA2 −3.49…−1.00. Every edge moved by less than 0.1 LU, inside 0.5 LU, so the anchors were not refit. `FrrDspBatch1` requires every layout on the grid inside **−4…+2 LU**. Defaults stay inside the existing −3…+0.15 LU check.
 
-## 1.2.12 — v4-2 D-Y1 console (UI only)
+## 1.2.12 — Lumora Veil, v4-2 D-Y1 console (UI only)
 
 UI only. No DSP file, parameter ID, range, default or APVTS layout changed; stereo and immersive paths untouched. Size still does not write RT60. Dry/Wet stays at its current default (38 %); the 100 % wet default belongs to the DSP change in PR #11.
+
+- **Product name:** the user-visible name is **Lumora Veil** (ASCII). That is `getName()`, the centre-header title, the DAW plugin list, and the Standalone window title. Manufacturer code `FlRf`, plugin code `FrRv`, bundle id `com.fullreflection.reverb`, and every parameter ID are unchanged, so an existing session still finds and restores this plugin.
+- **Bundle filename:** `PRODUCT_NAME` renames the built bundles to `Lumora Veil.vst3`, `Lumora Veil.component`, and the Standalone app `Lumora Veil`. The CMake artefact folder stays `FullReflectionReverb_artefacts`. Remove a previously installed `Full Reflection Reverb.vst3`, `.component`, or Standalone app, or a host can show two entries for the same plugin code.
 
 - **Art direction:** v4-2 D-Y1, three raised panels on `#DCDDE1`. Magenta `#C8177A` is only the logo, LED tabs, active-tab names, focus ring, toggle LEDs and the Bypass icon. Dropdown arrows are neutral grey. Knob value arcs use four groups: decay lemon `#FFE40D`, space `#47C8FF`, tone `#C95CFF`, mix `#00C24A`. All colours live in `Source/UiTokens.h`.
 - **Type:** OFL Inter Regular / Medium / SemiBold / Bold, embedded. Design sizes stay at least 10 px. Bold stands in for the spec's 750/780 weights (no ExtraBold file on this system).
@@ -577,16 +580,16 @@ These are **link / package / sign** steps, not missing source:
 ```bash
 ./scripts/macos-build.sh
 # produces:
-#   build/FullReflectionReverb_artefacts/Release/VST3/Full Reflection Reverb.vst3
-#   build/FullReflectionReverb_artefacts/Release/AU/Full Reflection Reverb.component
+#   build/FullReflectionReverb_artefacts/Release/VST3/Lumora Veil.vst3
+#   build/FullReflectionReverb_artefacts/Release/AU/Lumora Veil.component
 
 auval -v aufx FrRv FlRf
 
 # optional ad-hoc sign (not Apple notarization):
 codesign --force --deep --sign - \
-  "build/FullReflectionReverb_artefacts/Release/VST3/Full Reflection Reverb.vst3"
+  "build/FullReflectionReverb_artefacts/Release/VST3/Lumora Veil.vst3"
 codesign --force --deep --sign - \
-  "build/FullReflectionReverb_artefacts/Release/AU/Full Reflection Reverb.component"
+  "build/FullReflectionReverb_artefacts/Release/AU/Lumora Veil.component"
 ```
 
 - AU (`.component`) is generated only on Apple (`FORMATS` includes AU only if `APPLE`)
