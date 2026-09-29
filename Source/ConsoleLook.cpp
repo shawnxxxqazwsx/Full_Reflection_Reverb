@@ -205,45 +205,26 @@ void ConsoleLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, cons
     if (role == "tab")
     {
         const bool on = b.getToggleState();
-        const auto seat = juce::Rectangle<float> (b.getWidth() * 0.5f - 10.5f, 6.0f, 21.0f, 21.0f);
-        g.setColour (white().withAlpha (0.90f));
-        g.fillEllipse (seat.translated (-1.0f, -1.0f));
-        g.setColour (neuDark().withAlpha (0.60f));
-        g.fillEllipse (seat.translated (1.2f, 1.6f).reduced (1.0f));
-        juce::ColourGradient seatFill (ledSeatTop(), seat.getX(), seat.getY(),
-                                       ledSeatBot(), seat.getX(), seat.getBottom(), false);
-        g.setGradientFill (seatFill);
+        // Flat circular seat matching the meter badges (flat chip fill, thin outline, no 3D bevel/shadow/cap)
+        const auto seat = juce::Rectangle<float> (b.getWidth() * 0.5f - 10.0f, 7.0f, 20.0f, 20.0f);
+        g.setColour (down ? chip().darker (0.04f) : (highlighted ? chip().brighter (0.02f) : chip()));
         g.fillEllipse (seat);
+        g.setColour (on ? accent().withAlpha (0.65f) : neuDark().withAlpha (down ? 0.55f : 0.35f));
+        g.drawEllipse (seat, 1.0f);
 
-        auto lamp = seat.reduced (3.0f);
+        // Flat indicator dot (6x6 circle matching the meter badges)
+        auto dot = juce::Rectangle<float> (seat.getCentreX() - 3.0f, seat.getCentreY() - 3.0f, 6.0f, 6.0f);
         if (on)
         {
-            g.setColour (glow().withAlpha (0.55f));
-            g.fillEllipse (lamp.expanded (4.0f));
-            juce::ColourGradient lit (accentLight(), lamp.getX(), lamp.getY(),
-                                      accent(), lamp.getX(), lamp.getBottom(), false);
-            g.setGradientFill (lit);
-            g.fillEllipse (lamp);
-            g.setColour (white().withAlpha (0.55f));
-            g.fillEllipse (lamp.getX() + 2.0f, lamp.getY() + 1.5f, lamp.getWidth() * 0.45f, lamp.getHeight() * 0.35f);
+            g.setColour (accent());
+            g.fillEllipse (dot);
         }
         else
         {
-            juce::ColourGradient off (ledOffTop(), lamp.getX(), lamp.getY(),
-                                      ledOffBot(), lamp.getX(), lamp.getBottom(), false);
-            g.setGradientFill (off);
-            g.fillEllipse (lamp);
-            if (highlighted)
-            {
-                g.setColour (accent().withAlpha (0.25f));
-                g.fillEllipse (lamp);
-            }
+            g.setColour (neuDark().withAlpha (0.60f));
+            g.fillEllipse (dot);
         }
-        if (down)
-        {
-            g.setColour (black().withAlpha (0.18f));
-            g.fillEllipse (seat.reduced (2.0f));
-        }
+
         if (b.hasKeyboardFocus (false))
         {
             g.setColour (accent().withAlpha (0.60f));
@@ -270,7 +251,15 @@ void ConsoleLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, cons
         g.setColour (hdrText2());
         g.strokePath (arrow, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved,
                                                    juce::PathStrokeType::rounded));
+        return;
     }
+
+    // Default button style (flat pill matching the meter readout badges)
+    const float pillRadius = juce::jmin (12.0f, r.getHeight() * 0.5f);
+    g.setColour (down ? chip().darker (0.04f) : (highlighted ? chip().brighter (0.02f) : chip()));
+    g.fillRoundedRectangle (r, pillRadius);
+    g.setColour (neuDark().withAlpha (down ? 0.55f : 0.35f));
+    g.drawRoundedRectangle (r, pillRadius, 1.0f);
 }
 
 void ConsoleLook::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool highlighted, bool)
@@ -288,9 +277,16 @@ void ConsoleLook::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool h
 
     auto bounds = b.getLocalBounds().reduced (10, 0);
     if (role == "header")
+    {
         bounds.removeFromRight (12);
-    g.setFont (font (11.5f, Weight::medium));
-    g.setColour (hdrText());
+        g.setFont (font (11.5f, Weight::medium));
+        g.setColour (hdrText());
+        g.drawFittedText (b.getButtonText(), bounds, juce::Justification::centred, 1, 1.0f);
+        return;
+    }
+
+    g.setFont (font (11.0f, Weight::semibold));
+    g.setColour (text());
     g.drawFittedText (b.getButtonText(), bounds, juce::Justification::centred, 1, 1.0f);
 }
 
@@ -325,32 +321,34 @@ void ConsoleLook::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bo
         return;
     }
 
-    const float radius = r.getHeight() * 0.5f;
-    juce::ColourGradient fill (ledSeatTop(), r.getX(), r.getY(),
-                               chip(), r.getX(), r.getBottom(), false);
-    g.setGradientFill (fill);
+    // Flat pill matching the IN / OUT / ER / LATE meter readout pills:
+    // flat chip() fill, thin neuDark() 0.35f outline, corner radius 12.0f.
+    // When down/pressed or highlighted, slightly adjust opacity/tint.
+    // Active/selected action highlighted with brand magenta accent.
+    const float radius = juce::jmin (12.0f, r.getHeight() * 0.5f);
+    g.setColour (down ? chip().darker (0.04f) : (highlighted ? chip().brighter (0.02f) : chip()));
     g.fillRoundedRectangle (r, radius);
-    g.setColour (neuDark().withAlpha (down ? 0.7f : 0.35f));
+
+    g.setColour (on ? accent().withAlpha (0.65f) : neuDark().withAlpha (down ? 0.55f : 0.35f));
     g.drawRoundedRectangle (r, radius, 1.0f);
 
-    auto lamp = juce::Rectangle<float> (r.getX() + 10.0f, r.getCentreY() - 5.0f, 10.0f, 10.0f);
+    // Indicator dot: 6x6 circle at (r.getX() + 10.0f, r.getCentreY() - 3.0f), matching meter badges
+    auto dot = juce::Rectangle<float> (r.getX() + 10.0f, r.getCentreY() - 3.0f, 6.0f, 6.0f);
     if (on)
     {
-        g.setColour (glow().withAlpha (0.45f));
-        g.fillEllipse (lamp.expanded (3.0f));
         g.setColour (accent());
-        g.fillEllipse (lamp);
+        g.fillEllipse (dot);
     }
     else
     {
-        g.setColour (ledOffBot());
-        g.fillEllipse (lamp);
+        g.setColour (neuDark().withAlpha (0.60f));
+        g.fillEllipse (dot);
     }
 
-    g.setFont (font (11.0f, Weight::medium));
-    g.setColour (text());
+    g.setFont (font (11.0f, on ? Weight::bold : Weight::medium));
+    g.setColour (on ? text() : text2());
     g.drawFittedText (b.getButtonText(),
-                      b.getLocalBounds().withTrimmedLeft (28).withTrimmedRight (8),
+                      b.getLocalBounds().withTrimmedLeft (24).withTrimmedRight (8),
                       juce::Justification::centredLeft, 1, 1.0f);
 
     if (b.hasKeyboardFocus (false))
@@ -365,10 +363,11 @@ void ConsoleLook::drawComboBox (juce::Graphics& g, int w, int h, bool,
 {
     auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) w, (float) h).reduced (0.5f);
     const float radius = juce::jmin (12.0f, r.getHeight() * 0.5f);
-    juce::ColourGradient fill (white(), r.getX(), r.getY(), centreBot(), r.getX(), r.getBottom(), false);
-    g.setGradientFill (fill);
+    // Flat pill matching the IN / OUT / ER / LATE meter readout pills:
+    // flat chip() fill, thin neuDark() 0.35f outline.
+    g.setColour (chip());
     g.fillRoundedRectangle (r, radius);
-    g.setColour (box.hasKeyboardFocus (true) ? accent().withAlpha (0.70f) : neuDark().withAlpha (0.55f));
+    g.setColour (box.hasKeyboardFocus (true) ? accent().withAlpha (0.70f) : neuDark().withAlpha (0.35f));
     g.drawRoundedRectangle (r, radius, 1.0f);
 
     const float ax = (float) w - 14.0f;
