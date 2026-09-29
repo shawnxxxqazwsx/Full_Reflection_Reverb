@@ -10,6 +10,7 @@ namespace fr::ui
     inline juce::Colour argb (juce::uint32 hex) { return juce::Colour (hex); }
 
     inline juce::Colour bg()         { return argb (0xffDCDDE1); }
+    inline juce::Colour faceplate()  { return argb (0xffE2E3E6); }
     inline juce::Colour panelTop()   { return argb (0xffEEEFF1); }
     inline juce::Colour panelBot()   { return argb (0xffE2E3E6); }
     inline juce::Colour centreTop()  { return argb (0xffF6F7F8); }

@@ -119,24 +119,28 @@ void ConsoleKnob::attach (juce::AudioProcessorValueTreeState& state, const char*
     repaint();
 }
 
-void ConsoleKnob::place (int centreX, int centreY)
+void ConsoleKnob::place (int centreX, int centreY, int nameCenterY)
 {
     const bool hero = labels_ == LabelStyle::hero;
     const bool page = labels_ == LabelStyle::page;
-    const int nameDy = hero ? 124 : 50;
-    const int valueGap = page ? 16 : 17;
+    const int nameDy = nameCenterY >= 0 ? (nameCenterY - centreY) : (hero ? 124 : 50);
+    nameCenterDy_ = nameDy;
+    // Ø64 and up: value sits 17 px under the name; smaller knobs use 16.
+    const int valueGap = diameter_ >= 64 ? 17 : 16;
     const float namePx = page ? 11.0f : 12.5f;
     const int nameY = centreY + nameDy;
     const int valueY = nameY + valueGap;
-    const int top = centreY - diameter_ / 2 - 10;
-    const int bottom = valueY + (int) std::ceil (namePx) + 4;
-    const int halfW = juce::jmax (diameter_ / 2 + 14, page ? 56 : 78);
+    // Room for the C4h panel shadow (offset ~0.30R, blur ~0.40R).
+    const int shadowPad = juce::jmax (8, (int) std::ceil (0.55f * 0.5f * (float) diameter_));
+    const int dialBox = diameter_ + shadowPad * 2;
+    const int top = centreY - dialBox / 2;
+    const int bottom = juce::jmax (valueY + (int) std::ceil (namePx) + 4, top + dialBox);
+    const int halfW = juce::jmax (dialBox / 2, page ? 56 : 78);
     setBounds (centreX - halfW, top, halfW * 2, bottom - top);
     const int localCy = centreY - top;
     // Hit disc is R+4. The drawn radius stays `diameter_/2` via frrRadius.
-    const int hit = diameter_ + 8;
     dial_.getProperties().set ("frrRadius", (double) diameter_ * 0.5);
-    dial_.setBounds (halfW - hit / 2, localCy - hit / 2, hit, hit);
+    dial_.setBounds (halfW - dialBox / 2, localCy - dialBox / 2, dialBox, dialBox);
 }
 
 bool ConsoleKnob::hitTest (int x, int y)
@@ -153,8 +157,8 @@ void ConsoleKnob::paint (juce::Graphics& g)
     const int nameH = (int) std::ceil (namePx) + 2;
     const auto ink = groupOf (group_).ink;
 
-    const int nameY = dial_.getBounds().getCentreY() + (labels_ == LabelStyle::hero ? 124 : 50) - nameH / 2;
-    const int valueY = nameY + (page ? 16 : 17);
+    const int nameY = dial_.getBounds().getCentreY() + nameCenterDy_ - nameH / 2;
+    const int valueY = nameY + (diameter_ >= 64 ? 17 : 16);
 
     auto nameBox = juce::Rectangle<int> (0, nameY, getWidth(), nameH);
     auto valueBox = juce::Rectangle<int> (0, valueY, getWidth(), nameH);

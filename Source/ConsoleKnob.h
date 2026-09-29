@@ -54,8 +54,10 @@ namespace fr::ui
         void attach (juce::AudioProcessorValueTreeState& state, const char* paramId,
                      Readout readout, const juce::String& helpSentence);
 
-        /** Disc centre in parent coordinates. Labels sit below the disc. */
-        void place (int centreX, int centreY);
+        /** Disc centre in parent coordinates. Labels sit below the disc.
+            nameCenterY overrides the name's vertical centre so a larger knob
+            can share a label line with its neighbours. */
+        void place (int centreX, int centreY, int nameCenterY = -1);
 
         Dial& dial() noexcept { return dial_; }
         const juce::String& title() const noexcept { return title_; }
@@ -71,6 +73,7 @@ namespace fr::ui
         Group group_;
         LabelStyle labels_;
         int diameter_;
+        int nameCenterDy_ = 50;
         Dial dial_;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment_;
 

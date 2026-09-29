@@ -15,7 +15,7 @@ namespace
     const char* const kTabNotes[] = {
         "Tail shaping and the two decay bands. T60 Low/High multiply RT60 below and above about 4 kHz. No separate Late level or bass EQ.",
         "Room width, height and depth in metres, and ceiling behaviour. Size loads room, positions and Wall Beta; it never writes RT60.",
-        "Image-source order, the early-to-late feed, and source / listener position in metres.",
+        "Image-source order, the early-to-late feed, and source / listener position. Drag the plan for X and Y; the height knobs set Z.",
         "Six face trims (effective beta = Wall Beta x trim / 0.98), face materials, global Wall Beta and early air absorption.",
     };
 
@@ -35,21 +35,6 @@ namespace
     float textWidth (const juce::Font& f, const juce::String& s)
     {
         return juce::GlyphArrangement::getStringWidth (f, s);
-    }
-
-    void fillPanel (juce::Graphics& g, juce::Rectangle<float> r, float radius,
-                    juce::Colour top, juce::Colour bottom, float shadowAlpha, int shadowRadius, int shadowDy)
-    {
-        juce::Path path;
-        path.addRoundedRectangle (r, radius);
-        juce::DropShadow (shadow().withAlpha (shadowAlpha), shadowRadius, { 0, shadowDy }).drawForPath (g, path);
-        juce::ColourGradient fill (top, r.getX(), r.getY(), bottom, r.getX(), r.getBottom(), false);
-        g.setGradientFill (fill);
-        g.fillPath (path);
-        g.setColour (white().withAlpha (0.85f));
-        g.drawLine (r.getX() + radius, r.getY() + 1.4f, r.getRight() - radius, r.getY() + 1.4f, 1.2f);
-        g.setColour (shadow().withAlpha (0.12f));
-        g.drawLine (r.getX() + radius, r.getBottom() - 1.5f, r.getRight() - radius, r.getBottom() - 1.5f, 1.1f);
     }
 
     void groupRule (juce::Graphics& g, float x0, float x1, float y, const juce::String& title)
@@ -84,7 +69,7 @@ namespace
 }
 
 FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProcessor& p)
-    : AudioProcessorEditor (&p), proc_ (p)
+    : AudioProcessorEditor (&p), proc_ (p), plan_ (p)
 {
     setLookAndFeel (&look_);
     setResizable (false, false);
@@ -270,14 +255,20 @@ void FullReflectionReverbEditor::setupPages()
     setupKnob (order_,  adv, IDs::ismOrder,  fmt::integer(), "Highest image-source reflection order (2 to 5) for the early field.");
     setupKnob (inject_, adv, IDs::fdnInject, fmt::times(),
                u8 ("Scales the early-to-late feed into the FDN. \xc3\x97" "1.00 is the documented 0.16 inject."));
-    const char* posHelpSrc = "Source position in metres (X across the width, Y along the depth, Z height).";
-    const char* posHelpLis = "Listener position in metres (X across the width, Y along the depth, Z height).";
-    setupKnob (srcX_, adv, IDs::srcX, fmt::metres(), posHelpSrc);
-    setupKnob (srcY_, adv, IDs::srcY, fmt::metres(), posHelpSrc);
-    setupKnob (srcZ_, adv, IDs::srcZ, fmt::metres(), posHelpSrc);
-    setupKnob (lisX_, adv, IDs::lisX, fmt::metres(), posHelpLis);
-    setupKnob (lisY_, adv, IDs::lisY, fmt::metres(), posHelpLis);
-    setupKnob (lisZ_, adv, IDs::lisZ, fmt::metres(), posHelpLis);
+    adv.addAndMakeVisible (plan_);
+    addHelp (plan_, "Plan",
+             "Top-down source and listener. Drag moves X and Y. Shift drags at 1/5. Double-click resets that point. Arrows nudge; Tab switches source and listener.",
+             [this]
+             {
+                 auto n = [this] (const char* id)
+                 {
+                     return juce::String (proc_.apvts.getRawParameterValue (id)->load(), 2);
+                 };
+                 return "Src " + n (IDs::srcX) + " " + n (IDs::srcY)
+                      + "  Lis " + n (IDs::lisX) + " " + n (IDs::lisY);
+             });
+    setupKnob (srcZ_, adv, IDs::srcZ, fmt::metres(), "Source height in metres (Src Z).");
+    setupKnob (lisZ_, adv, IDs::lisZ, fmt::metres(), "Listener height in metres (Lis Z).");
     setupToggle (randomize_, adv, IDs::randomizeIsm, randomizeAt_);
     addHelp (randomize_, "Randomize ISM",
              "Small jitter of image-source positions to break up sweeping echoes. Not Scatter.",
@@ -323,7 +314,7 @@ void FullReflectionReverbEditor::setupPages()
 
     master.painter = [] (juce::Graphics& g)
     {
-        groupRule (g, 36.0f, 352.0f, 266.0f, "TAIL");
+        groupRule (g, 36.0f, 352.0f, 280.0f, "TAIL");
         groupRule (g, 404.0f, 696.0f, 402.0f, "T60");
     };
     character.painter = [] (juce::Graphics& g)
@@ -340,8 +331,6 @@ void FullReflectionReverbEditor::setupPages()
     };
     adv.painter = [] (juce::Graphics& g)
     {
-        groupRule (g, 36.0f, 352.0f, 266.0f, "SOURCE");
-        groupRule (g, 36.0f, 352.0f, 428.0f, "LISTENER");
         groupRule (g, 404.0f, 696.0f, 402.0f, "ENGINE");
     };
     refl.painter = [] (juce::Graphics& g)
@@ -372,6 +361,7 @@ void FullReflectionReverbEditor::showTab (int index)
         tabs_[i].setToggleState (i == tab_, juce::dontSendNotification);
         pages_[i].setVisible (i == tab_);
     }
+    placeSharedKnobs();
     console_.repaint();
 }
 
@@ -464,8 +454,7 @@ void FullReflectionReverbEditor::layoutConsole()
     scaleBtn_.setBounds (868, 6, 94, 22);
     bypass_.setBounds (972, 6, 104, 22);
 
-    earlyLate_.place (118, 162);
-    scatter_.place (270, 162);
+    placeSharedKnobs();
     rt60_.place (550, 226);
     dryWet_.place (846, 516);
     output_.place (966, 516);
@@ -477,10 +466,10 @@ void FullReflectionReverbEditor::layoutConsole()
         pages_[i].setBounds (0, 0, kDesignW, kDesignH);
     }
 
-    preDelay_.place (125, 336);
-    hfDamp_.place (263, 336);
-    modulation_.place (125, 484);
-    stereoWidth_.place (263, 484);
+    preDelay_.place (194, 176, 234);
+    hfDamp_.place (118, 350);
+    modulation_.place (270, 350);
+    stereoWidth_.place (194, 496);
     t60Lo_.place (482, 488);
     t60Hi_.place (618, 488);
 
@@ -493,14 +482,11 @@ void FullReflectionReverbEditor::layoutConsole()
     shapeBox_.setBounds (466, 490, 228, 24);
     ceilBox_.setBounds (466, 542, 228, 24);
 
-    srcX_.place (82, 328);
-    srcY_.place (194, 328);
-    srcZ_.place (306, 328);
-    lisX_.place (82, 490);
-    lisY_.place (194, 490);
-    lisZ_.place (306, 490);
-    order_.place (487, 462);
-    inject_.place (613, 462);
+    plan_.setBounds (30, 124, 328, 322);
+    srcZ_.place (118, 510);
+    lisZ_.place (270, 510);
+    order_.place (487, 462, 502);
+    inject_.place (613, 462, 502);
     randomize_.setBounds (430, 554, 240, 28);
 
     const int faceX[] = { 81, 194, 307 };
@@ -518,18 +504,35 @@ void FullReflectionReverbEditor::layoutConsole()
     air_.place (618, 488);
 }
 
+void FullReflectionReverbEditor::placeSharedKnobs()
+{
+    const bool advanced = tab_ == 2;
+    earlyLate_.setVisible (! advanced);
+    scatter_.setVisible (! advanced);
+    if (tab_ == 0)
+    {
+        earlyLate_.place (84, 176, 234);
+        scatter_.place (304, 176, 234);
+    }
+    else
+    {
+        earlyLate_.place (118, 162);
+        scatter_.place (270, 162);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Paint
 
 void FullReflectionReverbEditor::paintConsole (juce::Graphics& g)
 {
-    g.fillAll (bg());
+    g.fillAll (faceplate());
     g.setColour (hdr());
     g.fillRect (0, 0, kDesignW, 34);
 
-    fillPanel (g, { 16.0f, 50.0f, 356.0f, 576.0f }, 20.0f, panelTop(), panelBot(), 0.28f, 22, 5);
-    fillPanel (g, { 728.0f, 50.0f, 356.0f, 576.0f }, 20.0f, panelTop(), panelBot(), 0.28f, 22, 5);
-    fillPanel (g, { 384.0f, 42.0f, 332.0f, 590.0f }, 22.0f, centreTop(), centreBot(), 0.38f, 30, 8);
+    g.setColour (text2().withAlpha (0.20f));
+    g.drawLine (378.0f, 66.0f, 378.0f, 612.0f, 1.0f);
+    g.drawLine (722.0f, 66.0f, 722.0f, 612.0f, 1.0f);
 
     brandMark (g);
 
@@ -541,9 +544,6 @@ void FullReflectionReverbEditor::paintConsole (juce::Graphics& g)
         g.setColour (text2().withAlpha (0.45f));
         g.drawLine (470.0f, 94.0f, 630.0f, 94.0f, 1.0f);
     }
-
-    g.setColour (text2().withAlpha (0.35f));
-    g.drawEllipse (550.0f - 104.0f, 226.0f - 104.0f, 208.0f, 208.0f, 1.0f);
 
     groupRule (g, 748.0f, 1064.0f, 456.0f, "MIX");
     paintFooter (g, kFooter);

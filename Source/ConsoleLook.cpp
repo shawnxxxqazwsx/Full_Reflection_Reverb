@@ -24,6 +24,41 @@ ConsoleLook::ConsoleLook()
     setColour (juce::Label::textColourId, text());
 }
 
+void paintRaisedBevel (juce::Graphics& g, juce::Point<float> c, float R)
+{
+    const float bevel = juce::jmax (2.2f, 0.085f * R);
+    const float face = juce::jmax (1.0f, R - bevel);
+    const auto shadow = juce::Colour (0xff8D8D8D);
+
+    juce::Path disc;
+    disc.addEllipse (c.x - R, c.y - R, R * 2.0f, R * 2.0f);
+    // Wide falloff, then the tighter contact shadow. Both sit on the panel.
+    juce::DropShadow (shadow.withAlpha (0.38f),
+                      juce::jmax (1, juce::roundToInt (0.40f * R)),
+                      { juce::roundToInt (0.06f * R), juce::roundToInt (0.30f * R) })
+        .drawForPath (g, disc);
+    juce::DropShadow (shadow.withAlpha (0.62f),
+                      juce::jmax (1, juce::roundToInt (0.12f * R)),
+                      { juce::roundToInt (0.04f * R), juce::roundToInt (0.22f * R) })
+        .drawForPath (g, disc);
+
+    juce::ColourGradient metal (juce::Colour (0xffF7F7F7), c.x, c.y - R,
+                                juce::Colour (0xffB5B5B5), c.x, c.y + R, false);
+    metal.addColour (0.42, juce::Colour (0xffC8C8C8));
+    g.setGradientFill (metal);
+    g.fillEllipse (c.x - R, c.y - R, R * 2.0f, R * 2.0f);
+
+    juce::Path lip;
+    lip.addCentredArc (c.x, c.y, R - 0.7f, R - 0.7f, 0.0f,
+                       -2.35f, -0.80f, true);
+    g.setColour (juce::Colours::white.withAlpha (0.80f));
+    g.strokePath (lip, juce::PathStrokeType (1.1f, juce::PathStrokeType::curved,
+                                             juce::PathStrokeType::rounded));
+
+    g.setColour (juce::Colour (0xff040405));
+    g.fillEllipse (c.x - face, c.y - face, face * 2.0f, face * 2.0f);
+}
+
 void ConsoleLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
                                     float pos, float a0, float a1, juce::Slider& s)
 {
@@ -41,28 +76,7 @@ void ConsoleLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int 
     const float trackW = R >= 60.0f ? 2.0f : R >= 30.0f ? 1.25f : 1.1f;
     const float dotR = juce::jmin (3.2f, juce::jmax (1.8f, 0.065f * R));
     const float arcR = R * 0.64f;
-
-    {
-        juce::ColourGradient bezel (hot ? bezTop().brighter (0.04f) : bezTop(),
-                                    c.x, c.y - R, bezBot(), c.x, c.y + R, false);
-        g.setGradientFill (bezel);
-        g.fillEllipse (c.x - R, c.y - R, R * 2.0f, R * 2.0f);
-    }
-
-    const float groove = R * 0.90f;
-    g.setColour (neuDark().withAlpha (0.35f));
-    g.drawEllipse (c.x - groove, c.y - groove, groove * 2.0f, groove * 2.0f, 1.2f);
-
-    const float face = R * 0.80f;
-    {
-        juce::ColourGradient disc (discTop(), c.x, c.y - face, discBot(), c.x, c.y + face, false);
-        g.setGradientFill (disc);
-        g.fillEllipse (c.x - face, c.y - face, face * 2.0f, face * 2.0f);
-        juce::ColourGradient shine (white().withAlpha (0.07f), c.x - 0.25f * R, c.y - 0.35f * R,
-                                    white().withAlpha (0.0f), c.x - 0.25f * R, c.y - 0.35f * R + 0.6f * R, true);
-        g.setGradientFill (shine);
-        g.fillEllipse (c.x - face, c.y - face, face * 2.0f, face * 2.0f);
-    }
+    paintRaisedBevel (g, c, R);
 
     auto angleOf = [&] (float v)
     {

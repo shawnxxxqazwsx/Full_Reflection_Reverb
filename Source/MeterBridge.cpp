@@ -1,4 +1,5 @@
 #include "MeterBridge.h"
+#include "ConsoleLook.h"
 
 #include <cmath>
 
@@ -98,16 +99,9 @@ void MeterBridge::paint (juce::Graphics& g)
                                            juce::PathStrokeType::butt);
 
     {
-        juce::ColourGradient bezel (bezTop(), kCx, kCy - 148.0f, bezBot(), kCx, kCy + 148.0f, false);
-        g.setGradientFill (bezel);
-        g.fillEllipse (kCx - 148.0f, kCy - 148.0f, 296.0f, 296.0f);
-        juce::ColourGradient well (dispTop(), kCx, kCy - 136.0f, dispBot(), kCx, kCy + 136.0f, false);
-        g.setGradientFill (well);
-        g.fillEllipse (kCx - 136.0f, kCy - 136.0f, 272.0f, 272.0f);
-        juce::ColourGradient bottomGlow (meterGlow().withAlpha (0.10f), kCx, kCy + 80.0f,
-                                         meterGlow().withAlpha (0.0f), kCx, kCy + 80.0f, true);
-        g.setGradientFill (bottomGlow);
-        g.fillEllipse (kCx - 136.0f, kCy - 20.0f, 272.0f, 200.0f);
+        const float windowR = 136.0f;
+        const float bevel = juce::jmax (2.2f, 0.085f * windowR);
+        paintRaisedBevel (g, { kCx, kCy }, windowR + bevel);
     }
 
     g.setFont (font (10.0f, Weight::semibold));

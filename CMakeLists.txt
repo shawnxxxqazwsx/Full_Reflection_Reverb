@@ -112,6 +112,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
         Source/ConsoleLook.cpp
         Source/ConsoleKnob.cpp
         Source/MeterBridge.cpp
+        Source/PositionPad.cpp
         Source/RoomPlanComponent.cpp
         Source/ElevationComponent.cpp
         Source/RoomPlanPanel.cpp
@@ -146,6 +147,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
             Source/ConsoleLook.h
             Source/ConsoleKnob.h
             Source/MeterBridge.h
+            Source/PositionPad.h
     )
 
     target_include_directories(FullReflectionReverb PRIVATE Source)

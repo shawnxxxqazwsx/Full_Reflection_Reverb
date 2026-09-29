@@ -4,14 +4,15 @@
 #include "ConsoleLook.h"
 #include "MeterBridge.h"
 #include "PluginProcessor.h"
+#include "PositionPad.h"
 
 #include <functional>
 #include <vector>
 
-/** v4-2 D-Y1 knobs console. Fixed zones (header, LED tabs, Early/Late, Scatter,
-    RT60, meter, Mix) stay put; only the lower-left and lower-centre change
-    with the tab. Laid out at 1100 × 640 and scaled by one transform
-    (75 / 100 / 125 / 150 / 200 %). */
+/** v4-2 D-Y1 knobs console on one faceplate. Header, RT60, meter and Mix stay
+    put. Early/Late and Scatter sit on Master, Character and Reflections;
+    Advanced replaces that column with the plan. Laid out at 1100 × 640 and
+    scaled by one transform (75 / 100 / 125 / 150 / 200 %). */
 class FullReflectionReverbEditor final : public juce::AudioProcessorEditor,
                                          private juce::Timer,
                                          private juce::KeyListener
@@ -69,6 +70,7 @@ private:
     const Help* helpFor (juce::Component*) const;
 
     void layoutConsole();
+    void placeSharedKnobs();
     void applySizeMenu (int comboId);
     void showScaleMenu();
 
@@ -87,8 +89,8 @@ private:
     juce::TextButton tabs_[4];
     int tab_ = 0;
 
-    // Master — TAIL (left) + T60 (centre). Output lives in the fixed Mix group.
-    Knob preDelay_    { "Pre-Delay",    64, fr::ui::Group::decay, false, fr::ui::LabelStyle::page };
+    // Master — Pre-Delay shares the top row; TAIL is the three knobs below.
+    Knob preDelay_    { "Pre-Delay",    80, fr::ui::Group::decay, false, fr::ui::LabelStyle::fixed };
     Knob hfDamp_      { "HF Damping",   64, fr::ui::Group::tone,  false, fr::ui::LabelStyle::page };
     Knob modulation_  { "Modulation",   64, fr::ui::Group::tone,  false, fr::ui::LabelStyle::page };
     Knob stereoWidth_ { "Stereo Width", 64, fr::ui::Group::tone,  false, fr::ui::LabelStyle::page };
@@ -103,15 +105,12 @@ private:
     Knob aim_   { "Ceiling Aim",   60, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
     juce::ComboBox sizeBox_, shapeBox_, ceilBox_;
 
-    // Advanced — SOURCE + LISTENER (left), ENGINE (centre). No binaural control.
+    // Advanced — plan (left, X/Y) + height knobs (Src Z / Lis Z) + ENGINE.
     Knob order_  { "ISM Order",  48, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
     Knob inject_ { "FDN Inject", 48, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
-    Knob srcX_ { "Src X", 60, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
-    Knob srcY_ { "Src Y", 60, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
-    Knob srcZ_ { "Src Z", 60, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
-    Knob lisX_ { "Lis X", 60, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
-    Knob lisY_ { "Lis Y", 60, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
-    Knob lisZ_ { "Lis Z", 60, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
+    Knob srcZ_ { "Src Height", 64, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
+    Knob lisZ_ { "Lis Height", 64, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
+    PositionPad plan_;
     juce::ToggleButton randomize_ { "Randomize ISM" };
 
     // Reflections — FACES (left) + WALL (centre).
