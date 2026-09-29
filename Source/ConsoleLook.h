@@ -7,7 +7,8 @@ namespace fr::ui
     /** Flat silk-screen console. Buttons read their role from the "role"
         property: "tab", "toggle", "header" (default). */
     /** C4h raised shoulder. Outer radius R, bevel max(2.2, 0.085R), flat disc #040405.
-        Concentric bands follow the circle. The panel shadow is a short bottom crescent. */
+        Panel shadow is the light-from-above DropShadow. Knobs up to Ø80 keep that
+        spread; RT60 and the meter ring clamp it to a tight bevel. */
     void paintRaisedBevel (juce::Graphics& g, juce::Point<float> centre, float outerR);
 
     class ConsoleLook final : public juce::LookAndFeel_V4
