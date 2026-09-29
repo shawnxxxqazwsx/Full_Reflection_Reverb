@@ -419,6 +419,80 @@ int main()
                     "HOA bypass does not leave raw R on ACN1");
     }
 
+    // Toggling bypass must not step the output gain. Dry/wet 0 is already
+    // encoded dry times the smoothed gain, so a bypass window in the middle
+    // of an output-gain ramp has to match a render that never bypasses.
+    {
+        constexpr int kBlock = 128;
+        constexpr int kBlocks = 16;
+        constexpr int N = kBlock * kBlocks;
+        constexpr double fs = 48000.0;
+        auto renderGain = [&] (const juce::AudioChannelSet& outSet, bool toggle)
+        {
+            auto p = std::make_unique<FullReflectionReverbProcessor>();
+            expectTrue (setLayout (*p, juce::AudioChannelSet::stereo(), outSet),
+                        "bypass-ramp layout accepted");
+            setParam (*p, IDs::dryWet, 0.0f);
+            setParam (*p, IDs::outputGain, 0.0f);
+            p->prepareToPlay (fs, kBlock);
+            const int nOut = p->getTotalNumOutputChannels();
+            std::vector<float> y ((size_t) N, 0.0f);
+            juce::MidiBuffer midi;
+            for (int b = 0; b < kBlocks; ++b)
+            {
+                if (b == 2)
+                    setParam (*p, IDs::outputGain, 12.0f);
+                if (toggle && b == 4)
+                    setParam (*p, IDs::bypass, 1.0f);
+                if (toggle && b == 8)
+                    setParam (*p, IDs::bypass, 0.0f);
+                juce::AudioBuffer<float> chunk (nOut, kBlock);
+                chunk.clear();
+                for (int i = 0; i < kBlock; ++i)
+                {
+                    chunk.setSample (0, i, 0.20f);
+                    if (chunk.getNumChannels() > 1)
+                        chunk.setSample (1, i, -0.15f);
+                }
+                p->processBlock (chunk, midi);
+                for (int i = 0; i < kBlock; ++i)
+                    y[(size_t) (b * kBlock + i)] = chunk.getSample (0, i);
+            }
+            return y;
+        };
+        const juce::AudioChannelSet sets[] = {
+            juce::AudioChannelSet::stereo(),
+            juce::AudioChannelSet::ambisonic (3),
+        };
+        const char* names[] = { "stereo", "HOA3" };
+        for (int li = 0; li < 2; ++li)
+        {
+            const auto steady = renderGain (sets[li], false);
+            const auto toggled = renderGain (sets[li], true);
+            double maxD = 0.0;
+            double maxStep = 0.0;
+            for (int i = 0; i < N; ++i)
+            {
+                maxD = std::max (maxD, (double) std::abs (steady[(size_t) i] - toggled[(size_t) i]));
+                if (i > 0)
+                    maxStep = std::max (maxStep, (double) std::abs (toggled[(size_t) i] - toggled[(size_t) i - 1]));
+            }
+            std::printf ("  bypass-ramp %-8s max|toggle-steady|=%.3e  max adjacent=%.4f\n",
+                         names[li], maxD, maxStep);
+            char msg[160];
+            std::snprintf (msg, sizeof msg,
+                           "%s bypass toggle matches the smoothed gain (max diff %.3e)",
+                           names[li], maxD);
+            expectTrue (maxD < 1.0e-4, msg);
+            // A raw jump to +12 dB on the 0.20 input is about 0.60.
+            // One 30 ms smoother step is about 0.0004.
+            std::snprintf (msg, sizeof msg,
+                           "%s bypass toggle adjacent step %.4f stays under 0.01",
+                           names[li], maxStep);
+            expectTrue (maxStep < 0.01, msg);
+        }
+    }
+
     // Full HOA in → HOA out stays a straight dry passthrough.
     {
         FullReflectionReverbProcessor p;

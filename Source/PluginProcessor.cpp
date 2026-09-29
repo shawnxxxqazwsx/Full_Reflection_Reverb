@@ -733,12 +733,14 @@ float FullReflectionReverbProcessor::dryAtHost (int host, int nIn, float in0, fl
 void FullReflectionReverbProcessor::processBypass (juce::AudioBuffer<float>& buffer,
                                                    int n, int nIn, int nOut)
 {
-    // dry/wet 0 uses output gain and constant-power 1. Bypass must write
-    // that same encoded dry, including on a stereo-in / HOA-out bus.
-    const float g = fr::dbToGain (readParam (IDs::outputGain));
+    // dry/wet 0 uses the smoothed output gain and constant-power 1. Bypass
+    // must write that same encoded dry, and it must keep advancing gainSm_.
+    // A raw read of outputGain steps the level when Bypass is toggled
+    // mid-ramp, or when the knob moved while bypassed.
     float pIn = 0.0f, pOut = 0.0f;
     for (int i = 0; i < n; ++i)
     {
+        const float g = gainSm_.getNextValue();
         const float in0 = nIn > 0 ? buffer.getReadPointer (0)[i] : 0.0f;
         const float in1 = nIn > 1 ? buffer.getReadPointer (1)[i] : 0.0f;
         pIn = std::max (pIn, std::max (std::abs (in0), std::abs (in1)));
@@ -926,6 +928,10 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
     if (n <= 0)
         return;
 
+    // Advance the output-gain ramp on the bypass path too, so a toggle
+    // cannot jump from the smoothed value to the raw knob.
+    gainSm_.setTargetValue (fr::dbToGain (readParam (IDs::outputGain)));
+
     if (readParam (IDs::bypass) >= 0.5f)
     {
         processBypass (buffer, n, nIn, nOut);
@@ -939,7 +945,6 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
 
     dryWetSm_.setTargetValue (readParam (IDs::dryWet));
     mixSm_.setTargetValue (readParam (IDs::earlyLateMix));
-    gainSm_.setTargetValue (fr::dbToGain (readParam (IDs::outputGain)));
     settingSm_.setTargetValue (wetSettingTarget());
 
     if (nOut > 2)
