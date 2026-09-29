@@ -18,6 +18,7 @@ namespace fr::ui
     inline juce::Colour neuDark()    { return argb (0xffA3A7B2); }
     inline juce::Colour text()       { return argb (0xff1E2027); }
     inline juce::Colour text2()      { return argb (0xff5A5E69); }
+    // Spec §2.1 brand magenta. Logo, LED lamps, focus ring, Bypass icon.
     inline juce::Colour accent()     { return argb (0xffC8177A); }
     inline juce::Colour accentLight(){ return argb (0xffFF8CC6); }
     inline juce::Colour brandInk()   { return argb (0xffB5146D); }
@@ -39,8 +40,8 @@ namespace fr::ui
     inline juce::Colour meterTrack() { return argb (0xff1E2029); }
     inline juce::Colour mScale()     { return argb (0xff8A8FA0); }
     inline juce::Colour mLabel()     { return argb (0xffC3C6D2); }
-    inline juce::Colour peakHold()   { return argb (0xffFEF7EA); }
-    inline juce::Colour meterIO()    { return argb (0xffFDECCE); }
+    inline juce::Colour peakHold()   { return argb (0xffFFFBF4); }
+    inline juce::Colour meterIO()    { return argb (0xffFEF3E0); }
     inline juce::Colour meterIOEdge(){ return argb (0xffC4B08A); }
     inline juce::Colour over()       { return argb (0xffFF4D6D); }
     inline juce::Colour ledOffTop()  { return argb (0xff3A3C46); }
@@ -62,10 +63,10 @@ namespace fr::ui
     {
         switch (g)
         {
-            case Group::decay: return { argb (0xffFFE40D), argb (0xffFFF7B6), argb (0xff645C14), argb (0xff736000) };
-            case Group::space: return { argb (0xff47C8FF), argb (0xffC8EEFF), argb (0xff245269), argb (0xff0066A6) };
-            case Group::tone:  return { argb (0xffC95CFF), argb (0xffEFCEFF), argb (0xff512C69), argb (0xff8D40B2) };
-            case Group::mix:   return { argb (0xff00C24A), argb (0xffB2EDC9), argb (0xff0B502A), argb (0xff00742C) };
+            case Group::decay: return { argb (0xffF6DC2E), argb (0xffFCF4C0), argb (0xff615920), argb (0xff725F02) };
+            case Group::space: return { argb (0xff40B5FC), argb (0xffC6E9FE), argb (0xff214B68), argb (0xff036799) };
+            case Group::tone:  return { argb (0xffC78FEF), argb (0xffEEDDFA), argb (0xff513E63), argb (0xff79459B) };
+            case Group::mix:   return { argb (0xff0DC79D), argb (0xffB6EEE2), argb (0xff105147), argb (0xff037258) };
         }
         return groupOf (Group::decay);
     }
@@ -76,44 +77,59 @@ namespace fr::ui
     inline constexpr int kDefaultScale = 100;
     inline constexpr float kMinFontPx = 10.0f;
 
-    // ExtraBold (800) is not bundled; 750/780 fall back to Bold (700).
-    enum class Weight { regular, medium, semibold, bold };
+    // Comfortaa is display (title, LED names, group titles). Figtree is everything else.
+    // Figtree instances have tnum frozen into the cmap, so readouts are tabular.
+    enum class Family { display, text };
+    enum class Weight { light, semibold, medium, bold, extra, black };
 
-    inline juce::Typeface::Ptr typefaceFor (Weight w)
+    inline juce::Typeface::Ptr typefaceFor (Family family, Weight w)
     {
         struct Faces
         {
-            juce::Typeface::Ptr regular, medium, semibold, bold;
+            juce::Typeface::Ptr display300, display600, display700;
+            juce::Typeface::Ptr text600, text650, text700, text750, text800;
             Faces()
             {
-                regular  = juce::Typeface::createSystemTypefaceFor (FrrFonts::InterRegular_ttf,
-                                                                    (size_t) FrrFonts::InterRegular_ttfSize);
-                medium   = juce::Typeface::createSystemTypefaceFor (FrrFonts::InterMedium_ttf,
-                                                                    (size_t) FrrFonts::InterMedium_ttfSize);
-                semibold = juce::Typeface::createSystemTypefaceFor (FrrFonts::InterSemiBold_ttf,
-                                                                    (size_t) FrrFonts::InterSemiBold_ttfSize);
-                bold     = juce::Typeface::createSystemTypefaceFor (FrrFonts::InterBold_ttf,
-                                                                    (size_t) FrrFonts::InterBold_ttfSize);
+                auto load = [] (const char* data, int size)
+                {
+                    return juce::Typeface::createSystemTypefaceFor (data, (size_t) size);
+                };
+                display300 = load (FrrFonts::Comfortaa300_ttf, FrrFonts::Comfortaa300_ttfSize);
+                display600 = load (FrrFonts::Comfortaa600_ttf, FrrFonts::Comfortaa600_ttfSize);
+                display700 = load (FrrFonts::Comfortaa700_ttf, FrrFonts::Comfortaa700_ttfSize);
+                text600 = load (FrrFonts::Figtree600_ttf, FrrFonts::Figtree600_ttfSize);
+                text650 = load (FrrFonts::Figtree650_ttf, FrrFonts::Figtree650_ttfSize);
+                text700 = load (FrrFonts::Figtree700_ttf, FrrFonts::Figtree700_ttfSize);
+                text750 = load (FrrFonts::Figtree750_ttf, FrrFonts::Figtree750_ttfSize);
+                text800 = load (FrrFonts::Figtree800_ttf, FrrFonts::Figtree800_ttfSize);
             }
         };
         static const Faces faces;
+        if (family == Family::display)
+        {
+            if (w == Weight::light) return faces.display300 != nullptr ? faces.display300 : faces.display600;
+            if (w == Weight::semibold || w == Weight::medium) return faces.display600;
+            return faces.display700 != nullptr ? faces.display700 : faces.display600;
+        }
         switch (w)
         {
-            case Weight::medium:   return faces.medium   != nullptr ? faces.medium   : faces.regular;
-            case Weight::semibold: return faces.semibold != nullptr ? faces.semibold : faces.regular;
-            case Weight::bold:     return faces.bold     != nullptr ? faces.bold     : faces.semibold;
-            case Weight::regular:  break;
+            case Weight::light:
+            case Weight::semibold: return faces.text600;
+            case Weight::medium:   return faces.text650;
+            case Weight::bold:     return faces.text700;
+            case Weight::extra:    return faces.text750;
+            case Weight::black:    return faces.text800;
         }
-        return faces.regular;
+        return faces.text600;
     }
 
-    inline juce::Font font (float height, Weight weight = Weight::regular)
+    inline juce::Font font (float height, Weight weight = Weight::semibold, Family family = Family::text)
     {
         height = juce::jmax (kMinFontPx, height);
-        if (auto tf = typefaceFor (weight))
+        if (auto tf = typefaceFor (family, weight))
             return juce::Font (juce::FontOptions{}.withTypeface (tf).withHeight (height));
         auto f = juce::Font (juce::FontOptions{}.withHeight (height));
-        return weight == Weight::regular ? f : f.boldened();
+        return weight == Weight::light || weight == Weight::semibold ? f : f.boldened();
     }
 
     inline juce::String u8 (const char* s) { return juce::String (juce::CharPointer_UTF8 (s)); }

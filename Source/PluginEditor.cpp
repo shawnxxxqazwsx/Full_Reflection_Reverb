@@ -54,11 +54,11 @@ namespace
 
     void groupRule (juce::Graphics& g, float x0, float x1, float y, const juce::String& title)
     {
-        auto f = font (11.0f, Weight::bold).withExtraKerningFactor (0.14f);
+        auto f = font (11.0f, Weight::bold, Family::display).withExtraKerningFactor (2.2f / 11.0f);
         const float tw = textWidth (f, title);
         const float mid = (x0 + x1) * 0.5f;
-        const float gap = tw * 0.5f + 10.0f;
-        g.setColour (text().withAlpha (0.40f));
+        const float gap = tw * 0.5f + 12.0f;
+        g.setColour (text().withAlpha (0.55f));
         g.drawLine (x0, y, mid - gap, y, 1.2f);
         g.drawLine (mid + gap, y, x1, y, 1.2f);
         g.setFont (f);
@@ -331,7 +331,7 @@ void FullReflectionReverbEditor::setupPages()
         groupRule (g, 36.0f, 352.0f, 266.0f, "ROOM");
         groupRule (g, 36.0f, 352.0f, 428.0f, "CEILING");
         groupRule (g, 404.0f, 696.0f, 402.0f, "MODEL");
-        g.setFont (font (11.0f, Weight::semibold));
+        g.setFont (font (11.0f, Weight::medium));
         g.setColour (text2());
         const char* labels[] = { "Size", "Shape", "Ceiling" };
         const int ys[] = { 438, 490, 542 };
@@ -534,10 +534,10 @@ void FullReflectionReverbEditor::paintConsole (juce::Graphics& g)
     brandMark (g);
 
     {
-        auto f = font (17.0f, Weight::regular).withExtraKerningFactor (1.6f / 17.0f);
+        auto f = font (21.0f, Weight::light, Family::display).withExtraKerningFactor (2.6f / 21.0f);
         g.setFont (f);
         g.setColour (text());
-        g.drawText ("Lumora Veil", 392, 62, 316, 24, juce::Justification::centred, false);
+        g.drawText ("Lumora Veil", 430, 63, 240, 22, juce::Justification::centred, false);
         g.setColour (text2().withAlpha (0.45f));
         g.drawLine (470.0f, 94.0f, 630.0f, 94.0f, 1.0f);
     }
@@ -559,7 +559,7 @@ void FullReflectionReverbEditor::paintFooter (juce::Graphics& g, juce::Rectangle
     g.fillRect (r);
 
     auto row = r.reduced (16, 6);
-    const auto nameFont = font (11.0f, Weight::semibold);
+    const auto nameFont = font (11.0f, Weight::medium);
     g.setFont (nameFont);
     g.setColour (hdrText());
     const int nw = (int) std::ceil (textWidth (nameFont, h->name)) + 10;
@@ -569,7 +569,7 @@ void FullReflectionReverbEditor::paintFooter (juce::Graphics& g, juce::Rectangle
     const juce::String value = h->value ? h->value() : juce::String();
     if (value.isNotEmpty())
     {
-        const auto vf = font (11.0f, Weight::medium);
+        const auto vf = font (11.0f, Weight::semibold);
         g.setFont (vf);
         g.setColour (hdrText());
         const int vw = (int) std::ceil (textWidth (vf, value)) + 12;
@@ -580,7 +580,7 @@ void FullReflectionReverbEditor::paintFooter (juce::Graphics& g, juce::Rectangle
     juce::String sentence = h->sentence;
     if (h->target == &ceilBox_)
         sentence = u8 (fr::ceilingHonestyTooltip ((fr::CeilingType) juce::jmax (0, ceilBox_.getSelectedItemIndex())));
-    g.setFont (font (11.0f, Weight::regular));
+    g.setFont (font (11.0f, Weight::semibold));
     g.setColour (hdrText2());
     g.drawFittedText (sentence, row, juce::Justification::centredLeft, 1, 1.0f);
 }
