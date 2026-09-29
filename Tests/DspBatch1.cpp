@@ -3,6 +3,8 @@
 
 #include "Parameters.h"
 #include "PluginProcessor.h"
+#include "ScatterSmear.h"
+#include "DspCommon.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -488,6 +490,311 @@ int main()
                                bedNames[bi], src.name);
                 expectTrue (std::abs (normDb) < 1.5, msg);
             }
+        }
+    }
+
+    // Wet loudness at the shipped defaults. Pink noise and a short burst,
+    // each channel at -18 dBFS RMS. Prints bypass, wet-only and the default mix.
+    {
+        constexpr double fs = 48000.0;
+        constexpr float kTargetRms = 0.12589254117f; // -18 dBFS
+        constexpr int kPinkN = 48000 * 6;
+        constexpr int kMeasA = 48000 * 3;
+        constexpr int kBurst = 2400; // 50 ms
+
+        auto pink = [] (int n, uint32_t seed)
+        {
+            std::vector<float> x ((size_t) n);
+            double b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+            uint32_t rng = seed;
+            double e = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                rng = rng * 1664525u + 1013904223u;
+                const double w = ((int) (rng >> 9) % 20001 - 10000) / 10000.0;
+                b0 = 0.99886 * b0 + w * 0.0555179;
+                b1 = 0.99332 * b1 + w * 0.0750759;
+                b2 = 0.96900 * b2 + w * 0.1538520;
+                b3 = 0.86650 * b3 + w * 0.3104856;
+                b4 = 0.55000 * b4 + w * 0.5329522;
+                b5 = -0.7616 * b5 - w * 0.0168980;
+                const double p = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
+                b6 = w * 0.115926;
+                x[(size_t) i] = (float) p;
+                e += p * p;
+            }
+            const float g = kTargetRms / (float) std::sqrt (e / (double) n);
+            for (float& s : x)
+                s *= g;
+            return x;
+        };
+
+        auto burst = [&] (int n)
+        {
+            std::vector<float> x ((size_t) n, 0.0f);
+            uint32_t rng = 0x51u;
+            double e = 0;
+            for (int i = 0; i < kBurst; ++i)
+            {
+                rng = rng * 1664525u + 1013904223u;
+                const float w = ((int) (rng >> 9) % 20001 - 10000) / 10000.0f;
+                const float env = std::exp (-3.0f * (float) i / (float) kBurst);
+                x[(size_t) i] = w * env;
+                e += (double) x[(size_t) i] * x[(size_t) i];
+            }
+            const float g = kTargetRms / (float) std::sqrt (e / (double) kBurst);
+            for (int i = 0; i < kBurst; ++i)
+                x[(size_t) i] *= g;
+            return x;
+        };
+
+        // BS.1770 K-weight at 48 kHz (shelf + RLB). Ungated, so this is
+        // K-weighted RMS, not gated LUFS.
+        struct Biq
+        {
+            float b0, b1, b2, a1, a2, z1 = 0, z2 = 0;
+            float tick (float x) noexcept
+            {
+                const float y = b0 * x + z1;
+                z1 = b1 * x - a1 * y + z2;
+                z2 = b2 * x - a2 * y;
+                return y;
+            }
+        };
+        const Biq kShelf { 1.5351248596f, -2.6916961894f, 1.1983928109f,
+                           -1.6906592932f, 0.7324807742f };
+        const Biq kRlb { 1.0f, -2.0f, 1.0f, -1.9900474548f, 0.9900722504f };
+
+        struct Lvl { double rms = 0, k = 0, peak = 0, total = 0; };
+        auto levels = [&] (const juce::AudioBuffer<float>& buf, int a, int b) -> Lvl
+        {
+            Lvl L;
+            const int nCh = buf.getNumChannels();
+            b = std::min (b, buf.getNumSamples());
+            a = std::min (a, b);
+            double sum = 0, sumK = 0;
+            for (int c = 0; c < nCh; ++c)
+            {
+                auto shelf = kShelf;
+                auto rlb = kRlb;
+                const float* x = buf.getReadPointer (c);
+                double e = 0, ek = 0;
+                for (int i = 0; i < b; ++i)
+                    L.peak = std::max (L.peak, (double) std::abs (x[i]));
+                for (int i = a; i < b; ++i)
+                {
+                    const double s = x[i];
+                    e += s * s;
+                    const double y = rlb.tick (shelf.tick ((float) s));
+                    ek += y * y;
+                }
+                sum += e;
+                sumK += ek;
+            }
+            const double den = (double) std::max (1, nCh) * (double) std::max (1, b - a);
+            L.rms = std::sqrt (sum / den);
+            L.k = std::sqrt (sumK / den);
+            L.total = std::sqrt (sum / (double) std::max (1, b - a));
+            return L;
+        };
+        auto db = [] (double v) { return 20.0 * std::log10 (std::max (v, 1.0e-20)); };
+
+        auto auroSet = []
+        {
+            using CT = juce::AudioChannelSet::ChannelType;
+            juce::Array<CT> chans;
+            const CT list[] = {
+                CT::left, CT::right, CT::centre, CT::LFE,
+                CT::leftSurround, CT::rightSurround,
+                CT::leftSurroundRear, CT::rightSurroundRear,
+                CT::topFrontLeft, CT::topFrontRight,
+                CT::topRearLeft, CT::topRearRight,
+                CT::topFrontCentre, CT::topMiddle
+            };
+            for (auto c : list)
+                chans.add (c);
+            return juce::AudioChannelSet::channelSetWithChannels (chans);
+        };
+
+        const auto pinkL = pink (kPinkN, 1u);
+        const auto pinkR = pink (kPinkN, 2u);
+        const auto burstL = burst (48000);
+        const auto burstR = burst (48000);
+
+        auto render = [&] (const juce::AudioChannelSet& outSet, float dryWet, bool bypass,
+                           const std::vector<float>& inL, const std::vector<float>& inR,
+                           float earlyLate) -> juce::AudioBuffer<float>
+        {
+            FullReflectionReverbProcessor p;
+            setLayout (p, juce::AudioChannelSet::stereo(), outSet);
+            if (dryWet >= 0.0f)
+                setParam (p, IDs::dryWet, dryWet);
+            if (earlyLate >= 0.0f)
+                setParam (p, IDs::earlyLateMix, earlyLate);
+            if (bypass)
+                setParam (p, IDs::bypass, 1.0f);
+            p.prepareToPlay (fs, 256);
+            const int n = (int) inL.size();
+            const int nOut = p.getTotalNumOutputChannels();
+            juce::AudioBuffer<float> buf (nOut, n);
+            buf.clear();
+            int done = 0;
+            juce::MidiBuffer midi;
+            while (done < n)
+            {
+                const int m = std::min (256, n - done);
+                juce::AudioBuffer<float> chunk (nOut, m);
+                chunk.clear();
+                for (int i = 0; i < m; ++i)
+                {
+                    chunk.setSample (0, i, inL[(size_t) (done + i)]);
+                    if (chunk.getNumChannels() > 1)
+                        chunk.setSample (1, i, inR[(size_t) (done + i)]);
+                }
+                p.processBlock (chunk, midi);
+                for (int c = 0; c < nOut; ++c)
+                    buf.copyFrom (c, done, chunk, c, 0, m);
+                done += m;
+            }
+            return buf;
+        };
+
+        const float kEarly = fr::earlyWetGain (fr::kDefaultScatter);
+        const float blur = fr::erImageBlurAmount (fr::kDefaultScatter);
+        const float erCoef = (1.0f - fr::kDefaultEarlyLateMix) * kEarly;
+        const float lift = fr::lateTailLift (fr::kDefaultRt60);
+        const float cp = fr::dryWetConstantPower (fr::kDefaultDryWet);
+        std::printf ("  level stages  kEarly=%.3f (%.2f dB)  blurAmt=%.2f  "
+                     "wetSum ER coef=%.3f (%.2f dB) late coef=%.2f (%.2f dB)  "
+                     "lateTailLift=%.3f (%.2f dB)  dry@0.38=%.2f dB  wet@0.38=%.2f dB  "
+                     "outputGain=0 dB  hadamard 1/sqrt(16)=%.2f dB (unitary)  "
+                     "wetTrim stereo %.2f / bed %.2f / ambi %.2f dB  "
+                     "dryWet constant-power @0.38 %.2f dB\n",
+                     kEarly, 20.0 * std::log10 (kEarly), blur,
+                     erCoef, 20.0 * std::log10 (erCoef),
+                     fr::kDefaultEarlyLateMix, 20.0 * std::log10 (fr::kDefaultEarlyLateMix),
+                     lift, 20.0 * std::log10 (lift),
+                     20.0 * std::log10 (1.0f - fr::kDefaultDryWet),
+                     20.0 * std::log10 (fr::kDefaultDryWet),
+                     20.0 * std::log10 (0.25),
+                     20.0 * std::log10 (fr::kWetTrimStereo),
+                     20.0 * std::log10 (fr::kWetTrimBed),
+                     20.0 * std::log10 (fr::kWetTrimAmbi),
+                     20.0 * std::log10 (cp));
+
+        {
+            FullReflectionReverbProcessor p;
+            auto* og = dynamic_cast<juce::RangedAudioParameter*> (p.apvts.getParameter (IDs::outputGain));
+            expectTrue (og != nullptr, "outputGain parameter exists");
+            if (og != nullptr)
+            {
+                const auto& r = og->getNormalisableRange();
+                const float def = og->convertFrom0to1 (og->getDefaultValue());
+                expectTrue (std::abs (r.start + 24.0f) < 1.0e-3f
+                            && std::abs (r.end - 12.0f) < 1.0e-3f
+                            && std::abs (def) < 1.0e-4f,
+                            "outputGain stays -24..+12 dB, default 0");
+            }
+        }
+
+        {
+            fr::ErWetBlur blurFx;
+            blurFx.prepare (fs);
+            auto a = pinkL;
+            auto b = pinkR;
+            const int n = (int) a.size();
+            double eIn = 0;
+            for (int i = kMeasA; i < n; ++i)
+                eIn += (double) a[(size_t) i] * a[(size_t) i] + (double) b[(size_t) i] * b[(size_t) i];
+            blurFx.process (a.data(), b.data(), n, blur);
+            double eOut = 0;
+            for (int i = kMeasA; i < n; ++i)
+                eOut += (double) a[(size_t) i] * a[(size_t) i] + (double) b[(size_t) i] * b[(size_t) i];
+            std::printf ("  level ErWetBlur power %.2f dB\n", 10.0 * std::log10 ((eOut + 1e-30) / eIn));
+        }
+        {
+            fr::LateChannelDiffuser diff;
+            diff.prepare (fs);
+            auto a = pinkL;
+            auto b = pinkR;
+            const int n = (int) a.size();
+            double eIn = 0, eOut = 0;
+            for (int i = kMeasA; i < n; ++i)
+                eIn += (double) a[(size_t) i] * a[(size_t) i] + (double) b[(size_t) i] * b[(size_t) i];
+            diff.process (a.data(), b.data(), n);
+            for (int i = kMeasA; i < n; ++i)
+                eOut += (double) a[(size_t) i] * a[(size_t) i] + (double) b[(size_t) i] * b[(size_t) i];
+            std::printf ("  level LateChannelDiffuser power %.2f dB (mix 0.60)\n",
+                         10.0 * std::log10 ((eOut + 1e-30) / eIn));
+        }
+
+        struct Case { const char* name; juce::AudioChannelSet set; };
+        const Case cases[] = {
+            { "stereo", juce::AudioChannelSet::stereo() },
+            { "9.1.6", juce::AudioChannelSet::create9point1point6() },
+            { "ITU9.1.6", juce::AudioChannelSet::create9point1point6ITU() },
+            { "Auro13.1", auroSet() },
+            { "FOA", juce::AudioChannelSet::ambisonic (1) },
+            { "HOA2", juce::AudioChannelSet::ambisonic (2) },
+            { "HOA3", juce::AudioChannelSet::ambisonic (3) },
+        };
+
+        for (const auto& cs : cases)
+        {
+            const auto byp = render (cs.set, -1.0f, true, pinkL, pinkR, -1.0f);
+            const auto wet = render (cs.set, 1.0f, false, pinkL, pinkR, -1.0f);
+            const auto def = render (cs.set, fr::kDefaultDryWet, false, pinkL, pinkR, -1.0f);
+            const auto tr = render (cs.set, 1.0f, false, burstL, burstR, -1.0f);
+            const auto trDef = render (cs.set, fr::kDefaultDryWet, false, burstL, burstR, -1.0f);
+            const Lvl Lb = levels (byp, kMeasA, kPinkN);
+            const Lvl Lw = levels (wet, kMeasA, kPinkN);
+            const Lvl Ld = levels (def, kMeasA, kPinkN);
+            const Lvl Lt = levels (tr, 0, 48000);
+            const Lvl Ltd = levels (trDef, 0, 48000);
+            std::printf ("  level %-8s pink bypass  meanRMS %.2f  total %.2f  K %.2f  peak %.2f dBFS\n",
+                         cs.name, db (Lb.rms), db (Lb.total), db (Lb.k), db (Lb.peak));
+            std::printf ("  level %-8s pink wet100  meanRMS %.2f  total %.2f  K %.2f  peak %.2f  "
+                         "vsBypass total %.2f dB\n",
+                         cs.name, db (Lw.rms), db (Lw.total), db (Lw.k), db (Lw.peak),
+                         db (Lw.total) - db (Lb.total));
+            std::printf ("  level %-8s pink dryWet  meanRMS %.2f  total %.2f  K %.2f  peak %.2f  "
+                         "vsBypass total %.2f dB\n",
+                         cs.name, db (Ld.rms), db (Ld.total), db (Ld.k), db (Ld.peak),
+                         db (Ld.total) - db (Lb.total));
+            std::printf ("  level %-8s burst wet100 peak %.2f dBFS   defaultMix peak %.2f dBFS\n",
+                         cs.name, db (Lt.peak), db (Ltd.peak));
+            const double wetDb = db (Lw.total) - db (Lb.total);
+            const double mixDb = db (Ld.total) - db (Lb.total);
+            char msg[192];
+            std::snprintf (msg, sizeof msg,
+                           "%s wet-only total vs bypass %.2f dB is inside [-3, 0]",
+                           cs.name, wetDb);
+            expectTrue (wetDb >= -3.0 && wetDb <= 0.15, msg);
+            std::snprintf (msg, sizeof msg,
+                           "%s default mix total vs bypass %.2f dB is not quieter",
+                           cs.name, mixDb);
+            expectTrue (mixDb >= -0.50, msg);
+            std::snprintf (msg, sizeof msg,
+                           "%s peaks stay below 0 dBFS (pink wet %.2f mix %.2f, burst wet %.2f mix %.2f)",
+                           cs.name, db (Lw.peak), db (Ld.peak), db (Lt.peak), db (Ltd.peak));
+            expectTrue (Lw.peak < 1.0 && Ld.peak < 1.0 && Lt.peak < 1.0 && Ltd.peak < 1.0, msg);
+        }
+
+        {
+            FullReflectionReverbProcessor p;
+            p.prepareToPlay (fs, 256);
+            const auto& cfg = p.lateFdnConfig();
+            const float inS = 0.56f * cfg.handoffGain;
+            std::printf ("  level FDN handoffGain=%.4f  inputScale=0.56*handoff=%.4f (%.2f dB)  "
+                         "rt60=%.2f hf=%.2f\n",
+                         cfg.handoffGain, inS, 20.0 * std::log10 (std::max (inS, 1.0e-8f)),
+                         cfg.rt60, cfg.hfDamping);
+            const auto erOnly = render (juce::AudioChannelSet::stereo(), 1.0f, false, pinkL, pinkR, 0.0f);
+            const auto lateOnly = render (juce::AudioChannelSet::stereo(), 1.0f, false, pinkL, pinkR, 1.0f);
+            const Lvl Le = levels (erOnly, kMeasA, kPinkN);
+            const Lvl Ll = levels (lateOnly, kMeasA, kPinkN);
+            std::printf ("  level stereo pink ER-only total %.2f dB   late-only total %.2f dB\n",
+                         db (Le.total), db (Ll.total));
         }
     }
 

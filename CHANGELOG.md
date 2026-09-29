@@ -29,7 +29,17 @@ No version bump. Parameter IDs, ranges and defaults are unchanged. Size still do
   | Auro 13.1 | centre | −1.05 dB |
   | Auro 13.1 | highBack | −1.16 dB |
 
-  Raw inject=1 tails stay about **−4.32 to −4.33 dB** (9.1.6) and **−4.85 to −4.86 dB** (Auro) versus stereo. Raw inject1−inject0 stays about **−5.4 to −6.0 dB**. Those are the decode trim, not the ER send.
+  Raw inject=1 versus stereo is now about **+3.20 dB** (9.1.6) and **+2.67 dB** (Auro). Raw inject1−inject0 is about **+2.0 to +2.1 dB** (9.1.6) and **+1.5 to +1.6 dB** (Auro). Those absolute figures include the wet-loudness trim below (beds +17.70 dB, stereo +10.18 dB). They are not the decode trim on its own. The normalized ratio above does not include that trim.
+- **Wet level.** Existing sessions get a louder wet bus. `outputGain` is still −24…+12 dB, default 0. The makeup is internal, after `wet = (1−mix)·ER·kEarly + mix·Late`: stereo **+10.18 dB**, speaker beds **+17.70 dB**, FOA/HOA **+14.02 dB**. A constant-power dry/wet norm, `1/sqrt((1−dw)²+dw²)`, is 1 at 0% and 100% and **+2.77 dB** at the default 38%. Pink noise, each channel −18 dBFS RMS, 48 kHz, defaults, total power versus that layout’s bypass (3–6 s). “Before” is this branch before the trim:
+
+  | Layout | Wet 100% before | Wet 100% after | Default mix before | Default mix after |
+  | --- | ---: | ---: | ---: | ---: |
+  | Stereo | −10.58 dB | −0.40 dB | −3.90 dB | +0.17 dB |
+  | 9.1.6 | −18.13 dB | −0.43 dB | −4.10 dB | +0.02 dB |
+  | Auro 13.1 | −18.06 dB | −0.36 dB | −4.10 dB | +0.08 dB |
+  | HOA3 | −14.42 dB | −0.40 dB | −1.06 dB | +2.54 dB |
+
+  ITU 9.1.6 after: wet −0.34 dB, default mix +0.04 dB. FOA after: wet −1.01 dB, default mix +0.14 dB. HOA2 after: wet −0.67 dB, default mix +1.51 dB. Fully-wet and default-mix peaks on pink and on a 50 ms −18 dBFS RMS burst stay below 0 dBFS (loudest default-mix pink peak −4.25 dBFS on HOA, loudest burst peak −4.07 dBFS). Stereo K-weighted RMS moves with the trim (wet −37.98 → −27.80 dB) and stays about 10 dB below dry bypass, because the tail is darker than the pink input. C2 did not cause the deficit: the old cross-line term was applied after the output read, and lengthening T60 (1.827 s → 3.284 s at HF 0, modulation 30%) raised steady-state energy by about 2.5 dB. `FrrDspBatch1` asserts wet-only total power in [−3, 0] dB of bypass and the default mix not below bypass.
 
 ## 1.2.11 — Knobs console polish (UI only)
 

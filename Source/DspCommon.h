@@ -183,6 +183,41 @@ inline float earlyWetGain (float scatter) noexcept
     return 0.58f - 0.16f * scatter;
 }
 
+/** Wet-sum makeup so fully-wet pink noise at the default RT60 sits just
+    under the dry input. Measured total-power deficit versus bypass, before
+    this trim (uncorrelated stereo pink, each channel −18 dBFS RMS, 48 kHz,
+    steady 3–6 s, shipped defaults): stereo −10.58 dB, 9.1.6 −18.13 dB,
+    Auro 13.1 −18.06 dB, HOA3 −14.42 dB. The linear gains below are those
+    deficits minus 0.40 dB (stereo +10.18 dB, beds +17.70 dB, Ambisonics
+    +14.02 dB). Beds share one trim. FOA / HOA2 / HOA3 share the HOA3 trim:
+    lower orders omit the higher-ACN decode energy, so they land a little
+    quieter and still inside the same window. Applied after the ER/late
+    sum. Does not change outputGain, kEarly, FDN inputScale_, or decode
+    weights. */
+inline constexpr float kWetTrimStereo = 3.22849412f; // +10.18 dB
+inline constexpr float kWetTrimBed    = 7.67361489f; // +17.70 dB
+inline constexpr float kWetTrimAmbi   = 5.02342590f; // +14.02 dB
+
+inline float wetLoudnessTrim (bool ambisonic, bool speakerBed) noexcept
+{
+    if (ambisonic)
+        return kWetTrimAmbi;
+    if (speakerBed)
+        return kWetTrimBed;
+    return kWetTrimStereo;
+}
+
+/** Linear dry/wet of two equal-RMS uncorrelated signals dips at partial
+    mixes: at the default 0.38, (1−dw)²+dw² = 0.529 (−2.76 dB). This
+    restores that dip. Unity at dry/wet 0 and 1, so bypass and fully-wet
+    are unchanged. It scales dry and wet together, so the knob ratio stays. */
+inline float dryWetConstantPower (float dryWet) noexcept
+{
+    const float d = 1.0f - dryWet;
+    const float w = dryWet;
+    return 1.0f / std::sqrt (std::max (d * d + w * w, 1.0e-8f));
+}
+
 /** Listening-bus blur of specular ER (not the 0.16 FDN inject).
     s=0 stays mostly peaky. Product scatter (~0.30) smears ITD so
     first-order images do not own the wet azimuth. */

@@ -797,12 +797,14 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             bedDiff_.process (latePtr, nSpk, m, lfeIndex_);
 
         const float kEarly = fr::earlyWetGain (readParam (IDs::scatter));
+        const bool ambi = fr::isAmbisonicKind (immersiveKind_);
+        const float wetTrim = fr::wetLoudnessTrim (ambi, ! ambi);
         float pIn = 0.0f, pOut = 0.0f, pEr = 0.0f, pLate = 0.0f;
         for (int i = 0; i < m; ++i)
         {
             const float dw = dryWetSm_.getNextValue();
             const float mix = mixSm_.getNextValue();
-            const float g = gainSm_.getNextValue();
+            const float g = gainSm_.getNextValue() * fr::dryWetConstantPower (dw);
 
             const float in0 = nIn > 0 ? buffer.getReadPointer (0)[done + i] : 0.0f;
             const float in1 = nIn > 1 ? buffer.getReadPointer (1)[done + i] : 0.0f;
@@ -838,7 +840,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
                     continue;
                 const float wet = (1.0f - mix) * earlyN_[(size_t) spk][(size_t) i] * kEarly
                                 + mix * lateN_[(size_t) spk][(size_t) i];
-                buffer.getWritePointer (host)[done + i] += wet * dw * g;
+                buffer.getWritePointer (host)[done + i] += wet * wetTrim * dw * g;
                 pOut = std::max (pOut, std::abs (buffer.getWritePointer (host)[done + i]));
             }
         }
@@ -914,14 +916,15 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
                          fr::erImageBlurAmount (readParam (IDs::scatter)));
 
         const float kEarly = fr::earlyWetGain (readParam (IDs::scatter));
+        const float wetTrim = fr::wetLoudnessTrim (false, false);
         float pIn = 0.0f, pOut = 0.0f, pEr = 0.0f, pLate = 0.0f;
         for (int i = 0; i < m; ++i)
         {
             const float dw = dryWetSm_.getNextValue();
             const float mix = mixSm_.getNextValue();
-            const float g = gainSm_.getNextValue();
-            const float wetL = (1.0f - mix) * earlyL_[(size_t) i] * kEarly + mix * lateL_[(size_t) i];
-            const float wetR = (1.0f - mix) * earlyR_[(size_t) i] * kEarly + mix * lateR_[(size_t) i];
+            const float g = gainSm_.getNextValue() * fr::dryWetConstantPower (dw);
+            const float wetL = ((1.0f - mix) * earlyL_[(size_t) i] * kEarly + mix * lateL_[(size_t) i]) * wetTrim;
+            const float wetR = ((1.0f - mix) * earlyR_[(size_t) i] * kEarly + mix * lateR_[(size_t) i]) * wetTrim;
             outL[done + i] = (inL[done + i] * (1.0f - dw) + wetL * dw) * g;
             outR[done + i] = (inR[done + i] * (1.0f - dw) + wetR * dw) * g;
             pIn = std::max (pIn, std::max (std::abs (inL[done + i]), std::abs (inR[done + i])));
