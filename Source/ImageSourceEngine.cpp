@@ -1131,4 +1131,28 @@ float ImageSourceEngine::publishedTakeoverSeconds() const noexcept
     return readMeta (&CommitMeta::takeoverSeconds, 0.020f);
 }
 
+void ImageSourceEngine::debugSetAudioBusy (bool busy) noexcept
+{
+    audioBusy_.store (busy ? 1 : 0, std::memory_order_release);
+}
+
+double ImageSourceEngine::debugHeardBankStamp() const noexcept
+{
+    if (banks_.empty())
+        return -1.0;
+    const int idx = publishedIndex_.load (std::memory_order_acquire);
+    if (idx < 0 || idx >= kBanks)
+        return -1.0;
+    const auto& bank = banks_[(size_t) idx];
+    double s = (double) bank.count * 1.0e6;
+    const int n = bank.count < 64 ? bank.count : 64;
+    for (int i = 0; i < n; ++i)
+    {
+        const auto& tap = bank.taps[(size_t) i];
+        s += (double) tap.delaySeconds * 1.0e3;
+        s += (double) tap.gainL + (double) tap.gainR;
+    }
+    return s;
+}
+
 } // namespace fr
