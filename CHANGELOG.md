@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased: DSP batch 1
+
+No version bump. Parameter IDs, ranges and defaults are unchanged. Size still does not write RT60. Stereo `process()` is still the stereo entry; 9.1.6, Auro 13.1 and FOA/HOA stay on their buses.
+
+- **C1.** `prepareToPlay` calls `applyLateConfig()` after `rebuildEarly()`. A fresh instance was running `FdnConfig` defaults (RT60 2.5, HF 0.35, modulation 0, Late Width 1.0), and late parameters restored by `setStateInformation` before `prepare` were dropped. After prepare the tank matches the APVTS (shipped defaults 3.20 / 0.28 / 0.30 / 1.20). `FrrDspBatch1` renders an impulse on a fresh processor and on setState-then-prepare.
+- **C2.** Removed the cross-line `diff` term in `process`, `processSurround` and `processSurroundMimo`, so the feedback matrix is the unitary Hadamard again. Modulation depth is a delay excursion (peak **0.50 ms** at 100%, about **0.15 ms** on the loudest line at the 30% default). Each line is a quadrature oscillator with a fixed incommensurate phase; modulated reads are fractional Lagrange. Modulation 0 keeps integer taps. Measured T30 (Schroeder, −5 to −35 dB fit, HF damping 0 so the knob is the full-band T60, knob **3.20 s**):
+
+  | Modulation | Broadband before | 500 Hz–1 kHz before | Broadband after | 500 Hz–1 kHz after |
+  | --- | ---: | ---: | ---: | ---: |
+  | 0% | 3.308 s | 3.308 s | 3.308 s | 3.308 s |
+  | 30% | 1.827 s | 2.016 s | 3.097 s | 3.210 s |
+  | 100% | 1.039 s | 1.225 s | 3.108 s | 3.280 s |
+
+  `IsmSanityCheck` requires each of those six after-values within 10% of 3.20 s.
+- **HF damping 0%.** `roomKeep` and `ceilKeep` no longer shorten the air band when HF damping is 0. They scale in only as the HF knob rises. A large room plus a dome at HF 0 was `t60Hi` **2.415 s** on a 3.20 s knob (ratio 0.755); it is now **3.200 s**. HF above 0 still shortens the air band.
+- **H4.** Mono/stereo dry into a wider output is encoded for that layout. Mono into Ambisonics is W only (SN3D). Stereo into Ambisonics is two virtual sources at ±30° through `encodeHoaAcnSn3d`, equal-power. Mono into a bed goes to centre (equal-power L/R only if the bed has no centre). Stereo into a bed is L to L and R to R. A matching full-bus input (FOA-in, bed-in) stays a channel passthrough.
+- **H5.** Mono/stereo into FOA/HOA still uses `processSurround` (not MIMO) but Late Width goes through `applyLateWidthHoa`, not the bed mean. At width 1.2, W energy stays **1.000×** the width-1 render and Y goes to **1.440×**. The bed law on the same HOA field moved W to **1.395×**.
+- **M5.** Speaker-bed early injection into the FDN is `sum / sqrt(N)` over the non-LFE channels, not a plain average. Same `fdnInject`, ER-driven late energy (inject 1 minus inject 0, divided by the impulse-only tail so the 9.1.6 decode trim cancels), stereo vs 9.1.6: **−8.27 dB before, −2.95 dB after** (`FrrDspBatch1`, 100–625 ms). The raw inject=1 tails stay about **−4.3 dB** apart either way: that sum is the dry sample into the tank plus the decode trim, not the ER send.
+
 ## 1.2.11 — Knobs console polish (UI only)
 
 UI only. No DSP file, parameter ID, range, default or APVTS layout changed; stereo and immersive paths untouched. Size still does not write RT60.

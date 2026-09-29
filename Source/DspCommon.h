@@ -223,9 +223,12 @@ inline float lateTailLift (float rt60) noexcept
 }
 
 /** Honest late T60 split. t60Lo = RT60 × T60 Low (1 = identity).
-    t60Hi = RT60 × T60 High, then HF damping, a mild large-room air
-    term, and ceilingColor. HF damping shortens the air band only —
-    it does not freeze that band near 1 s when RT60 is turned up. */
+    t60Hi = RT60 × T60 High × HF damping. HF damping 0% is no extra
+    air-band shortening: room size and ceilingColor do not pull T60
+    high below RT60 × T60 High. Those two terms scale in with the HF
+    knob (they are not a second absorption control at HF = 0). HF
+    damping shortens the air band only — it does not freeze that band
+    near 1 s when RT60 is turned up. */
 inline void lateT60Bands (float rt60, float t60LoRatio, float t60HiRatio,
                           float hfDamping, float roomMean, float ceilingColor,
                           float& t60Lo, float& t60Hi) noexcept
@@ -238,8 +241,10 @@ inline void lateT60Bands (float rt60, float t60LoRatio, float t60HiRatio,
     const float hfKeep = 1.0f / (1.0f + 2.6f * hf); // 0 → 1, 0.28 → ~0.58, 1 → ~0.28
     const float room = std::max (roomMean, 1.5f);
     const float roomDark = clampf (0.18f * std::log10 (room / 4.333f), 0.0f, 0.22f);
-    const float roomKeep = 1.0f / (1.0f + roomDark * (1.0f - 0.55f * hf));
-    const float ceilKeep = std::max (0.55f, 1.0f - clampf (ceilingColor, 0.0f, 0.12f) * 2.2f);
+    // hf = 0 → roomKeep = 1. Large-room darkening only appears as HF rises.
+    const float roomKeep = 1.0f / (1.0f + roomDark * hf);
+    const float ceilAmt = clampf (ceilingColor, 0.0f, 0.12f) * 2.2f;
+    const float ceilKeep = 1.0f - ceilAmt * hf; // hf = 0 → 1; hf = 1 → 1 − ceilAmt
     t60Hi = clampf (t60 * hiR * hfKeep * roomKeep * ceilKeep, 0.08f, 14.0f);
 }
 

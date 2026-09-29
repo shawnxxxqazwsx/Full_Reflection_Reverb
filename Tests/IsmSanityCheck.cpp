@@ -3002,6 +3002,211 @@ int main()
                     "T60 High 1.4 keeps more air-band tail than T60 High 0.5");
     }
 
+    // D3: HF damping 0% does not shorten the air band via roomKeep / ceilKeep.
+    {
+        float lo = 0.0f, hi = 0.0f;
+        fr::lateT60Bands (3.20f, 1.0f, 1.0f, 0.0f, 14.0f, 0.080f, lo, hi);
+        std::printf ("  HF0 large+dome  t60Hi=%.3f  (knob 3.20, ratio %.3f)\n", hi, hi / 3.20f);
+        expectTrue (std::abs (hi - 3.20f) < 0.02f,
+                    "HF damping 0% does not shorten a large-room dome air band");
+        fr::lateT60Bands (8.0f, 1.0f, 1.0f, 0.0f, 18.0f, 0.080f, lo, hi);
+        std::printf ("  HF0 hall+dome   t60Hi=%.3f  (knob 8.00, ratio %.3f)\n", hi, hi / 8.0f);
+        expectTrue (hi > 7.95f, "HF damping 0% leaves hall+dome T60 high on the knob");
+        fr::lateT60Bands (8.0f, 1.0f, 1.0f, 0.28f, 18.0f, 0.080f, lo, hi);
+        expectTrue (hi < 6.5f, "HF damping above 0 still shortens the air band");
+    }
+
+    // H5: Ambisonic processSurround uses HOA width (W untouched), not the bed mean.
+    {
+        float dec[16 * 16];
+        fr::fillFdnDecodeHoa (3, dec);
+        auto field = [&] (bool hoaWidth, float width, double& eW, double& eY)
+        {
+            fr::FdnReverb fdn;
+            fdn.prepare (48000.0);
+            fr::FdnConfig c;
+            c.sampleRate = 48000.0f;
+            c.rt60 = 1.20f;
+            c.hfDamping = 0.0f;
+            c.modulation = 0.0f;
+            c.lateWidth = width;
+            c.predelaySeconds = 0.0f;
+            c.handoffSeconds = 0.020f;
+            c.handoffGain = 0.40f;
+            fdn.setConfig (c);
+            fdn.setSurroundDecode (dec, 16);
+            fdn.setLateWidthAmbisonic (hoaWidth);
+            constexpr int n = 8192;
+            std::vector<float> in ((size_t) n, 0.0f);
+            in[0] = 1.0f;
+            std::array<std::vector<float>, 16> ch {};
+            float* ptr[16];
+            for (int k = 0; k < 16; ++k)
+            {
+                ch[(size_t) k].assign ((size_t) n, 0.0f);
+                ptr[k] = ch[(size_t) k].data();
+            }
+            fdn.processSurround (in.data(), ptr, 16, n);
+            eW = eY = 0.0;
+            for (int i = 0; i < n; ++i)
+            {
+                eW += (double) ch[0][(size_t) i] * ch[0][(size_t) i];
+                eY += (double) ch[1][(size_t) i] * ch[1][(size_t) i];
+            }
+        };
+        double wRef = 0, yRef = 0, wHoa = 0, yHoa = 0, wBed = 0, yBed = 0;
+        field (true, 1.0f, wRef, yRef);
+        field (true, 1.20f, wHoa, yHoa);
+        field (false, 1.20f, wBed, yBed);
+        const double wRatio = wHoa / std::max (1.0e-18, wRef);
+        const double yRatio = yHoa / std::max (1.0e-18, yRef);
+        const double wBedRatio = wBed / std::max (1.0e-18, wRef);
+        std::printf ("  HOA width  W@1.2/W@1=%.4f  Y@1.2/Y@1=%.4f  bedW@1.2/W@1=%.4f\n",
+                     wRatio, yRatio, wBedRatio);
+        expectTrue (std::abs (wRatio - 1.0) < 0.03,
+                    "HOA lateWidth 1.2 leaves W energy alone");
+        expectTrue (yRatio > 1.30, "HOA lateWidth 1.2 raises Y");
+        expectTrue (std::abs (wBedRatio - 1.0) > std::abs (wRatio - 1.0) + 0.02,
+                    "bed lateWidth would have moved W; HOA path does not");
+    }
+
+    // C2: unitary feedback. Measured T30 (Schroeder, −5…−35 dB) stays on the RT60 knob
+    // with modulation off, at the 30% default, and at 100%. HF damping is 0 so the
+    // air band is the same T60 (D3); the knob is then the full-band decay.
+    {
+        struct Biquad
+        {
+            float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+            float tick (float x) noexcept
+            {
+                const float y = b0 * x + z1;
+                z1 = b1 * x - a1 * y + z2;
+                z2 = b2 * x - a2 * y;
+                return y;
+            }
+        };
+        auto butterLow = [] (float fc, float fs)
+        {
+            const float k = std::tan (3.14159265358979323846f * fc / fs);
+            const float s2 = 1.41421356237f;
+            const float norm = 1.0f / (1.0f + s2 * k + k * k);
+            Biquad b;
+            b.b0 = k * k * norm;
+            b.b1 = 2.0f * b.b0;
+            b.b2 = b.b0;
+            b.a1 = 2.0f * (k * k - 1.0f) * norm;
+            b.a2 = (1.0f - s2 * k + k * k) * norm;
+            return b;
+        };
+        auto butterHigh = [] (float fc, float fs)
+        {
+            const float k = std::tan (3.14159265358979323846f * fc / fs);
+            const float s2 = 1.41421356237f;
+            const float norm = 1.0f / (1.0f + s2 * k + k * k);
+            Biquad b;
+            b.b0 = norm;
+            b.b1 = -2.0f * norm;
+            b.b2 = norm;
+            b.a1 = 2.0f * (k * k - 1.0f) * norm;
+            b.a2 = (1.0f - s2 * k + k * k) * norm;
+            return b;
+        };
+        auto t60Of = [] (const std::vector<float>& power, double fs) -> double
+        {
+            const int n = (int) power.size();
+            std::vector<double> sch ((size_t) n);
+            double acc = 0.0;
+            for (int i = n - 1; i >= 0; --i)
+            {
+                acc += (double) power[(size_t) i];
+                sch[(size_t) i] = acc;
+            }
+            if (sch[0] <= 1.0e-30)
+                return -1.0;
+            double sw = 0, st = 0, sd = 0, stt = 0, std_ = 0;
+            int count = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                if (sch[(size_t) i] <= 0.0)
+                    break;
+                const double db = 10.0 * std::log10 (sch[(size_t) i] / sch[0]);
+                if (db > -5.0)
+                    continue;
+                if (db < -35.0)
+                    break;
+                const double t = (double) i / fs;
+                sw += 1.0;
+                st += t;
+                sd += db;
+                stt += t * t;
+                std_ += t * db;
+                ++count;
+            }
+            if (count < 200)
+                return -1.0;
+            const double denom = sw * stt - st * st;
+            const double slope = (sw * std_ - st * sd) / denom;
+            return slope < 0.0 ? -60.0 / slope : -1.0;
+        };
+
+        constexpr double fs = 48000.0;
+        constexpr float knob = 3.20f;
+        constexpr int n = 48000 * 6;
+        const float mods[] = { 0.0f, 0.30f, 1.0f };
+        for (float mod : mods)
+        {
+            fr::FdnReverb fdn;
+            fdn.prepare (fs);
+            fr::FdnConfig c;
+            c.sampleRate = (float) fs;
+            c.rt60 = knob;
+            c.hfDamping = 0.0f;
+            c.predelaySeconds = 0.0f;
+            c.handoffSeconds = 0.0f;
+            c.handoffGain = 0.50f;
+            c.roomMean = 4.333f;
+            c.ceilingColor = 0.0f;
+            c.t60LoRatio = 1.0f;
+            c.t60HiRatio = 1.0f;
+            c.modulation = mod;
+            c.lateWidth = 1.0f;
+            fdn.setConfig (c);
+            std::vector<float> in ((size_t) n, 0.0f), L ((size_t) n), R ((size_t) n);
+            in[0] = 1.0f;
+            fdn.process (in.data(), L.data(), R.data(), n);
+
+            std::vector<float> broad ((size_t) n), band ((size_t) n);
+            for (int i = 0; i < n; ++i)
+                broad[(size_t) i] = L[(size_t) i] * L[(size_t) i] + R[(size_t) i] * R[(size_t) i];
+
+            auto hpL1 = butterHigh (500.0f, (float) fs);
+            auto hpL2 = butterHigh (500.0f, (float) fs);
+            auto lpL1 = butterLow (1000.0f, (float) fs);
+            auto lpL2 = butterLow (1000.0f, (float) fs);
+            auto hpR1 = butterHigh (500.0f, (float) fs);
+            auto hpR2 = butterHigh (500.0f, (float) fs);
+            auto lpR1 = butterLow (1000.0f, (float) fs);
+            auto lpR2 = butterLow (1000.0f, (float) fs);
+            for (int i = 0; i < n; ++i)
+            {
+                float yL = lpL2.tick (lpL1.tick (hpL2.tick (hpL1.tick (L[(size_t) i]))));
+                float yR = lpR2.tick (lpR1.tick (hpR2.tick (hpR1.tick (R[(size_t) i]))));
+                band[(size_t) i] = yL * yL + yR * yR;
+            }
+            const double tBroad = t60Of (broad, fs);
+            const double tBand = t60Of (band, fs);
+            std::printf ("  DSP batch1 T60  mod=%.2f  broad=%.3f  band500-1k=%.3f  knob=%.2f\n",
+                         mod, tBroad, tBand, knob);
+            const bool broadOk = tBroad > 0.0 && std::abs (tBroad - knob) / knob < 0.10;
+            const bool bandOk = tBand > 0.0 && std::abs (tBand - knob) / knob < 0.10;
+            char msgB[96], msgN[96];
+            std::snprintf (msgB, sizeof msgB, "broadband T60 within 10%% of RT60 at modulation %.2f", mod);
+            std::snprintf (msgN, sizeof msgN, "500 Hz–1 kHz T60 within 10%% of RT60 at modulation %.2f", mod);
+            expectTrue (broadOk, msgB);
+            expectTrue (bandOk, msgN);
+        }
+    }
+
     if (gFails != 0)
     {
         std::fprintf (stderr, "\n%d check(s) failed\n", gFails);

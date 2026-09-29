@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
+#if ! defined (FRR_DSP_BATCH1_TEST)
 #include "PluginEditor.h"
 #include "PlanEditor.h"
+#endif
 #include "UiMode.h"
 #include "FanWrapPresets.h"
 #include "Materials.h"
@@ -304,6 +306,9 @@ void FullReflectionReverbProcessor::prepareToPlay (double sampleRate, int sample
     bedDiff_.prepare (sampleRate);
     applyImmersiveRouting();
     rebuildEarly();
+    // C1: FdnConfig struct defaults (rt60 2.5 / hf 0.35 / mod 0 / width 1)
+    // must not survive prepare. Restored state is already in the APVTS.
+    applyLateConfig();
 
     const double ramp = 0.03;
     dryWetSm_.reset (sampleRate, ramp);
@@ -527,6 +532,10 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
 {
     hostMap_.fill (-1);
     inMixW_.fill (0.0f);
+    dryMono_.fill (0.0f);
+    dryL_.fill (0.0f);
+    dryR_.fill (0.0f);
+    dryEncoded_ = false;
 
     const auto out = getBusesLayout().getMainOutputChannelSet();
     const auto in  = getBusesLayout().getMainInputChannelSet();
@@ -537,6 +546,7 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
     lfeIndex_ = layout.lfeIndex;
     hoaMimo_ = false;
     fdn_.setSurroundEncode (nullptr, 0);
+    fdn_.setLateWidthAmbisonic (fr::isAmbisonicKind (immersiveKind_));
 
     if (immersiveKind_ == fr::ImmersiveLayout::atmos916
         || immersiveKind_ == fr::ImmersiveLayout::itu916)
@@ -615,6 +625,61 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
             inMixW_[(size_t) i] = 0.0f;
         else
             inMixW_[(size_t) i] = 0.50f;
+    }
+
+    if (fr::isAmbisonicKind (immersiveKind_))
+    {
+        const int order = fr::hoaOrderOf (immersiveKind_);
+        const int nCh = fr::hoaChannelCount (immersiveKind_);
+        float encL[fr::kMaxHoaChannels] {};
+        float encR[fr::kMaxHoaChannels] {};
+        float dx = 0.0f, dy = 0.0f, dz = 0.0f;
+        fr::azElToRoomDir (30.0f, 0.0f, dx, dy, dz);
+        fr::encodeHoaAcnSn3d (order, dx, dy, dz, encL);
+        fr::azElToRoomDir (-30.0f, 0.0f, dx, dy, dz);
+        fr::encodeHoaAcnSn3d (order, dx, dy, dz, encR);
+        constexpr float kPan = 0.70710678118f; // equal-power, two virtual sources
+        for (int acn = 0; acn < nCh; ++acn)
+        {
+            const int host = hostMap_[(size_t) acn];
+            if (host < 0 || host >= fr::kMaxSpeakers)
+                continue;
+            dryL_[(size_t) host] = kPan * encL[acn];
+            dryR_[(size_t) host] = kPan * encR[acn];
+            if (acn == 0)
+                dryMono_[(size_t) host] = 1.0f; // SN3D W only
+        }
+        dryEncoded_ = true;
+    }
+    else if (layoutCount_ > 0)
+    {
+        int hL = -1, hR = -1, hC = -1;
+        for (int s = 0; s < layout.count && s < fr::kMaxSpeakers; ++s)
+        {
+            const int h = hostMap_[(size_t) s];
+            if (layout.spk[s].role == fr::SpkRole::L)
+                hL = h;
+            else if (layout.spk[s].role == fr::SpkRole::R)
+                hR = h;
+            else if (layout.spk[s].role == fr::SpkRole::C)
+                hC = h;
+        }
+        auto put = [] (std::array<float, fr::kMaxSpeakers>& g, int h, float v)
+        {
+            if (h >= 0 && h < fr::kMaxSpeakers)
+                g[(size_t) h] = v;
+        };
+        put (dryL_, hL, 1.0f);
+        put (dryR_, hR, 1.0f);
+        if (hC >= 0)
+            put (dryMono_, hC, 1.0f);
+        else
+        {
+            constexpr float kEq = 0.70710678118f;
+            put (dryMono_, hL, kEq);
+            put (dryMono_, hR, kEq);
+        }
+        dryEncoded_ = true;
     }
 
     if (in.size() <= 2)
@@ -711,6 +776,16 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
         }
         else
         {
+            int nEr = 0;
+            if (! fr::isAmbisonicKind (immersiveKind_))
+            {
+                for (int c = 0; c < nSpk; ++c)
+                    if (c != lfeIndex_)
+                        ++nEr;
+            }
+            // Energy-equivalent bed downmix: sum / sqrt(N), not a plain average.
+            // Same fdnInject then lands near the stereo 0.5·(L+R) late level.
+            const float erScale = nEr > 0 ? 1.0f / std::sqrt ((float) nEr) : 0.0f;
             for (int i = 0; i < m; ++i)
             {
                 const float dim = inj * (diffL_[(size_t) i] + lastL_[(size_t) i]);
@@ -721,15 +796,13 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
                 else
                 {
                     float e = 0.0f;
-                    int k = 0;
                     for (int c = 0; c < nSpk; ++c)
                     {
                         if (c == lfeIndex_)
                             continue;
                         e += earlyN_[(size_t) c][(size_t) i];
-                        ++k;
                     }
-                    inScratch_[(size_t) i] += inj * (k > 0 ? e / (float) k : 0.0f) + dim;
+                    inScratch_[(size_t) i] += inj * e * erScale + dim;
                 }
             }
             fdn_.processSurround (inScratch_.data(), latePtr, nSpk, m);
@@ -747,11 +820,28 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             const float mix = mixSm_.getNextValue();
             const float g = gainSm_.getNextValue();
 
+            const float in0 = nIn > 0 ? buffer.getReadPointer (0)[done + i] : 0.0f;
+            const float in1 = nIn > 1 ? buffer.getReadPointer (1)[done + i] : 0.0f;
+            const bool encodeDry = dryEncoded_ && nIn <= 2;
             for (int host = 0; host < nOut; ++host)
             {
-                const float dry = host < nIn ? buffer.getReadPointer (host)[done + i] : 0.0f;
+                float dry = 0.0f;
+                if (encodeDry)
+                {
+                    if (nIn == 1)
+                        dry = (host < fr::kMaxSpeakers ? dryMono_[(size_t) host] : 0.0f) * in0;
+                    else
+                        dry = (host < fr::kMaxSpeakers ? dryL_[(size_t) host] : 0.0f) * in0
+                            + (host < fr::kMaxSpeakers ? dryR_[(size_t) host] : 0.0f) * in1;
+                }
+                else
+                {
+                    dry = host < nIn ? buffer.getReadPointer (host)[done + i] : 0.0f;
+                }
                 buffer.getWritePointer (host)[done + i] = dry * (1.0f - dw) * g;
-                pIn = std::max (pIn, std::abs (dry));
+                pIn = std::max (pIn, std::abs (encodeDry ? in0 : dry));
+                if (encodeDry && nIn > 1)
+                    pIn = std::max (pIn, std::abs (in1));
                 pOut = std::max (pOut, std::abs (buffer.getWritePointer (host)[done + i]));
             }
 
@@ -916,10 +1006,14 @@ void FullReflectionReverbProcessor::setStateInformation (const void* data, int s
 
 juce::AudioProcessorEditor* FullReflectionReverbProcessor::createEditor()
 {
+#if defined (FRR_DSP_BATCH1_TEST)
+    return nullptr;
+#else
     if constexpr (fr::kProductPlanUi)
         return new PlanEditor (*this);
     else
         return new FullReflectionReverbEditor (*this);
+#endif
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

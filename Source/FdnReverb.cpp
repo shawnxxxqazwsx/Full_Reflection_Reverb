@@ -19,6 +19,23 @@ constexpr float kModHz[FdnReverb::kLines] = {
     0.41f, 0.43f, 0.47f, 0.53f, 0.59f, 0.61f, 0.67f, 0.71f
 };
 
+// Fixed incommensurate start phases (not a runtime RNG — the tail stays reproducible).
+constexpr float kModPhase0[FdnReverb::kLines] = {
+    0.13f, 2.71f, 4.02f, 1.07f, 5.51f, 3.33f, 0.88f, 4.80f,
+    2.15f, 5.90f, 1.64f, 3.96f, 0.42f, 5.18f, 2.47f, 4.39f
+};
+
+// Per-line fraction of the peak excursion. Max is 1 so 100% stays at kModPeakSec.
+constexpr float kModDepthScale[FdnReverb::kLines] = {
+    0.72f, 1.00f, 0.64f, 0.88f, 0.76f, 0.96f, 0.68f, 0.84f,
+    0.80f, 0.92f, 0.70f, 1.00f, 0.66f, 0.90f, 0.74f, 0.86f
+};
+
+// Peak one-sided delay excursion at modulation = 1. Sub-Hz rates, so this
+// choruses the tail instead of wobbling pitch. 30% → about 0.10–0.15 ms.
+// Kept near 0.5 ms so the existing mod=0.22 L/R correlation contract holds.
+constexpr float kModPeakSec = 0.00050f;
+
 /** Bed/surround Late Width: scale each live channel away from the bed mean.
     Quiet slots (LFE) stay put so width does not lift the sub. */
 inline void applyLateWidthBed (float* acc, int n, float width) noexcept
@@ -180,8 +197,20 @@ void FdnReverb::prepare (double sampleRate)
         inMix_[(size_t) i] *= mixN;
 
     applyDelayLengths();
+    updateModOscillators();
     reset();
     updateGains();
+}
+
+void FdnReverb::updateModOscillators() noexcept
+{
+    const float fs = std::max (1.0f, cfg_.sampleRate);
+    for (int i = 0; i < kLines; ++i)
+    {
+        const float w = kTwoPi * kModHz[i] / fs;
+        modRotC_[(size_t) i] = std::cos (w);
+        modRotS_[(size_t) i] = std::sin (w);
+    }
 }
 
 void FdnReverb::computeDelayLengths (const FdnConfig& cfg, int* out) const noexcept
@@ -220,7 +249,9 @@ void FdnReverb::reset() noexcept
         std::fill (lines_[(size_t) i].begin(), lines_[(size_t) i].end(), 0.0f);
         write_[(size_t) i] = 0;
         lpState_[(size_t) i] = 0.0f;
-        modPhase_[(size_t) i] = (float) i * 0.41f;
+        modPhase_[(size_t) i] = kModPhase0[i];
+        modSin_[(size_t) i] = std::sin (kModPhase0[i]);
+        modCos_[(size_t) i] = std::cos (kModPhase0[i]);
         apW_[(size_t) i] = 0;
         apBuf_[(size_t) i].fill (0.0f);
     }
@@ -254,6 +285,7 @@ void FdnReverb::setConfig (const FdnConfig& cfg) noexcept
     updateDelayTargets();
     for (int i = 0; i < kLines; ++i)
         delayNow_[i] = delayTarget_[i];
+    updateModOscillators();
     updateGains();
 }
 
@@ -311,6 +343,7 @@ void FdnReverb::consumeQueuedUpdate() noexcept
         for (int i = 0; i < kLines; ++i)
             delayNow_[i] = delayTarget_[i];
     }
+    updateModOscillators();
     updateGains();
     appliedQueueGen_ = g;
 }
@@ -343,12 +376,25 @@ float FdnReverb::readDelay (int i, bool modulate, float modAmt, float invFs) noe
     float d = delayNow_[i] > 4.0f ? delayNow_[i] : (float) std::max (17, length_[i]);
     if (modulate)
     {
-        float ph = modPhase_[i] + kTwoPi * kModHz[i] * invFs;
-        if (ph > kTwoPi)
-            ph -= kTwoPi;
-        modPhase_[i] = ph;
-        const float depth = modAmt * (1.55f + 0.50f * (float) (i % 7));
-        d -= depth * std::sin (ph);
+        // Quadrature recursion. One rotation per sample; renorm every 128
+        // writes so the radius does not drift. No per-sample std::sin.
+        float s = modSin_[(size_t) i];
+        float c = modCos_[(size_t) i];
+        const float ns = s * modRotC_[(size_t) i] + c * modRotS_[(size_t) i];
+        const float nc = c * modRotC_[(size_t) i] - s * modRotS_[(size_t) i];
+        s = ns;
+        c = nc;
+        if ((write_[(size_t) i] & 127) == 0)
+        {
+            const float inv = 1.0f / std::sqrt (std::max (1.0e-12f, s * s + c * c));
+            s *= inv;
+            c *= inv;
+        }
+        modSin_[(size_t) i] = s;
+        modCos_[(size_t) i] = c;
+        modPhase_[(size_t) i] = s;
+        const float depth = modAmt * kModDepthScale[i] * kModPeakSec / invFs;
+        d -= depth * s;
     }
     if (d < 4.0f)
         d = 4.0f;
@@ -497,7 +543,6 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
     const float invFs = 1.0f / std::max (1.0f, fs);
     const float width = cfg_.lateWidth;
     const float lift = lateTailLift (cfg_.rt60);
-    const float diff = modulate ? modAmt * 0.09f : 0.0f;
 
     float* pred = predelay_.data();
     int pw = predWrite_;
@@ -537,8 +582,7 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
         }
 
         for (int i = 0; i < kLines; ++i)
-            writeDelay (i, z[i] * hadamardScale + x * inMix_[i]
-                           + diff * (z[(i + 5) & (kLines - 1)] - z[i]));
+            writeDelay (i, z[i] * hadamardScale + x * inMix_[i]);
 
         if (std::abs (width - 1.0f) < 1.0e-5f)
         {
@@ -605,7 +649,6 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
     const float modAmt = cfg_.modulation;
     const bool modulate = modAmt > 1.0e-5f;
     const float invFs = 1.0f / std::max (1.0f, fs);
-    const float diff = modulate ? modAmt * 0.09f : 0.0f;
     const float width = cfg_.lateWidth;
     const float lift = lateTailLift (cfg_.rt60);
 
@@ -655,12 +698,14 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
         }
 
         for (int i = 0; i < kLines; ++i)
-            writeDelay (i, z[i] * hadamardScale + x * inMix_[i]
-                           + diff * (z[(i + 5) & (kLines - 1)] - z[i]));
+            writeDelay (i, z[i] * hadamardScale + x * inMix_[i]);
 
         for (int c = 0; c < chUse; ++c)
             acc[c] *= lift;
-        applyLateWidthBed (acc, chUse, width);
+        if (lateWidthHoa_)
+            applyLateWidthHoa (acc, chUse, width);
+        else
+            applyLateWidthBed (acc, chUse, width);
 
         for (int c = 0; c < chUse; ++c)
             if (out[c] != nullptr)
@@ -700,7 +745,6 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
     const float modAmt = cfg_.modulation;
     const bool modulate = modAmt > 1.0e-5f;
     const float invFs = 1.0f / std::max (1.0f, fs);
-    const float diff = modulate ? modAmt * 0.09f : 0.0f;
     const bool haveEnc = surroundInCh_ > 0;
     const float width = cfg_.lateWidth;
     const float lift = lateTailLift (cfg_.rt60);
@@ -786,8 +830,7 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
             // Encoded HOA already spreads across lines. The all-ones fallback
             // uses the same decorrelated mono inject as stereo.
             const float drive = haveEnc ? xLine[i] : xLine[i] * inMix_[i];
-            writeDelay (i, z[i] * hadamardScale + drive
-                           + diff * (z[(i + 5) & (kLines - 1)] - z[i]));
+            writeDelay (i, z[i] * hadamardScale + drive);
         }
 
         for (int c = 0; c < chUse; ++c)

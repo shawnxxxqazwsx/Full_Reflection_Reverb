@@ -71,6 +71,9 @@ public:
     float peakEr() const noexcept   { return peakEr_.load (std::memory_order_relaxed); }
     float peakLate() const noexcept { return peakLate_.load (std::memory_order_relaxed); }
 
+    /** Tank config currently loaded (APVTS late knobs after prepare / process). */
+    const fr::FdnConfig& lateFdnConfig() const noexcept { return fdn_.config(); }
+
 private:
 
     fr::ImageSourceEngine ism_;
@@ -98,6 +101,10 @@ private:
     std::array<std::array<float, 4096>, fr::kMaxHoaChannels> hoaIn_ {};
     std::array<int, fr::kMaxSpeakers> hostMap_ {};
     std::array<float, 64> inMixW_ {};
+    std::array<float, fr::kMaxSpeakers> dryMono_ {};
+    std::array<float, fr::kMaxSpeakers> dryL_ {};
+    std::array<float, fr::kMaxSpeakers> dryR_ {};
+    bool dryEncoded_ = false;
     int layoutCount_ = 0;
     int lfeIndex_ = -1;
     bool hoaMimo_ = false;

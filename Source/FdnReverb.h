@@ -17,7 +17,7 @@ struct FdnConfig
     float handoffSeconds = 0.065f; // desired FDN onset before user predelay (ISM tMix)
     float handoffGain = 0.2f;
     float roomMean = (6.0f + 4.0f + 3.0f) / 3.0f;
-    float modulation = 0.0f;     // 0 off (integer taps) … 1 ~5-sample LFO + light diffusion
+    float modulation = 0.0f;     // 0 off (integer taps) … 1 ≈ 0.50 ms peak excursion
     float lateWidth = 1.0f;      // 1 = decode as prepared; >1 more Side / bed spread / HOA Y
     float ceilingColor = 0.0f;   // 0 flat … ~0.08 dome; fades out if HF already dark
     float t60HiRatio = 1.0f;     // G: T60(f) high-band vs RT60. 1 = identity. Not ceilingColor.
@@ -42,6 +42,10 @@ public:
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
     /** Late energy per speaker. Stereo process() is unchanged. nOut ≤ 16. */
     void setSurroundDecode (const float* weights /* nOut * kLines */, int nOut) noexcept;
+    /** Mono/stereo into an Ambisonic bus still calls processSurround (not MIMO).
+        Late Width must use the HOA Y/X law, never the speaker-bed mean spread. */
+    void setLateWidthAmbisonic (bool hoa) noexcept { lateWidthHoa_ = hoa; }
+    [[nodiscard]] bool lateWidthAmbisonic() const noexcept { return lateWidthHoa_; }
     /** Scheme I MIMO input: HOA ACN → lines. weights[ch * kLines + line], nIn ≤ 16. */
     void setSurroundEncode (const float* weights /* nIn * kLines */, int nIn) noexcept;
     void processSurround (const float* in, float* const* out, int nOut, int numSamples) noexcept;
@@ -52,6 +56,8 @@ public:
                               float* const* out, int nOut, int numSamples) noexcept;
 
     [[nodiscard]] float currentRt60() const noexcept { return cfg_.rt60; }
+    /** Live tank config (after setConfig / the geometry queue). For offline tests. */
+    [[nodiscard]] const FdnConfig& config() const noexcept { return cfg_; }
     /** Sum of length_[] (room scale only). Stretch lives in delayNow_. */
     [[nodiscard]] float totalDelaySeconds() const noexcept;
     /** Sum of the delays the tank is actually reading (room scale × RT60 stretch). */
@@ -71,6 +77,7 @@ private:
         18–28 ms join does not move. */
     float diffuseLong (int i, float x) noexcept;
     void applyDelayLengths() noexcept;
+    void updateModOscillators() noexcept;
     void computeDelayLengths (const FdnConfig& cfg, int* out) const noexcept;
     void queueUpdate (const FdnConfig& cfg, bool retuneLengths) noexcept;
     void consumeQueuedUpdate() noexcept;
@@ -103,6 +110,11 @@ private:
     std::array<float, kLines> outL_ {};
     std::array<float, kLines> outR_ {};
     std::array<float, kLines> modPhase_ {};
+    std::array<float, kLines> modSin_ {};
+    std::array<float, kLines> modCos_ {};
+    std::array<float, kLines> modRotS_ {};
+    std::array<float, kLines> modRotC_ {};
+    bool lateWidthHoa_ = false;
     std::array<float, kLines * 16> surroundW_ {};
     std::array<float, kLines * 16> surroundInW_ {};
     int surroundCh_ = 0;
