@@ -324,11 +324,14 @@ int main()
         }
         const float steady = maxAdjacent (buf, 8000, 20000);
         const float jump = maxAdjacent (buf, 24000, 26400);
+        const float ratio = jump / std::max (1.0e-8f, steady);
         const float rt = p->lateFdnConfig().rt60;
         std::printf ("  H3  RT60 3.2→8 step steady=%.4f jump=%.4f ratio=%.2f  rt60=%.3f\n",
-                     steady, jump, jump / std::max (1.0e-8f, steady), rt);
+                     steady, jump, ratio, rt);
         expectTrue (steady > 1.0e-5f && jump < steady * 4.0f,
                     "an RT60 jump crossfades the FDN reads");
+        expectTrue (std::abs (ratio - 0.90f) < 0.05f,
+                    "FDN delay-crossfade ratio stays at the measured 0.90");
         expectTrue (std::abs (rt - 8.0f) < 0.05f,
                     "RT60 8 s is the configured tank length target");
     }
@@ -620,6 +623,46 @@ int main()
         for (int i = 0; i < 256; ++i)
             finite = finite && std::isfinite (tailL[(size_t) i]) && std::isfinite (tailR[(size_t) i]);
         expectTrue (finite, "the geometry posted during process is applied on a later block");
+    }
+
+    // Forced timeout: audioBusy_ is held the way process() holds it. publish()
+    // must park the new geometry and leave the bank being read unchanged.
+    {
+        fr::IsmConfig cfg;
+        cfg.order = 2;
+        cfg.randomize = false;
+        cfg.includeDirect = true;
+        cfg.sampleRate = 48000.0f;
+        cfg.lx = 5.0f;
+        cfg.ly = 4.0f;
+        cfg.lz = 3.0f;
+        cfg.src = { 1.2f, 1.4f, 1.3f };
+        cfg.lis = { 3.6f, 2.2f, 1.3f };
+        const auto first = fr::ImageSourceEngine::buildTaps (cfg);
+        cfg.lis = { 1.4f, 3.1f, 1.5f };
+        const auto second = fr::ImageSourceEngine::buildTaps (cfg);
+        fr::ImageSourceEngine eng;
+        eng.prepare (48000.0, 1.2f);
+        eng.publish (first);
+        std::vector<float> xin (256, 0.0f), oL (256), oR (256);
+        xin[0] = 1.0f;
+        eng.process (xin.data(), oL.data(), oR.data(), 256);
+        const double heard = eng.debugHeardBankStamp();
+        eng.debugSetAudioBusy (true);
+        eng.publish (second);
+        const double during = eng.debugHeardBankStamp();
+        const float meta = eng.publishedHandoffSeconds();
+        eng.debugSetAudioBusy (false);
+        std::printf ("  ism forced-timeout bank stamp %.6f → %.6f  meta %.4f\n",
+                     heard, during, meta);
+        expectTrue (heard > 0.0 && during == heard,
+                    "a forced publish timeout does not mutate the bank being read");
+        expectTrue (std::abs (meta - second.lateHandoffSeconds) < 1.0e-5f,
+                    "a forced timeout still commits handoff metadata");
+        eng.process (xin.data(), oL.data(), oR.data(), 256);
+        const double after = eng.debugHeardBankStamp();
+        expectTrue (after != heard,
+                    "the parked geometry is applied on the next process");
     }
 
     // 5. H2 BFS vs truncated DFS.

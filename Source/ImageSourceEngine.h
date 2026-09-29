@@ -151,6 +151,13 @@ public:
     [[nodiscard]] float publishedInjectEnergy() const noexcept;
     [[nodiscard]] float publishedFadeSeconds() const noexcept;
 
+    /** Test hook. Simulates the audio thread being inside process(), which is
+        the publish() timeout path: the message thread must not write the bank
+        being read. Not used by the plug-in. */
+    void debugSetAudioBusy (bool busy) noexcept;
+    /** Test hook. Stamp of the bank publishedIndex_ currently points at. */
+    [[nodiscard]] double debugHeardBankStamp() const noexcept;
+
 private:
     static constexpr int kBanks = 3;
     // posted_ values at and above this are a bank index the audio thread has

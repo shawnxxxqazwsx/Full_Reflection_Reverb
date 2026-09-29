@@ -51,19 +51,19 @@ No version bump. Parameter IDs and ranges are unchanged. The one default change 
 
   | Layout | Trim | 100% wet before | 100% wet after | 38% mix after |
   | --- | ---: | ---: | ---: | ---: |
-  | Stereo | +19.36 dB | −20.36 LU | −1.00 LU | −0.26 LU |
-  | 9.1.6 | +21.03 dB | −22.03 LU | −0.82 LU | −0.22 LU |
-  | ITU 9.1.6 | +21.03 dB | −22.03 LU | −0.73 LU | −0.20 LU |
-  | Auro 13.1 | +21.03 dB | −22.13 LU | −1.41 LU | −0.35 LU |
-  | FOA | +22.91 dB | −23.91 LU | −1.00 LU | −0.26 LU |
-  | HOA2 | +23.22 dB | −24.22 LU | −1.00 LU | −0.26 LU |
-  | HOA3 | +23.37 dB | −24.37 LU | −1.00 LU | −0.26 LU |
+  | Stereo | +19.36 dB | −20.36 LU | −1.02 LU | −0.24 LU |
+  | 9.1.6 | +21.03 dB | −22.03 LU | −0.79 LU | −0.20 LU |
+  | ITU 9.1.6 | +21.03 dB | −22.03 LU | −0.70 LU | −0.18 LU |
+  | Auro 13.1 | +21.03 dB | −22.13 LU | −1.38 LU | −0.34 LU |
+  | FOA | +22.91 dB | −23.91 LU | −1.00 LU | −0.24 LU |
+  | HOA2 | +23.22 dB | −24.22 LU | −1.01 LU | −0.24 LU |
+  | HOA3 | +23.37 dB | −24.37 LU | −1.00 LU | −0.24 LU |
 
   `FrrDspBatch1` requires 100% wet in [−3, +0.15] LU and the 38% mix in [−3, +1.5] LU, both versus encoded dry. At −18 dBFS RMS on the default room, wet, 38% mix and a 50 ms burst all peak under 0 dBFS (loudest wet −2.36 dBFS on HOA3, loudest 38% mix −4.06 dBFS on HOA3, loudest burst −3.51 dBFS on HOA3). LFE/L power is −32.18 dB (9.1.6) and −32.93 dB (Auro), about 21 dB below a trimmed full-range channel. C2 did not cause the old deficit: the cross-line term was applied after the output read, and lengthening T60 raised steady-state energy by about 2.5 dB.
 
   **Peaks, 100% wet. The plug-in does not limit and does not soft-clip.** Pink, 3 s. Users have to gain-stage: the combined corner below exceeds 0 dBFS on every layout. The cell table further down is history, measured before setting compensation (gain-0 worst +13.59 dBFS, output +12 worst +25.59 dBFS, early-only worst +23.55 dBFS). Current post-compensation peaks are in the no-limiter paragraph below. Regression ceilings stay +16 dBFS (gain-0 matrix) and +28 dBFS (the separate output-+12 and early-only sweeps). They are headroom checks, not a product limit, and they do not include the combined corner.
 
-  W-only Ambisonic loudness versus encoded-dry W: FOA −0.60 LU, HOA2 −0.29 LU, HOA3 −0.14 LU. Stereo at 44.1 kHz is −1.05 LU with 500 Hz–1 kHz T30 **3.184 s**; at 96 kHz it is −1.42 LU and **3.193 s**. K-weighting coefficients are computed per sample rate from BS.1770 and checked against the 48 kHz table.
+  W-only Ambisonic loudness versus encoded-dry W, remeasured with the 8 Hz loop high-pass: FOA −0.63 LU, HOA2 −0.32 LU, HOA3 −0.17 LU. Stereo at 44.1 kHz is −1.12 LU with 500 Hz–1 kHz T30 **3.195 s**; at 96 kHz it is −1.45 LU and **3.198 s**. K-weighting coefficients are computed per sample rate from BS.1770 and checked against the 48 kHz table.
 
   History, before setting compensation. Gain-0 peaks on 6×4×3 m and 20×16×12 m (the old table; “small” there meant 6×4×3 m):
 
@@ -126,7 +126,7 @@ No version bump. Parameter IDs and ranges are unchanged. The one default change 
 
   Remeasured on this branch (setting compensation plus the 8 Hz loop high-pass). The gain-0 matrix (output 0 dB) peaks at **+9.04 dBFS** (HOA3, RT60 0.30 s, true 2×2×2 m, −8 dBFS RMS; ceiling +16). Before the blocker that worst was +9.25 dBFS (HOA3, RT60 0.30 s, large room). The separate output-+12 sweep peaks at **+20.96 dBFS** (HOA3, RT60 3.20 s, 2×2×2, −8; +20.87 before the blocker). The separate early-only sweep peaks at **+9.18 dBFS** (HOA3, large, −8). Every −18 dBFS row on 6×4×3 m stays under 0 dBFS (loudest **−1.56 dBFS**). Gain-stage the send. A 0 dBFS bus will clip the combined corner.
 
-- **Setting loudness compensation.** `wetSettingGain` is computed from RT60, Early/Late, Scatter, HF damping and room mean. It is not a signal follower, so it does not pump and the wet/dry ratio does not depend on input level. Early and late are uncorrelated: \(P=(1-m)^2 R e+m^2 l\), \(g=\sqrt{P_\mathrm{def}/P}\), with \(e\) and \(l\) equal to 1 at the shipped defaults, so \(g=1\) there and the K-weight trim is unchanged (defaults stay −1.00 / −0.82 / −0.73 / −1.41 / −1.00 / −1.00 / −1.00 LU). \(R\) is per bus (stereo 1.208, 9.1.6 and ITU 2.004, Auro 2.310, FOA 19.19, HOA2 22.27, HOA3 26.18). \(e\) follows Size and Scatter. \(l\) follows RT60, Size, Scatter and HF damping. Short RT60 raises the Size exponent (1 at 3.2 s, 2.26 at 0.5 s). Size anchors are Vocal Booth, the default room and Cathedral-ish, so they include that preset’s wall β and positions. Wall Beta or a position moved alone is not a separate term. The gain is a 30 ms linear smoother (snapped in `prepareToPlay`), applied with the wet trim, not on LFE, and the ER/LATE meters use it. A ±30 dB clamp is only a divide-by-zero safety; the grid below does not hit it. While the gain tracks a knob in about 30 ms, the tank still settles over the decay.
+- **Setting loudness compensation.** `wetSettingGain` is computed from RT60, Early/Late, Scatter, HF damping and room mean. It is not a signal follower, so it does not pump and the wet/dry ratio does not depend on input level. Early and late are uncorrelated: \(P=(1-m)^2 R e+m^2 l\), \(g=\sqrt{P_\mathrm{def}/P}\), with \(e\) and \(l\) equal to 1 at the shipped defaults, so \(g=1\) there and the K-weight trim is unchanged (defaults stay −1.02 / −0.79 / −0.70 / −1.38 / −1.00 / −1.01 / −1.00 LU, remeasured with the 8 Hz loop high-pass). \(R\) is per bus (stereo 1.208, 9.1.6 and ITU 2.004, Auro 2.310, FOA 19.19, HOA2 22.27, HOA3 26.18). \(e\) follows Size and Scatter. \(l\) follows RT60, Size, Scatter and HF damping. Short RT60 raises the Size exponent (1 at 3.2 s, 2.26 at 0.5 s). Size anchors are Vocal Booth, the default room and Cathedral-ish, so they include that preset’s wall β and positions. Wall Beta or a position moved alone is not a separate term. The gain is a 30 ms linear smoother (snapped in `prepareToPlay`), applied with the wet trim, not on LFE, and the ER/LATE meters use it. A ±30 dB clamp is only a divide-by-zero safety; the grid below does not hit it. While the gain tracks a knob in about 30 ms, the tank still settles over the decay.
 
   The wet path is linear. Stereo defaults, gated BS.1770, 3–6 s: pink from about **−40 LUFS to −6 LUFS** (scales 0.0593, 0.374, 0.747, 1.49, 2.97 versus −18 dBFS RMS, plus the −18 dBFS RMS pink itself) all read **−1.02 LU** versus encoded dry on this branch (batch 1, before the 8 Hz blocker, read −1.00 LU). A drum/vocal-like transient (40 ms noise plus 120 ms harmonic decay, one hit each 0.5 s) reads **−0.28 LU** at full level and at −20 dB (−0.30 LU before the blocker).
 
