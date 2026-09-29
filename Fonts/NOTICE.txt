@@ -1,12 +1,29 @@
-Comfortaa 3.105 and Figtree 2.002 are used under the SIL Open Font License 1.1.
-The license texts are Fonts/comfortaa/OFL.txt and Fonts/figtree/OFL.txt.
+Comfortaa and Figtree are used under the SIL Open Font License 1.1.
+License texts: Fonts/comfortaa/OFL.txt and Fonts/figtree/OFL.txt.
+The same two files, plus this notice, are copied into each built plug-in
+bundle (VST3/AU Contents/Resources/Licenses, and a Licenses folder beside
+the Linux standalone binary) and are installed by `cmake --install`.
 
-The files shipped here are static instances exported from the upstream variable
-fonts with fontTools varLib.instancer:
+Comfortaa (display: title, LED tab names, group titles)
+- Reserved Font Name: "Comfortaa".
+- These files are unmodified official static TTFs, so the Reserved Font Name
+  is kept. They are not instances we generated from the variable font.
+- Release 3.101 (github.com/googlefonts/comfortaa/releases/tag/3.101)
+  publishes Comfortaa-Light (300), Comfortaa-Regular (400) and
+  Comfortaa-Bold (700). It does not publish a 600 static.
+- Comfortaa-SemiBold (600) is an official static from the same upstream
+  repository's current fonts/TTF build (googlefonts/comfortaa main), which
+  is the build Google Fonts distributes. It is shipped byte-for-byte.
+- Mapping: Light 300 = title, SemiBold 600 = inactive LED names,
+  Bold 700 = active LED names and group titles.
 
-- Comfortaa wght 300, 600, 700 (display: product title, LED tab names, group titles)
-- Figtree wght 600, 650, 700, 750, 800 (all other UI text)
-
-Figtree's OpenType tnum feature is frozen into the cmap (digits point at the
-.tf glyphs) because JUCE does not apply OpenType features. The font names are
-unchanged. Comfortaa has no tnum feature; it is not used for numeric readouts.
+Figtree (every other label and every numeric readout)
+- No Reserved Font Name.
+- Static instances of the variable font Figtree 2.002, made with
+  fontTools varLib.instancer. Weights 650 and 750 are not named STAT
+  instances, so their name tables were written to match the instancer's
+  --update-name-table pattern. Each file has its own family/style names.
+- OpenType tnum is frozen into the cmap (digits point at the .tf glyphs)
+  because JUCE does not apply OpenType features. That makes these Modified
+  Versions. The family name stays Figtree, which the OFL allows when there
+  is no Reserved Font Name. Name ID 10 records the modification.

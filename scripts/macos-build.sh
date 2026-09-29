@@ -17,6 +17,29 @@ cmake -B build \
 cmake --build build --config Release -j"${JOBS}"
 
 ART="build/FullReflectionReverb_artefacts/Release"
+
+copy_font_licenses() {
+  local dest="$1"
+  mkdir -p "${dest}/comfortaa" "${dest}/figtree"
+  cp -f Fonts/NOTICE.txt "${dest}/NOTICE.txt"
+  cp -f Fonts/comfortaa/OFL.txt "${dest}/comfortaa/OFL.txt"
+  cp -f Fonts/figtree/OFL.txt "${dest}/figtree/OFL.txt"
+  echo "  licenses: ${dest}"
+}
+
+echo
+echo "Font licenses (OFL + NOTICE):"
+shopt -s nullglob
+for bundle in "${ART}/VST3/"*.vst3 "${ART}/AU/"*.component; do
+  copy_font_licenses "${bundle}/Contents/Resources/Licenses"
+done
+if [[ -d "${ART}/Standalone/Lumora Veil.app" ]]; then
+  copy_font_licenses "${ART}/Standalone/Lumora Veil.app/Contents/Resources/Licenses"
+else
+  copy_font_licenses "${ART}/Standalone/Licenses"
+fi
+shopt -u nullglob
+
 echo
 echo "Built:"
 echo "  VST3: ${ART}/VST3/Lumora Veil.vst3"

@@ -82,45 +82,50 @@ namespace fr::ui
     enum class Family { display, text };
     enum class Weight { light, semibold, medium, bold, extra, black };
 
+    // Held by ConsoleLook for the editor's lifetime. A temporary
+    // SharedResourcePointer in typefaceFor() shares that instance and drops
+    // it at shutdown, so the typefaces are not function-local statics.
+    struct FontLibrary
+    {
+        juce::Typeface::Ptr display300, display600, display700;
+        juce::Typeface::Ptr text600, text650, text700, text750, text800;
+
+        FontLibrary()
+        {
+            auto load = [] (const char* data, int size)
+            {
+                return juce::Typeface::createSystemTypefaceFor (data, (size_t) size);
+            };
+            display300 = load (FrrFonts::ComfortaaLight_ttf, FrrFonts::ComfortaaLight_ttfSize);
+            display600 = load (FrrFonts::ComfortaaSemiBold_ttf, FrrFonts::ComfortaaSemiBold_ttfSize);
+            display700 = load (FrrFonts::ComfortaaBold_ttf, FrrFonts::ComfortaaBold_ttfSize);
+            text600 = load (FrrFonts::Figtree600_ttf, FrrFonts::Figtree600_ttfSize);
+            text650 = load (FrrFonts::Figtree650_ttf, FrrFonts::Figtree650_ttfSize);
+            text700 = load (FrrFonts::Figtree700_ttf, FrrFonts::Figtree700_ttfSize);
+            text750 = load (FrrFonts::Figtree750_ttf, FrrFonts::Figtree750_ttfSize);
+            text800 = load (FrrFonts::Figtree800_ttf, FrrFonts::Figtree800_ttfSize);
+        }
+    };
+
     inline juce::Typeface::Ptr typefaceFor (Family family, Weight w)
     {
-        struct Faces
-        {
-            juce::Typeface::Ptr display300, display600, display700;
-            juce::Typeface::Ptr text600, text650, text700, text750, text800;
-            Faces()
-            {
-                auto load = [] (const char* data, int size)
-                {
-                    return juce::Typeface::createSystemTypefaceFor (data, (size_t) size);
-                };
-                display300 = load (FrrFonts::Comfortaa300_ttf, FrrFonts::Comfortaa300_ttfSize);
-                display600 = load (FrrFonts::Comfortaa600_ttf, FrrFonts::Comfortaa600_ttfSize);
-                display700 = load (FrrFonts::Comfortaa700_ttf, FrrFonts::Comfortaa700_ttfSize);
-                text600 = load (FrrFonts::Figtree600_ttf, FrrFonts::Figtree600_ttfSize);
-                text650 = load (FrrFonts::Figtree650_ttf, FrrFonts::Figtree650_ttfSize);
-                text700 = load (FrrFonts::Figtree700_ttf, FrrFonts::Figtree700_ttfSize);
-                text750 = load (FrrFonts::Figtree750_ttf, FrrFonts::Figtree750_ttfSize);
-                text800 = load (FrrFonts::Figtree800_ttf, FrrFonts::Figtree800_ttfSize);
-            }
-        };
-        static const Faces faces;
+        const juce::SharedResourcePointer<FontLibrary> faces;
         if (family == Family::display)
         {
-            if (w == Weight::light) return faces.display300 != nullptr ? faces.display300 : faces.display600;
-            if (w == Weight::semibold || w == Weight::medium) return faces.display600;
-            return faces.display700 != nullptr ? faces.display700 : faces.display600;
+            if (w == Weight::light) return faces->display300 != nullptr ? faces->display300 : faces->display600;
+            if (w == Weight::semibold || w == Weight::medium) return faces->display600;
+            return faces->display700 != nullptr ? faces->display700 : faces->display600;
         }
         switch (w)
         {
             case Weight::light:
-            case Weight::semibold: return faces.text600;
-            case Weight::medium:   return faces.text650;
-            case Weight::bold:     return faces.text700;
-            case Weight::extra:    return faces.text750;
-            case Weight::black:    return faces.text800;
+            case Weight::semibold: return faces->text600;
+            case Weight::medium:   return faces->text650;
+            case Weight::bold:     return faces->text700;
+            case Weight::extra:    return faces->text750;
+            case Weight::black:    return faces->text800;
         }
-        return faces.text600;
+        return faces->text600;
     }
 
     inline juce::Font font (float height, Weight weight = Weight::semibold, Family family = Family::text)

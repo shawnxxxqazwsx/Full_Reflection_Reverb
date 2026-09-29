@@ -28,5 +28,8 @@ namespace fr::ui
         juce::Font getPopupMenuFont() override;
 
         juce::Font getLabelFont (juce::Label&) override;
+
+    private:
+        juce::SharedResourcePointer<FontLibrary> fonts_;
     };
 }
