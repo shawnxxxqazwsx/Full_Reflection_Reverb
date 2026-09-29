@@ -100,7 +100,8 @@ void MeterBridge::paint (juce::Graphics& g)
 
     {
         const float windowR = 136.0f;
-        paintRaisedBevel (g, { kCx, kCy }, outerForBlackFace (windowR));
+        const float rimW = 12.0f;
+        paintRaisedBevel (g, { kCx, kCy }, windowR + rimW);
     }
 
     g.setFont (font (10.0f, Weight::semibold));

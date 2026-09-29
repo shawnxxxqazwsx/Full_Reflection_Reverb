@@ -11,14 +11,18 @@ namespace
         return { c.x + std::sin (angle) * radius, c.y - std::cos (angle) * radius };
     }
 
-    // Fixed pixels. The blur is not scaled by radius, so RT60 and the meter
-    // do not turn into a wide mask. Light comes from the upper left.
-    constexpr float kShadeStroke = 4.0f;
-    constexpr int kShadeBlur = 8;
-    constexpr int kShadeOX = 2;
-    constexpr int kShadeOY = 3;
-    constexpr float kShadeAlpha = 0.55f;
+    // Fixed pixels. Do not scale these by radius.
+    constexpr float kContactStroke = 8.0f;
+    constexpr int kContactBlur = 7;
+    constexpr int kContactOffsetY = 2;
+    constexpr float kContactAlpha = 0.40f;
+    constexpr float kBevelStroke = 1.75f;
+    constexpr int kInnerBlur = 2;
+    constexpr int kInnerOffsetY = 1;
 
+    // Full soft contact shadow under the whole cap. Strongest under the bottom,
+    // still visible along the sides. Blur and offset are consistent and not scaled
+    // by knob radius.
     const juce::Image& contactShadow (float radius)
     {
         const int key = juce::roundToInt (radius * 4.0f);
@@ -27,25 +31,26 @@ namespace
             return found->second;
 
         const float R = (float) key / 4.0f;
-        const int pad = (int) std::ceil (kShadeStroke * 0.5f) + kShadeBlur
-                      + juce::jmax (kShadeOX, kShadeOY) + 2;
+        const int blur = juce::roundToInt (juce::jlimit (5.0f, 9.0f, 5.0f + R * 0.025f));
+        const int offsetY = juce::roundToInt (juce::jlimit (2.0f, 5.0f, 2.0f + R * 0.018f));
+        const int offsetX = juce::roundToInt (juce::jlimit (0.0f, 2.0f, 0.4f + R * 0.008f));
+        const int pad = blur * 2 + offsetY + 8;
         const int dim = juce::roundToInt (R * 2.0f) + pad * 2;
         juce::Image img (juce::Image::ARGB, juce::jmax (1, dim), juce::jmax (1, dim), true);
         juce::Graphics ig (img);
         const float cx = img.getWidth() * 0.5f;
         const float cy = img.getHeight() * 0.5f;
 
-        // Full circle, only the rim. DropShadow of a filled disc is what
-        // became the wide grey mask.
-        juce::Path circle;
-        circle.addEllipse (cx - R, cy - R, R * 2.0f, R * 2.0f);
-        juce::Path rim;
-        juce::PathStrokeType (kShadeStroke, juce::PathStrokeType::curved,
-                              juce::PathStrokeType::butt)
-            .createStrokedPath (rim, circle);
+        juce::Path disc;
+        disc.addEllipse (cx - R, cy - R, R * 2.0f, R * 2.0f);
 
-        juce::DropShadow (shadow().withAlpha (kShadeAlpha), kShadeBlur, { kShadeOX, kShadeOY })
-            .drawForPath (ig, rim);
+        // Soft ambient contact shadow visible around the entire cap (including sides and upper rim)
+        juce::DropShadow (shadow().withAlpha (0.28f), blur, { 0, 1 })
+            .drawForPath (ig, disc);
+
+        // Directional soft contact shadow strongest under the bottom, spreading along the sides
+        juce::DropShadow (shadow().withAlpha (0.50f), blur + 2, { offsetX, offsetY })
+            .drawForPath (ig, disc);
 
         return cache.emplace (key, std::move (img)).first->second;
     }
@@ -67,28 +72,54 @@ ConsoleLook::ConsoleLook()
 
 void paintRaisedBevel (juce::Graphics& g, juce::Point<float> c, float R)
 {
-    const float rim = raisedRimPx (R);
-    const float face = juce::jmax (1.0f, R - rim);
+    // Proportional shoulder thickness matching photographic reference close-up:
+    // knobs have a substantial raised rim (~14.5% of radius), and meter ring stays at 12px.
+    const float rimThickness = (R >= 120.0f) ? 12.0f : juce::jlimit (3.4f, 13.0f, R * 0.145f);
+    const float face = juce::jmax (1.0f, R - rimThickness);
     const auto& shade = contactShadow (R);
     g.drawImage (shade,
                  c.x - shade.getWidth() * 0.5f, c.y - shade.getHeight() * 0.5f,
                  (float) shade.getWidth(), (float) shade.getHeight(),
                  0, 0, shade.getWidth(), shade.getHeight());
 
-    // Continuous light-grey cap. Highlight upper-left, slightly darker
-    // lower-right. The gradient is clipped to the rim, not painted across
-    // the black face.
-    juce::Path ring;
-    ring.addEllipse (c.x - R, c.y - R, R * 2.0f, R * 2.0f);
-    ring.addEllipse (c.x - face, c.y - face, face * 2.0f, face * 2.0f);
-    ring.setUsingNonZeroWinding (false);
-    juce::ColourGradient metal (bezTop(), c.x - R * 0.7f, c.y - R * 0.7f,
-                                bezBot(), c.x + R * 0.7f, c.y + R * 0.7f, false);
-    g.setGradientFill (metal);
-    g.fillPath (ring);
+    // Continuous light-grey raised rim wrapping the FULL circle.
+    // Highlight on upper-left, slightly darker on lower-right.
+    const float angleHighlight = -0.75f * juce::MathConstants<float>::pi; // 135 deg / upper-left (-X, -Y)
+    const float gradRadius = R * 1.10f;
+    const auto dir = juce::Point<float> (std::cos (angleHighlight), std::sin (angleHighlight));
+    const auto pHighlight = c + dir * gradRadius;
+    const auto pShadow = c - dir * gradRadius;
 
-    g.setColour (juce::Colour (0xff040405));
+    // Rim base fill: linear gradient from bright light-grey on upper-left to neutral grey on lower-right
+    juce::ColourGradient rimGrad (juce::Colour (0xffECEEF1), pHighlight.x, pHighlight.y,
+                                  juce::Colour (0xffB8BAC4), pShadow.x, pShadow.y, false);
+    g.setGradientFill (rimGrad);
+    g.fillEllipse (c.x - R, c.y - R, R * 2.0f, R * 2.0f);
+
+    // Subtle crisp outer edge highlight on upper-left, soft shaded edge on lower-right
+    juce::ColourGradient outerEdgeGrad (juce::Colour (0xffFFFFFF).withAlpha (0.95f), pHighlight.x, pHighlight.y,
+                                        juce::Colour (0xff8E919B).withAlpha (0.50f), pShadow.x, pShadow.y, false);
+    g.setGradientFill (outerEdgeGrad);
+    g.drawEllipse (c.x - R + 0.5f, c.y - R + 0.5f, (R - 0.5f) * 2.0f, (R - 0.5f) * 2.0f, 1.0f);
+
+    // Subtle cylindrical rim crown highlight along the upper-left crest
+    const float midR = (R + face) * 0.5f;
+    juce::ColourGradient crestGrad (juce::Colour (0xffFFFFFF).withAlpha (0.55f), pHighlight.x, pHighlight.y,
+                                    juce::Colour (0xffB0B3BD).withAlpha (0.10f), pShadow.x, pShadow.y, false);
+    g.setGradientFill (crestGrad);
+    g.drawEllipse (c.x - midR, c.y - midR, midR * 2.0f, midR * 2.0f, 1.0f);
+
+    // Near-black knob face
+    g.setColour (juce::Colour (0xff101114));
     g.fillEllipse (c.x - face, c.y - face, face * 2.0f, face * 2.0f);
+
+    // Inner bevel transition between face and raised rim:
+    // Upper-left inner wall is in shadow (dark recess),
+    // lower-right inner wall catches the light coming across the face!
+    juce::ColourGradient innerEdgeGrad (juce::Colour (0xff000000).withAlpha (0.85f), pHighlight.x, pHighlight.y,
+                                        juce::Colour (0xffE2E5EB).withAlpha (0.70f), pShadow.x, pShadow.y, false);
+    g.setGradientFill (innerEdgeGrad);
+    g.drawEllipse (c.x - face, c.y - face, face * 2.0f, face * 2.0f, 1.0f);
 }
 
 void ConsoleLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
