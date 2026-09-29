@@ -1,5 +1,6 @@
 // Headless editor snapshot: instantiates processor + editor and writes a PNG.
 //   FrrUiSnapshot <out.png> [--scale <percent>] [--tab <name>] [--signal]
+//   --tab is Master, Character, Advanced or Reflections (exact button text).
 //                 [--hover <control title>] [--selftest]
 // --hover puts the editor on the (Xvfb) desktop and warps the real pointer
 // onto the control, so the footer help strip is driven by the normal path.
@@ -191,7 +192,11 @@ int main (int argc, char** argv)
                 b->onClick();
         }
         else
-            std::fprintf (stderr, "tab '%s' not found\n", tab.toRawUTF8());
+        {
+            std::fprintf (stderr, "tab '%s' not found (Master, Character, Advanced, Reflections)\n",
+                          tab.toRawUTF8());
+            return 2;
+        }
     }
 
     juce::AudioBuffer<float> buf (2, block);

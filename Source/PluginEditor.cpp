@@ -25,15 +25,14 @@ namespace
 
     const juce::Rectangle<int> kFooter { 0, kFooterY, kDesignW, kFooterH };
 
-    const char* const kTabNames[] = { "Master", "Character", "Low", "Advanced", "Reflections" };
-    const int kTabW[] = { 86, 110, 54, 104, 126 };
+    constexpr int kTabCount = 4;
+    const char* const kTabNames[] = { "Master", "Character", "Advanced", "Reflections" };
 
-    // Page notes: one honest line each. Unchanged from 1.2.11.
+    // One honest caption per page. T60 band notes live on Master (the Low tab is gone).
     const char* const kTabNotes[] = {
-        "Tail shaping and output. There is no separate Late level: Early/Late sets the late share of the wet signal.",
-        "Room geometry in metres and ceiling behaviour. Size loads room, positions and Wall Beta; it never writes RT60.",
-        "Late T60 split at about 4 kHz. No separate bass EQ or bass-decay crossover exists in this engine.",
-        "Image-source order, room depth, the early-to-late feed, and source / listener position in metres.",
+        "Tail shaping, decay bands and output. T60 Low/High multiply RT60 below and above about 4 kHz. No separate Late level or bass EQ.",
+        "Room width, height and depth in metres, and ceiling behaviour. Size loads room, positions and Wall Beta; it never writes RT60.",
+        "Image-source order, the early-to-late feed, and source / listener position in metres.",
         "Global Wall Beta, six face trims (effective beta = Wall Beta x trim / 0.98), face materials, early air absorption.",
     };
 
@@ -51,6 +50,19 @@ namespace
     int knobH()
     {
         return ConsoleKnob::cellHeight (Tier::compact);
+    }
+
+    // Two bands fill the page: heading, then a row of Ø56 knobs, then the same again.
+    struct Bands { int head1, row1, head2, row2; };
+    Bands bands()
+    {
+        const int kh = knobH();
+        Bands b;
+        b.head1 = 0;
+        b.row1 = 16;
+        b.head2 = b.row1 + kh + 2;
+        b.row2 = b.head2 + 16;
+        return b;
     }
 
     float textWidth (const juce::Font& f, const juce::String& s)
@@ -100,80 +112,91 @@ namespace
         g.drawLine (x, y, x, y + 8.0f * sy, 1.0f);
     }
 
-    struct MasterG { int x, cell, gap, headY, knobY, ruleX; };
+    struct MasterG { int head1, row1, head2, row2, tailW, decayW, outX, outW, ruleX; };
     MasterG masterGeom()
     {
+        const auto b = bands();
         MasterG m;
-        m.cell = 136;
-        m.gap = 18;
-        m.x = (kPageW - (m.cell * 5 + m.gap)) / 2;
-        m.headY = 44;
-        m.knobY = 64;
-        m.ruleX = m.x + m.cell * 4 + m.gap / 2;
+        m.head1 = b.head1;
+        m.row1 = b.row1;
+        m.head2 = b.head2;
+        m.row2 = b.row2;
+        m.tailW = kPageW / 4;
+        m.ruleX = (kPageW * 2) / 3;
+        m.decayW = m.ruleX / 2;
+        m.outX = m.ruleX + 18;
+        m.outW = kPageW - m.outX;
         return m;
     }
 
     struct CharG
     {
-        int headY, knobY, cell, rule, labX, labW, boxX, boxW, boxY, boxDy, hintY;
+        int head1, row1, head2, row2, geoW, ceilW, ruleX;
+        int labX, labW, boxX, boxW, boxH, boxDy, hintY;
     };
     CharG charGeom()
     {
+        const auto b = bands();
         CharG c;
-        c.headY = 4;
-        c.knobY = 26;
-        c.cell = 150;
-        c.rule = 616;
-        c.labX = 640;
-        c.labW = 78;
-        c.boxX = 722;
-        c.boxW = 306;
-        c.boxY = 30;
-        c.boxDy = 38;
-        c.hintY = 152;
+        c.head1 = b.head1;
+        c.row1 = b.row1;
+        c.head2 = b.head2;
+        c.row2 = b.row2;
+        c.geoW = kPageW / 3;
+        c.ruleX = (kPageW * 5) / 9;
+        c.ceilW = c.ruleX / 2;
+        c.labX = c.ruleX + 18;
+        c.labW = 72;
+        c.boxX = c.labX + c.labW;
+        c.boxW = kPageW - c.boxX;
+        c.boxH = 24;
+        c.boxDy = 26;
+        c.hintY = c.row2 + c.boxDy * 3;
         return c;
-    }
-
-    struct LowG { int headY, knobY, cell, rule, textX; };
-    LowG lowGeom()
-    {
-        return { 4, 52, 176, 380, 408 };
     }
 
     struct AdvG
     {
-        int row1, head2, row2, ruleY, binY, cell, mid, right, toggleX, toggleY, toggleW;
+        int head1, row1, head2, row2, engW, toggleX, toggleY, toggleW;
+        int mid, srcW, lisX, lisW, binX, binY, binW, binH;
     };
     AdvG advGeom()
     {
-        AdvG a;
+        const auto b = bands();
         const int kh = knobH();
-        a.cell = 156;
-        a.row1 = 14;
-        a.head2 = a.row1 + kh + 2;
-        a.row2 = a.head2 + 16;
-        a.ruleY = a.row2 + kh + 2;
-        a.binY = a.ruleY + 4;
-        a.mid = 508;
-        a.right = 528;
-        a.toggleX = 486;
-        a.toggleW = 230;
-        a.toggleY = a.row1 + 26;
+        AdvG a;
+        a.head1 = b.head1;
+        a.row1 = b.row1;
+        a.head2 = b.head2;
+        a.row2 = b.row2;
+        a.engW = kPageW / 3;
+        a.toggleX = a.engW * 2 + 8;
+        a.toggleW = kPageW - a.toggleX;
+        a.toggleY = a.row1 + (kh - 34) / 2;
+        a.mid = 500;
+        a.binW = 156;
+        a.binH = 22;
+        a.binX = kPageW - a.binW;
+        a.binY = a.row2 + kh - a.binH;
+        a.lisX = a.mid + 14;
+        a.lisW = (a.binX - 12 - a.lisX) / 3;
+        a.srcW = (a.mid - 8) / 3;
         return a;
     }
 
     struct ReflG { int wallW, rule, faceX, faceW, row1, row2, matY, matH; };
     ReflG reflGeom()
     {
+        const int kh = knobH();
         ReflG r;
-        r.wallW = 168;
-        r.rule = 176;
-        r.faceX = 192;
+        r.wallW = 176;
+        r.rule = 186;
+        r.faceX = 200;
         r.faceW = (kPageW - r.faceX) / 6;
         r.row1 = 16;
-        r.row2 = 108;
-        r.matY = 126;
-        r.matH = 26;
+        r.row2 = r.row1 + kh + 6;
+        r.matH = 28;
+        r.matY = r.row2 + 22;
         return r;
     }
 }
@@ -288,7 +311,7 @@ void FullReflectionReverbEditor::setupHeroes()
 
 void FullReflectionReverbEditor::setupPages()
 {
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < kTabCount; ++i)
     {
         auto& t = tabs_[i];
         t.setButtonText (kTabNames[i]);
@@ -300,7 +323,7 @@ void FullReflectionReverbEditor::setupPages()
         console_.addChildComponent (pages_[i]);
     }
 
-    // Master — TAIL + OUTPUT, the tail half of the v2-1 row, kept on its own tab.
+    // Master — TAIL + DECAY BANDS + OUTPUT.
     auto& master = pages_[0];
     setupKnob (preDelay_,    master, IDs::preDelay,   fmt::ms(),
                "Wet pre-delay, added before the early/late handoff.");
@@ -312,11 +335,16 @@ void FullReflectionReverbEditor::setupPages()
                "Slow delay-line modulation in the late tank. 0 % keeps the lines static.");
     setupKnob (stereoWidth_, master, IDs::lateWidth,  fmt::ratioPercent(),
                "Stereo width of the late field (Side, speaker bed, HOA Y). Not the room width.");
+    setupKnob (t60Lo_, master, IDs::t60Lo, fmt::times(),
+               u8 ("Multiplies RT60 for the body band, below the ~4 kHz split. \xc3\x97" "1.00 leaves that band at RT60. No dedicated bass EQ."));
+    setupKnob (t60Hi_, master, IDs::t60Hi, fmt::times(),
+               u8 ("Multiplies RT60 for the air band above ~4 kHz, before HF Damping. \xc3\x97" "1.00 leaves that band at RT60. No dedicated bass EQ."));
 
-    // Character
+    // Character — GEOMETRY (width, height, depth) + CEILING menus.
     auto& character = pages_[1];
     setupKnob (roomW_, character, IDs::roomWidth,    fmt::metres(), "Room width in metres.");
     setupKnob (roomH_, character, IDs::roomHeight,   fmt::metres(), "Room height in metres.");
+    setupKnob (roomD_, character, IDs::roomDepth,    fmt::metres(), "Room depth in metres.");
     setupKnob (focus_, character, IDs::ceilingFocus, fmt::percent(),
                "Concave ceiling focus (dome stronger than barrel). Early reflections only.");
     setupKnob (aim_,   character, IDs::ceilingAim,   fmt::percent(),
@@ -346,17 +374,9 @@ void FullReflectionReverbEditor::setupPages()
              [this] { return shapeBox_.getText(); }, accent());
     help_.push_back ({ &ceilBox_, "Ceiling", {}, [this] { return ceilBox_.getText(); }, accent() });
 
-    // Low
-    auto& low = pages_[2];
-    setupKnob (t60Lo_, low, IDs::t60Lo, fmt::times(),
-               u8 ("Multiplies RT60 for the body band, below the ~4 kHz split. \xc3\x97" "1.00 = RT60."));
-    setupKnob (t60Hi_, low, IDs::t60Hi, fmt::times(),
-               u8 ("Multiplies RT60 for the air band above ~4 kHz, before HF Damping. \xc3\x97" "1.00 = RT60."));
-
-    // Advanced — ENGINE / SOURCE / LISTENER. Binaural stays reachable, dimmed, at the bottom.
-    auto& adv = pages_[3];
+    // Advanced — ENGINE / SOURCE / LISTENER. Depth is on Character. Binaural stays dimmed, bottom-right.
+    auto& adv = pages_[2];
     setupKnob (order_,  adv, IDs::ismOrder,  fmt::integer(), "Highest image-source reflection order (2 to 5) for the early field.");
-    setupKnob (roomD_,  adv, IDs::roomDepth, fmt::metres(),  "Room depth in metres.");
     setupKnob (inject_, adv, IDs::fdnInject, fmt::times(),
                u8 ("Scales the early-to-late feed into the FDN. \xc3\x97" "1.00 is the documented 0.16 inject."));
     const char* posHelpSrc = "Source position in metres (X across the width, Y along the depth, Z height).";
@@ -376,7 +396,7 @@ void FullReflectionReverbEditor::setupPages()
              [this] { return juce::String (binaural_.getToggleState() ? "On" : "Off"); }, text3());
 
     // Reflections — WALL / FACE TRIMS / FACE MATERIAL (v2-5 arrangement, v2-4 colour).
-    auto& refl = pages_[4];
+    auto& refl = pages_[3];
     setupKnob (wallBeta_, refl, IDs::wallBeta, fmt::beta(),
                "Global wall reflection coefficient. Closer to 1 is more reflective; scales all six faces.");
     setupKnob (air_, refl, IDs::airAbsorption, fmt::perMetre(),
@@ -410,57 +430,37 @@ void FullReflectionReverbEditor::setupPages()
     master.painter = [] (juce::Graphics& g)
     {
         const auto m = masterGeom();
-        sectionHeading (g, { m.x, m.headY, m.cell * 4 - 8, 16 }, "TAIL");
-        sectionHeading (g, { m.x + m.cell * 4 + m.gap, m.headY, m.cell, 16 }, "OUTPUT");
-        vRule (g, (float) m.ruleX, (float) (m.knobY + 8), (float) (m.knobY + knobH() - 8));
+        sectionHeading (g, { 0, m.head1, kPageW, 14 }, "TAIL");
+        sectionHeading (g, { 0, m.head2, m.ruleX - 10, 14 }, "DECAY BANDS");
+        sectionHeading (g, { m.outX, m.head2, m.outW, 14 }, "OUTPUT");
+        vRule (g, (float) m.ruleX, (float) m.row2 + 6.0f, (float) (m.row2 + knobH() - 8));
     };
 
     character.painter = [this] (juce::Graphics& g)
     {
         const auto c = charGeom();
-        sectionHeading (g, { 0, c.headY, kPageW, 16 }, "CHARACTER");
-        vRule (g, (float) c.rule, (float) (c.knobY + 4), (float) (c.hintY - 6));
+        sectionHeading (g, { 0, c.head1, kPageW, 14 }, "GEOMETRY");
+        sectionHeading (g, { 0, c.head2, c.ruleX - 10, 14 }, "CEILING");
+        vRule (g, (float) c.ruleX, (float) c.row2 + 4.0f, (float) (c.row2 + knobH() - 6));
         const char* labels[] = { "Size", "Shape", "Ceiling" };
         g.setFont (font (11.0f, Weight::medium));
         g.setColour (text2());
         for (int i = 0; i < 3; ++i)
-            g.drawText (labels[i], c.labX, c.boxY + i * c.boxDy, c.labW, 26,
+            g.drawText (labels[i], c.labX, c.row2 + i * c.boxDy, c.labW, c.boxH,
                         juce::Justification::centredLeft);
         g.setFont (font (11.0f, Weight::regular));
         g.setColour (text3());
-        g.drawFittedText (sizeHint(), { c.labX, c.hintY, kPageW - c.labX - 8, 36 },
-                          juce::Justification::centredLeft, 2, 1.0f);
-    };
-
-    low.painter = [] (juce::Graphics& g)
-    {
-        const auto L = lowGeom();
-        sectionHeading (g, { 8, L.headY, L.rule - 24, 16 }, "LOW");
-        vRule (g, (float) L.rule, 28.0f, (float) kPageH - 20.0f);
-        const juce::String lines[] = {
-            u8 ("T60 Low multiplies RT60 for the body band (below the ~4 kHz split)."),
-            u8 ("T60 High multiplies RT60 for the air band; HF Damping then shortens it further."),
-            u8 ("\xc3\x97" "1.00 on both leaves the tail at the RT60 knob. Face materials add a small tilt."),
-            "There is no dedicated bass control, so none is shown.",
-        };
-        g.setFont (font (12.0f, Weight::regular));
-        for (int i = 0; i < 4; ++i)
-        {
-            g.setColour (i == 3 ? text3() : text());
-            g.drawFittedText (lines[i], { L.textX, 48 + i * 26, kPageW - L.textX - 8, 22 },
-                              juce::Justification::centredLeft, 1, 1.0f);
-        }
+        g.drawFittedText (sizeHint(), { c.labX, c.hintY, kPageW - c.labX, 16 },
+                          juce::Justification::centredLeft, 1, 1.0f);
     };
 
     adv.painter = [] (juce::Graphics& g)
     {
         const auto a = advGeom();
-        sectionHeading (g, { 0, 0, kPageW, 14 }, "ENGINE");
-        sectionHeading (g, { 0, a.head2, a.mid - 12, 16 }, "SOURCE");
-        sectionHeading (g, { a.right, a.head2, kPageW - a.right, 16 }, "LISTENER");
-        vRule (g, (float) a.mid, (float) a.head2, (float) (a.row2 + knobH()));
-        g.setColour (line());
-        g.drawLine (0.0f, (float) a.ruleY, (float) kPageW, (float) a.ruleY, 1.0f);
+        sectionHeading (g, { 0, a.head1, kPageW, 14 }, "ENGINE");
+        sectionHeading (g, { 0, a.head2, a.mid - 10, 14 }, "SOURCE");
+        sectionHeading (g, { a.lisX, a.head2, a.binX - a.lisX - 8, 14 }, "LISTENER");
+        vRule (g, (float) a.mid, (float) a.head2, (float) (a.row2 + knobH() - 4));
     };
 
     refl.painter = [] (juce::Graphics& g)
@@ -504,8 +504,8 @@ juce::String FullReflectionReverbEditor::sizeHint() const
 
 void FullReflectionReverbEditor::showTab (int index)
 {
-    tab_ = juce::jlimit (0, 4, index);
-    for (int i = 0; i < 5; ++i)
+    tab_ = juce::jlimit (0, kTabCount - 1, index);
+    for (int i = 0; i < kTabCount; ++i)
     {
         tabs_[i].setToggleState (i == tab_, juce::dontSendNotification);
         pages_[i].setVisible (i == tab_);
@@ -596,10 +596,14 @@ void FullReflectionReverbEditor::layoutConsole()
     dryWet_.setBounds (scatterX + smallW, y, largeW, cellH);
 
     int tabX = 28;
-    for (int i = 0; i < 5; ++i)
+    const auto tabFont = font (13.0f, Weight::semibold);
+    constexpr int kTabPadX = 12;
+    constexpr int kTabGap = 16;
+    for (int i = 0; i < kTabCount; ++i)
     {
-        tabs_[i].setBounds (tabX, kTabY, kTabW[i], kTabH);
-        tabX += kTabW[i] + 6;
+        const int tw = (int) std::ceil (textWidth (tabFont, kTabNames[i])) + kTabPadX * 2;
+        tabs_[i].setBounds (tabX, kTabY, tw, kTabH);
+        tabX += tw + kTabGap;
         pages_[i].setBounds (kPageX, kPageY, kPageW, kPageH);
     }
 
@@ -612,46 +616,39 @@ void FullReflectionReverbEditor::layoutPages()
 
     {
         const auto m = masterGeom();
-        Knob* knobs[] = { &preDelay_, &hfDamp_, &modulation_, &stereoWidth_, &output_ };
-        for (int i = 0; i < 5; ++i)
-        {
-            const int extra = i == 4 ? m.gap : 0;
-            knobs[i]->setBounds (m.x + i * m.cell + extra, m.knobY, m.cell, kh);
-        }
+        Knob* tail[] = { &preDelay_, &hfDamp_, &modulation_, &stereoWidth_ };
+        for (int i = 0; i < 4; ++i)
+            tail[i]->setBounds (i * m.tailW, m.row1, m.tailW, kh);
+        t60Lo_.setBounds (0, m.row2, m.decayW, kh);
+        t60Hi_.setBounds (m.decayW, m.row2, m.decayW, kh);
+        output_.setBounds (m.outX, m.row2, m.outW, kh);
     }
 
     {
         const auto c = charGeom();
-        Knob* knobs[] = { &roomW_, &roomH_, &focus_, &aim_ };
-        for (int i = 0; i < 4; ++i)
-            knobs[i]->setBounds (i * c.cell, c.knobY, c.cell, kh);
-        sizeBox_.setBounds (c.boxX, c.boxY, c.boxW, 26);
-        shapeBox_.setBounds (c.boxX, c.boxY + c.boxDy, c.boxW, 26);
-        ceilBox_.setBounds (c.boxX, c.boxY + 2 * c.boxDy, c.boxW, 26);
-    }
-
-    {
-        const auto L = lowGeom();
-        t60Lo_.setBounds (8, L.knobY, L.cell, kh);
-        t60Hi_.setBounds (8 + L.cell, L.knobY, L.cell, kh);
+        Knob* geo[] = { &roomW_, &roomH_, &roomD_ };
+        for (int i = 0; i < 3; ++i)
+            geo[i]->setBounds (i * c.geoW, c.row1, c.geoW, kh);
+        focus_.setBounds (0, c.row2, c.ceilW, kh);
+        aim_.setBounds (c.ceilW, c.row2, c.ceilW, kh);
+        sizeBox_.setBounds (c.boxX, c.row2, c.boxW, c.boxH);
+        shapeBox_.setBounds (c.boxX, c.row2 + c.boxDy, c.boxW, c.boxH);
+        ceilBox_.setBounds (c.boxX, c.row2 + 2 * c.boxDy, c.boxW, c.boxH);
     }
 
     {
         const auto a = advGeom();
-        Knob* engine[] = { &order_, &roomD_, &inject_ };
-        for (int i = 0; i < 3; ++i)
-            engine[i]->setBounds (i * a.cell, a.row1, a.cell, kh);
-        randomize_.setBounds (a.toggleX, a.toggleY, a.toggleW, 30);
+        order_.setBounds (0, a.row1, a.engW, kh);
+        inject_.setBounds (a.engW, a.row1, a.engW, kh);
+        randomize_.setBounds (a.toggleX, a.toggleY, a.toggleW, 34);
         Knob* src[] = { &srcX_, &srcY_, &srcZ_ };
         Knob* lis[] = { &lisX_, &lisY_, &lisZ_ };
-        const int srcW = a.mid / 3;
-        const int lisW = (kPageW - a.right) / 3;
         for (int i = 0; i < 3; ++i)
         {
-            src[i]->setBounds (i * srcW, a.row2, srcW, kh);
-            lis[i]->setBounds (a.right + i * lisW, a.row2, lisW, kh);
+            src[i]->setBounds (i * a.srcW, a.row2, a.srcW, kh);
+            lis[i]->setBounds (a.lisX + i * a.lisW, a.row2, a.lisW, kh);
         }
-        binaural_.setBounds (kPageW - 210, a.binY, 200, 18);
+        binaural_.setBounds (a.binX, a.binY, a.binW, a.binH);
     }
 
     {

@@ -53,8 +53,8 @@ void ConsoleLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int 
 
     const float faceScale = hero ? (91.0f / 112.0f) : (30.0f / 44.0f);
     const float faceR = arcR * faceScale;
-    const float strokeW = tier == Tier::hero ? 3.0f : tier == Tier::heroSmall ? 2.6f : 2.25f;
-    const float dotR = tier == Tier::hero ? 3.5f : tier == Tier::heroSmall ? 3.1f : 2.0f;
+    const float strokeW = tier == Tier::hero ? 3.0f : tier == Tier::heroSmall ? 2.6f : 2.55f;
+    const float dotR = tier == Tier::hero ? 3.5f : tier == Tier::heroSmall ? 3.1f : 2.45f;
 
     {
         juce::Path disc;

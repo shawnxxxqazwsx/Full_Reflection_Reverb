@@ -9,7 +9,7 @@
 #include <vector>
 
 /** Knobs-only console (FRR_LISTENING_DEBUG_UI ON). Top row, left to right:
-    RT60 · Early/Late · meter bridge · Scatter · Dry/Wet. Five tabs below.
+    RT60 · Early/Late · meter bridge · Scatter · Dry/Wet. Four tabs below.
     Laid out once at 1100 × 640 design units; the whole console is scaled by
     a single transform in fixed steps (75 / 100 / 125 / 150 %). */
 class FullReflectionReverbEditor final : public juce::AudioProcessorEditor,
@@ -86,32 +86,30 @@ private:
     Knob dryWet_    { "Dry/Wet",    Tier::hero,      Accent::teal };
     fr::ui::MeterBridge meters_;
 
-    Page pages_[5];
-    juce::TextButton tabs_[5];
+    Page pages_[4];
+    juce::TextButton tabs_[4];
     int tab_ = 0;
 
-    // Master
+    // Master — TAIL, DECAY BANDS, OUTPUT
     Knob preDelay_    { "Pre-Delay",    Tier::primary, Accent::teal };
     Knob hfDamp_      { "HF Damping",   Tier::primary, Accent::teal };
-    Knob output_      { "Output",       Tier::primary, Accent::teal };
     Knob modulation_  { "Modulation",   Tier::primary, Accent::teal };
     Knob stereoWidth_ { "Stereo Width", Tier::primary, Accent::teal };
+    Knob t60Lo_       { "T60 Low",      Tier::primary, Accent::teal };
+    Knob t60Hi_       { "T60 High",     Tier::primary, Accent::teal };
+    Knob output_      { "Output",       Tier::primary, Accent::teal };
 
-    // Character
+    // Character — GEOMETRY, CEILING
     Knob roomW_ { "Width",         Tier::primary, Accent::gold };
     Knob roomH_ { "Height",        Tier::primary, Accent::gold };
+    Knob roomD_ { "Depth",         Tier::primary, Accent::gold };
     Knob focus_ { "Ceiling Focus", Tier::primary, Accent::gold };
     Knob aim_   { "Ceiling Aim",   Tier::primary, Accent::gold };
     juce::ComboBox sizeBox_, shapeBox_, ceilBox_;
     int sizeChoice_ = 0;
 
-    // Low
-    Knob t60Lo_ { "T60 Low",  Tier::primary, Accent::teal };
-    Knob t60Hi_ { "T60 High", Tier::primary, Accent::teal };
-
-    // Advanced
+    // Advanced — ENGINE, SOURCE, LISTENER
     Knob order_  { "ISM Order",  Tier::compact, Accent::gold };
-    Knob roomD_  { "Depth",      Tier::compact, Accent::gold };
     Knob inject_ { "FDN Inject", Tier::compact, Accent::teal };
     Knob srcX_ { "Src X", Tier::compact, Accent::gold };
     Knob srcY_ { "Src Y", Tier::compact, Accent::gold };
