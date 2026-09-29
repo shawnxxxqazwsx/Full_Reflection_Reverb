@@ -1,8 +1,11 @@
 # Changelog
 
-## 1.2.12 — v4-2 D-Y1 console (UI only)
+## 1.2.12 — Lumora Veil, v4-2 D-Y1 console (UI only)
 
 UI only. No DSP file, parameter ID, range, default or APVTS layout changed; stereo and immersive paths untouched. Size still does not write RT60. Dry/Wet stays at its current default (38 %); the 100 % wet default belongs to the DSP change in PR #11.
+
+- **Product name:** the user-visible name is **Lumora Veil** (ASCII). That is `getName()`, the centre-header title, the DAW plugin list, and the Standalone window title. Manufacturer code `FlRf`, plugin code `FrRv`, bundle id `com.fullreflection.reverb`, and every parameter ID are unchanged, so an existing session still finds and restores this plugin.
+- **Bundle filename:** `PRODUCT_NAME` renames the built bundles to `Lumora Veil.vst3`, `Lumora Veil.component`, and the Standalone app `Lumora Veil`. The CMake artefact folder stays `FullReflectionReverb_artefacts`. Remove a previously installed `Full Reflection Reverb.vst3`, `.component`, or Standalone app, or a host can show two entries for the same plugin code.
 
 - **Art direction:** v4-2 D-Y1, three raised panels on `#DCDDE1`. Magenta `#C8177A` is only the logo, LED tabs, active-tab names, focus ring, toggle LEDs and the Bypass icon. Dropdown arrows are neutral grey. Knob value arcs use four groups: decay lemon `#FFE40D`, space `#47C8FF`, tone `#C95CFF`, mix `#00C24A`. All colours live in `Source/UiTokens.h`.
 - **Type:** OFL Inter Regular / Medium / SemiBold / Bold, embedded. Design sizes stay at least 10 px. Bold stands in for the spec's 750/780 weights (no ExtraBold file on this system).
@@ -292,16 +295,16 @@ These are **link / package / sign** steps, not missing source:
 ```bash
 ./scripts/macos-build.sh
 # produces:
-#   build/FullReflectionReverb_artefacts/Release/VST3/Full Reflection Reverb.vst3
-#   build/FullReflectionReverb_artefacts/Release/AU/Full Reflection Reverb.component
+#   build/FullReflectionReverb_artefacts/Release/VST3/Lumora Veil.vst3
+#   build/FullReflectionReverb_artefacts/Release/AU/Lumora Veil.component
 
 auval -v aufx FrRv FlRf
 
 # optional ad-hoc sign (not Apple notarization):
 codesign --force --deep --sign - \
-  "build/FullReflectionReverb_artefacts/Release/VST3/Full Reflection Reverb.vst3"
+  "build/FullReflectionReverb_artefacts/Release/VST3/Lumora Veil.vst3"
 codesign --force --deep --sign - \
-  "build/FullReflectionReverb_artefacts/Release/AU/Full Reflection Reverb.component"
+  "build/FullReflectionReverb_artefacts/Release/AU/Lumora Veil.component"
 ```
 
 - AU (`.component`) is generated only on Apple (`FORMATS` includes AU only if `APPLE`)

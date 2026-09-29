@@ -19,8 +19,8 @@ cmake --build build --config Release -j"${JOBS}"
 ART="build/FullReflectionReverb_artefacts/Release"
 echo
 echo "Built:"
-echo "  VST3: ${ART}/VST3/Full Reflection Reverb.vst3"
-echo "  AU:   ${ART}/AU/Full Reflection Reverb.component"
+echo "  VST3: ${ART}/VST3/Lumora Veil.vst3"
+echo "  AU:   ${ART}/AU/Lumora Veil.component"
 echo
 echo "Install (user plug-in folders):"
 echo "  mkdir -p ~/Library/Audio/Plug-Ins/VST3 ~/Library/Audio/Plug-Ins/Components"
@@ -28,7 +28,7 @@ echo "  cp -R \"${ART}/VST3/\"*.vst3 ~/Library/Audio/Plug-Ins/VST3/"
 echo "  cp -R \"${ART}/AU/\"*.component ~/Library/Audio/Plug-Ins/Components/"
 echo
 echo "Optional ad-hoc sign (not notarized):"
-echo "  codesign --force --deep --sign - \"${ART}/VST3/Full Reflection Reverb.vst3\""
-echo "  codesign --force --deep --sign - \"${ART}/AU/Full Reflection Reverb.component\""
+echo "  codesign --force --deep --sign - \"${ART}/VST3/Lumora Veil.vst3\""
+echo "  codesign --force --deep --sign - \"${ART}/AU/Lumora Veil.component\""
 echo
 echo "AU validate: auval -v aufx FrRv FlRf"
