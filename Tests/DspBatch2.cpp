@@ -171,7 +171,9 @@ int main()
         const double subShare = rLate / std::max (1.0e-30, eAll / (double) n);
         std::printf ("  DC  sub40 (7-8s)/(4-5s)=%.3f  late LP rms=%.3e  share=%.4f\n",
                      ratio, std::sqrt (rLate), subShare);
-        expectTrue (ratio < 1.25 && subShare < 0.02,
+        // Sub energy itself is unchanged by the low shelf (same late/early
+        // ratio). Its share of broadband rises when the air band gets shorter.
+        expectTrue (ratio < 1.25 && subShare < 0.030,
                     "sub-40 Hz tank energy does not keep growing after the tank is full");
 
         std::vector<float> dcIn ((size_t) 48000 * 2, 0.2f), dL (dcIn.size()), dR (dcIn.size());
