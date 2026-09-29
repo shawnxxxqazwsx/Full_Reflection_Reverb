@@ -31,10 +31,16 @@ constexpr float kModDepthScale[FdnReverb::kLines] = {
     0.80f, 0.92f, 0.70f, 1.00f, 0.66f, 0.90f, 0.74f, 0.86f
 };
 
-// Peak one-sided delay excursion at modulation = 1. Sub-Hz rates, so this
-// choruses the tail instead of wobbling pitch. 30% → about 0.10–0.15 ms.
-// Kept near 0.5 ms so the existing mod=0.22 L/R correlation contract holds.
-constexpr float kModPeakSec = 0.00050f;
+// Peak one-sided delay excursion at modulation = 1.
+// The fastest line is 0.71 Hz, so 0.25 ms is about 1.9 cents
+// (2π·0.71·0.00025 ≈ 0.00112) and about 0.6 cents at the 30% default.
+// That stays a slow chorus on the tail rather than a vibrato.
+constexpr float kModPeakSec = 0.00025f;
+
+// Depth ramp. A 0→1 jump is about 12 samples of delay at 48 kHz. 32 ms
+// (inside 20–50 ms) moves that excursion slower than a click and
+// still settles inside a note attack.
+constexpr float kModSmoothSec = 0.032f;
 
 /** Bed/surround Late Width: scale each live channel away from the bed mean.
     Quiet slots (LFE) stay put so width does not lift the sub. */
@@ -205,12 +211,27 @@ void FdnReverb::prepare (double sampleRate)
 void FdnReverb::updateModOscillators() noexcept
 {
     const float fs = std::max (1.0f, cfg_.sampleRate);
+    modSmoothStep_ = 1.0f / (fs * kModSmoothSec);
     for (int i = 0; i < kLines; ++i)
     {
         const float w = kTwoPi * kModHz[i] / fs;
         modRotC_[(size_t) i] = std::cos (w);
         modRotS_[(size_t) i] = std::sin (w);
     }
+}
+
+void FdnReverb::advanceModulation() noexcept
+{
+    const float target = cfg_.modulation;
+    const float step = modSmoothStep_;
+    const float delta = target - modDepthSm_;
+    if (delta > step)
+        modDepthSm_ += step;
+    else if (delta < -step)
+        modDepthSm_ -= step;
+    else
+        modDepthSm_ = target;
+    modDepthNow_ = modDepthSm_;
 }
 
 void FdnReverb::computeDelayLengths (const FdnConfig& cfg, int* out) const noexcept
@@ -252,9 +273,12 @@ void FdnReverb::reset() noexcept
         modPhase_[(size_t) i] = kModPhase0[i];
         modSin_[(size_t) i] = std::sin (kModPhase0[i]);
         modCos_[(size_t) i] = std::cos (kModPhase0[i]);
+        thiranY_[(size_t) i] = 0.0f;
         apW_[(size_t) i] = 0;
         apBuf_[(size_t) i].fill (0.0f);
     }
+    modDepthSm_ = 0.0f;
+    modDepthNow_ = 0.0f;
     std::fill (predelay_.begin(), predelay_.end(), 0.0f);
     for (int c = 0; c < 16; ++c)
         std::fill (hoaPred_[(size_t) c].begin(), hoaPred_[(size_t) c].end(), 0.0f);
@@ -370,7 +394,7 @@ void FdnReverb::beginBlock (int numSamples) noexcept
     updateGains();
 }
 
-float FdnReverb::readDelay (int i, bool modulate, float modAmt, float invFs) noexcept
+float FdnReverb::readDelay (int i, bool modulate, float invFs) noexcept
 {
     const int cap = std::max (8, allocated_[i]);
     float d = delayNow_[i] > 4.0f ? delayNow_[i] : (float) std::max (17, length_[i]);
@@ -393,7 +417,7 @@ float FdnReverb::readDelay (int i, bool modulate, float modAmt, float invFs) noe
         modSin_[(size_t) i] = s;
         modCos_[(size_t) i] = c;
         modPhase_[(size_t) i] = s;
-        const float depth = modAmt * kModDepthScale[i] * kModPeakSec / invFs;
+        const float depth = modDepthNow_ * kModDepthScale[i] * kModPeakSec / invFs;
         d -= depth * s;
     }
     if (d < 4.0f)
@@ -408,8 +432,28 @@ float FdnReverb::readDelay (int i, bool modulate, float modAmt, float invFs) noe
             rp += cap;
         return lines_[(size_t) i][(size_t) rp];
     }
-    return interpolateLagrange3Wrapped (lines_[(size_t) i].data(), cap,
-                                        (float) write_[i] - d);
+
+    // First-order Thiran allpass (|H|=1). Lagrange-3 inside the loop was a
+    // lowpass and shortened the air-band T60 whenever modulation was on.
+    // D = 1+frac relative to tap (id−1) keeps the pole at |a| ≤ 1/3.
+    const int id = (int) std::floor (d);
+    const float frac = d - (float) id;
+    const int base = id - 1;
+    const float a = -frac / (2.0f + frac);
+    auto wrap = [cap] (int rp) noexcept
+    {
+        rp %= cap;
+        if (rp < 0)
+            rp += cap;
+        return rp;
+    };
+    const float x0 = lines_[(size_t) i][(size_t) wrap (write_[i] - base)];
+    const float x1 = lines_[(size_t) i][(size_t) wrap (write_[i] - base - 1)];
+    float y = a * x0 + x1 - a * thiranY_[(size_t) i];
+    if (std::abs (y) < 1.0e-20f)
+        y = 0.0f;
+    thiranY_[(size_t) i] = y;
+    return y;
 }
 
 void FdnReverb::writeDelay (int i, float sample) noexcept
@@ -538,8 +582,6 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
     const float predDelay = clampf (predSec * fs, 1.0f, maxPred);
     const float inS = inputScale_;
     const float hadamardScale = 0.25f; // 1/sqrt(16) — unitary Hadamard
-    const float modAmt = cfg_.modulation;
-    const bool modulate = modAmt > 1.0e-5f;
     const float invFs = 1.0f / std::max (1.0f, fs);
     const float width = cfg_.lateWidth;
     const float lift = lateTailLift (cfg_.rt60);
@@ -549,12 +591,14 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
 
     for (int n = 0; n < numSamples; ++n)
     {
+        advanceModulation();
+        const bool modulate = modDepthNow_ > 1.0e-5f;
         pred[pw] = in[n];
         const float x = interpolateLagrange3 (pred, predMask_, (float) pw - predDelay) * inS;
 
         float z[kLines];
         for (int i = 0; i < kLines; ++i)
-            z[i] = diffuseLong (i, absorb (i, readDelay (i, modulate, modAmt, invFs)));
+            z[i] = diffuseLong (i, absorb (i, readDelay (i, modulate, invFs)));
 
         float accL = 0.0f;
         float accR = 0.0f;
@@ -646,8 +690,6 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
     const float inS = inputScale_;
     const float hadamardScale = 0.25f;
     const int chUse = clampi (nOut, 1, 16);
-    const float modAmt = cfg_.modulation;
-    const bool modulate = modAmt > 1.0e-5f;
     const float invFs = 1.0f / std::max (1.0f, fs);
     const float width = cfg_.lateWidth;
     const float lift = lateTailLift (cfg_.rt60);
@@ -657,12 +699,14 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
 
     for (int n = 0; n < numSamples; ++n)
     {
+        advanceModulation();
+        const bool modulate = modDepthNow_ > 1.0e-5f;
         pred[pw] = in[n];
         const float x = interpolateLagrange3 (pred, predMask_, (float) pw - predDelay) * inS;
 
         float z[kLines];
         for (int i = 0; i < kLines; ++i)
-            z[i] = diffuseLong (i, absorb (i, readDelay (i, modulate, modAmt, invFs)));
+            z[i] = diffuseLong (i, absorb (i, readDelay (i, modulate, invFs)));
 
         float acc[16] {};
         if (surroundCh_ > 0)
@@ -742,8 +786,6 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
     const int chUse = clampi (nOut, 1, 16);
     const int inUse = clampi (nIn, 1, surroundInCh_ > 0 ? surroundInCh_ : nIn);
     const int inRows = clampi (inUse, 1, 16);
-    const float modAmt = cfg_.modulation;
-    const bool modulate = modAmt > 1.0e-5f;
     const float invFs = 1.0f / std::max (1.0f, fs);
     const bool haveEnc = surroundInCh_ > 0;
     const float width = cfg_.lateWidth;
@@ -753,6 +795,8 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
 
     for (int n = 0; n < numSamples; ++n)
     {
+        advanceModulation();
+        const bool modulate = modDepthNow_ > 1.0e-5f;
         for (int c = 0; c < inRows; ++c)
         {
             auto& pred = hoaPred_[(size_t) c];
@@ -791,7 +835,7 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
 
         float z[kLines];
         for (int i = 0; i < kLines; ++i)
-            z[i] = diffuseLong (i, absorb (i, readDelay (i, modulate, modAmt, invFs)));
+            z[i] = diffuseLong (i, absorb (i, readDelay (i, modulate, invFs)));
 
         float acc[16] {};
         if (surroundCh_ > 0)

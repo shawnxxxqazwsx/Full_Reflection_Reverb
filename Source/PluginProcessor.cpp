@@ -751,8 +751,13 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             }
         }
 
+        // Speaker beds inject the pre-pan mono ER (same sum as stereo).
+        // Ambisonic / MIMO keep their own sends and do not use this bus.
+        float* erBus = nullptr;
+        if (! mimoIn && ! fr::isAmbisonicKind (immersiveKind_))
+            erBus = erMono_.data();
         ism_.processSpeakers (inScratch_.data(), earlyPtr, nSpk,
-                             diffL_.data(), lastL_.data(), m);
+                             diffL_.data(), lastL_.data(), m, erBus);
 
         // D′: 0.16 × (ER spec + smeared diffuse + last-order spec). Not makeup.
         const float inj = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
@@ -776,34 +781,13 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
         }
         else
         {
-            int nEr = 0;
-            if (! fr::isAmbisonicKind (immersiveKind_))
-            {
-                for (int c = 0; c < nSpk; ++c)
-                    if (c != lfeIndex_)
-                        ++nEr;
-            }
-            // Energy-equivalent bed downmix: sum / sqrt(N), not a plain average.
-            // Same fdnInject then lands near the stereo 0.5·(L+R) late level.
-            const float erScale = nEr > 0 ? 1.0f / std::sqrt ((float) nEr) : 0.0f;
             for (int i = 0; i < m; ++i)
             {
                 const float dim = inj * (diffL_[(size_t) i] + lastL_[(size_t) i]);
                 if (fr::isAmbisonicKind (immersiveKind_))
-                {
                     inScratch_[(size_t) i] += inj * earlyN_[0][(size_t) i] + dim;
-                }
                 else
-                {
-                    float e = 0.0f;
-                    for (int c = 0; c < nSpk; ++c)
-                    {
-                        if (c == lfeIndex_)
-                            continue;
-                        e += earlyN_[(size_t) c][(size_t) i];
-                    }
-                    inScratch_[(size_t) i] += inj * e * erScale + dim;
-                }
+                    inScratch_[(size_t) i] += inj * erMono_[(size_t) i] + dim;
             }
             fdn_.processSurround (inScratch_.data(), latePtr, nSpk, m);
         }

@@ -681,11 +681,12 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
 
 void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int nCh, int numSamples) noexcept
 {
-    processSpeakers (in, out, nCh, nullptr, nullptr, numSamples);
+    processSpeakers (in, out, nCh, nullptr, nullptr, numSamples, nullptr);
 }
 
 void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int nCh,
-                                         float* diffMono, float* lateMono, int numSamples) noexcept
+                                         float* diffMono, float* lateMono, int numSamples,
+                                         float* erMono) noexcept
 {
     if (delay_.empty() || in == nullptr || out == nullptr || nCh <= 0)
         return;
@@ -718,7 +719,7 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
         buf[w] = in[n];
 
         float acc[kMaxSpeakers] {};
-        float accD = 0.0f, accLate = 0.0f;
+        float accD = 0.0f, accLate = 0.0f, accEr = 0.0f;
 
         for (int t = 0; t < nTaps; ++t)
         {
@@ -743,6 +744,21 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
                 accD += x * 0.5f * (tap.diffGainL + tap.diffGainR);
             if (lateMono != nullptr)
                 accLate += x * 0.5f * (tap.lateGainL + tap.lateGainR);
+            // Pre-pan specular bus. Same sum stereo injects: 0.5·(xL·gL + xR·gR).
+            // Speaker pan above is amplitude (sum w² = 1) and is not this bus.
+            if (erMono != nullptr)
+            {
+                const int dR = clampi (tap.delayIntR, 1, (int) maxDelay - 2);
+                float xR = applyLagrange3 (buf, mask, w, dR, tap.hR);
+                const float gR = tap.airPoleR;
+                if (gR > 1.0e-6f)
+                {
+                    float& sR = airStateR_[(size_t) t];
+                    sR += (1.0f - gR) * (xR - sR);
+                    xR = sR;
+                }
+                accEr += 0.5f * (x * tap.gainL + xR * tap.gainR);
+            }
         }
 
         for (int c = 0; c < chUse; ++c)
@@ -752,6 +768,8 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
             diffMono[n] = accD;
         if (lateMono != nullptr)
             lateMono[n] = accLate;
+        if (erMono != nullptr)
+            erMono[n] = accEr;
 
         w = (w + 1) & mask;
     }

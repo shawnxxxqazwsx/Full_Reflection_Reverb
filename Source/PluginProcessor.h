@@ -92,6 +92,7 @@ private:
     std::array<float, 4096> earlyR_ {};
     std::array<float, 4096> lateL_ {};
     std::array<float, 4096> lateR_ {};
+    std::array<float, 4096> erMono_ {}; // pre-pan specular ER for speaker-bed FDN inject
     std::array<float, 4096> diffL_ {};
     std::array<float, 4096> diffR_ {};
     std::array<float, 4096> lastL_ {};

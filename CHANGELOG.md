@@ -5,19 +5,31 @@
 No version bump. Parameter IDs, ranges and defaults are unchanged. Size still does not write RT60. Stereo `process()` is still the stereo entry; 9.1.6, Auro 13.1 and FOA/HOA stay on their buses.
 
 - **C1.** `prepareToPlay` calls `applyLateConfig()` after `rebuildEarly()`. A fresh instance was running `FdnConfig` defaults (RT60 2.5, HF 0.35, modulation 0, Late Width 1.0), and late parameters restored by `setStateInformation` before `prepare` were dropped. After prepare the tank matches the APVTS (shipped defaults 3.20 / 0.28 / 0.30 / 1.20). `FrrDspBatch1` renders an impulse on a fresh processor and on setState-then-prepare.
-- **C2.** Removed the cross-line `diff` term in `process`, `processSurround` and `processSurroundMimo`, so the feedback matrix is the unitary Hadamard again. Modulation depth is a delay excursion (peak **0.50 ms** at 100%, about **0.15 ms** on the loudest line at the 30% default). Each line is a quadrature oscillator with a fixed incommensurate phase; modulated reads are fractional Lagrange. Modulation 0 keeps integer taps. Measured T30 (Schroeder, −5 to −35 dB fit, HF damping 0 so the knob is the full-band T60, knob **3.20 s**):
+- **C2.** Removed the cross-line `diff` term in `process`, `processSurround` and `processSurroundMimo`, so the feedback matrix is the unitary Hadamard again. Modulation depth is a delay excursion (peak **0.25 ms** at 100%, about **1.9 cents** on the 0.71 Hz line, about **0.6 cents** at the 30% default). A 0→1 jump ramps over **32 ms**. Each line is a quadrature oscillator with a fixed incommensurate phase. Modulated reads are a first-order Thiran allpass. Modulation 0 keeps integer taps. Measured T30 (Schroeder, −5 to −35 dB fit, HF damping 0, knob **3.20 s**). The “before” columns are the cross-line diff term; 6–10 kHz was not measured on that build:
 
-  | Modulation | Broadband before | 500 Hz–1 kHz before | Broadband after | 500 Hz–1 kHz after |
-  | --- | ---: | ---: | ---: | ---: |
-  | 0% | 3.308 s | 3.308 s | 3.308 s | 3.308 s |
-  | 30% | 1.827 s | 2.016 s | 3.097 s | 3.210 s |
-  | 100% | 1.039 s | 1.225 s | 3.108 s | 3.280 s |
+  | Modulation | Broadband before | 500 Hz–1 kHz before | Broadband after | 500 Hz–1 kHz after | 6–10 kHz after |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | 0% | 3.308 s | 3.308 s | 3.308 s | 3.308 s | 3.308 s |
+  | 30% | 1.827 s | 2.016 s | 3.284 s | 3.284 s | 3.288 s |
+  | 100% | 1.039 s | 1.225 s | 3.292 s | 3.277 s | 3.296 s |
 
-  `IsmSanityCheck` requires each of those six after-values within 10% of 3.20 s.
-- **HF damping 0%.** `roomKeep` and `ceilKeep` no longer shorten the air band when HF damping is 0. They scale in only as the HF knob rises. A large room plus a dome at HF 0 was `t60Hi` **2.415 s** on a 3.20 s knob (ratio 0.755); it is now **3.200 s**. HF above 0 still shortens the air band.
+  6–10 kHz at modulation 30% is **−0.6%** vs modulation 0 (3.288 s vs 3.308 s); at 100% it is **−0.4%** (3.296 s). `IsmSanityCheck` requires broadband and 500 Hz–1 kHz within 10% of 3.20 s, and 6–10 kHz at modulation 30% within 10% of modulation 0.
+- **Default tail.** Presets tuned by ear need re-listening. With modulation on, the tail at the 3.2 s knob is longer than before this batch: HF damping 0, broadband T30 was **1.827 s** at modulation 30% and **1.039 s** at 100%, and is now **3.284 s** and **3.292 s** (about 1.8 s before, about 3.3 s now). At the shipped point (HF **0.28**, modulation **30%**, room mean 4.333 m) the measured broadband T30 is **2.662 s** (6–10 kHz **2.295 s**). That is not the HF-0 figure.
+- **HF damping.** At HF 0, `roomKeep` and `ceilKeep` are 1, so a large room plus a dome is no longer shortened (`t60Hi` **2.415 s → 3.200 s** on a 3.20 s knob). The fix fades out with `k = min(1, hf/0.28)` and matches the a915317 formulas exactly at HF 0.28 and above (Fan/Wrap domes: fanIntimate `t60Hi` 0.921633 s, symphonyWrap 1.246738 s, fanArena 1.760285 s, ellipseCourt 1.048681 s, each on that preset’s suggested RT60). Measured Schroeder T30, fanArena room mean 15.333 m, dome `ceilingColor` 0.08, knob 3.20 s, modulation 0: HF 0 broadband **3.308 s**, 6–10 kHz **3.308 s**; HF 0.28 broadband **2.625 s**, 6–10 kHz **1.940 s** (parameter `t60Hi` 1.408 s — the 6–10 kHz fit sits above the one-pole split).
 - **H4.** Mono/stereo dry into a wider output is encoded for that layout. Mono into Ambisonics is W only (SN3D). Stereo into Ambisonics is two virtual sources at ±30° through `encodeHoaAcnSn3d`, equal-power. Mono into a bed goes to centre (equal-power L/R only if the bed has no centre). Stereo into a bed is L to L and R to R. A matching full-bus input (FOA-in, bed-in) stays a channel passthrough.
 - **H5.** Mono/stereo into FOA/HOA still uses `processSurround` (not MIMO) but Late Width goes through `applyLateWidthHoa`, not the bed mean. At width 1.2, W energy stays **1.000×** the width-1 render and Y goes to **1.440×**. The bed law on the same HOA field moved W to **1.395×**.
-- **M5.** Speaker-bed early injection into the FDN is `sum / sqrt(N)` over the non-LFE channels, not a plain average. Same `fdnInject`, ER-driven late energy (inject 1 minus inject 0, divided by the impulse-only tail so the 9.1.6 decode trim cancels), stereo vs 9.1.6: **−8.27 dB before, −2.95 dB after** (`FrrDspBatch1`, 100–625 ms). The raw inject=1 tails stay about **−4.3 dB** apart either way: that sum is the dry sample into the tank plus the decode trim, not the ER send.
+- **M5.** Speaker-bed early injection into the FDN is the pre-pan specular mono bus `0.5·(xL·gL + xR·gR)`, the same sum stereo injects. It is not `sum / sqrt(N)` of the panned speakers. Scatter 0, modulation 0, three source positions, 100–625 ms. The compared figure is (inject 1 − inject 0) / inject 0, so the dry-into-tank bus and the bed decode trim cancel. Versus stereo:
+
+  | Bed | Source | (inject1−0)/inject0 |
+  | --- | --- | ---: |
+  | 9.1.6 | left | −1.13 dB |
+  | 9.1.6 | centre | −1.11 dB |
+  | 9.1.6 | highBack | −1.21 dB |
+  | Auro 13.1 | left | −1.06 dB |
+  | Auro 13.1 | centre | −1.05 dB |
+  | Auro 13.1 | highBack | −1.16 dB |
+
+  Raw inject=1 tails stay about **−4.32 to −4.33 dB** (9.1.6) and **−4.85 to −4.86 dB** (Auro) versus stereo. Raw inject1−inject0 stays about **−5.4 to −6.0 dB**. Those are the decode trim, not the ER send.
 
 ## 1.2.11 — Knobs console polish (UI only)
 

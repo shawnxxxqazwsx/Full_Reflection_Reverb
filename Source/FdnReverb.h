@@ -17,7 +17,7 @@ struct FdnConfig
     float handoffSeconds = 0.065f; // desired FDN onset before user predelay (ISM tMix)
     float handoffGain = 0.2f;
     float roomMean = (6.0f + 4.0f + 3.0f) / 3.0f;
-    float modulation = 0.0f;     // 0 off (integer taps) … 1 ≈ 0.50 ms peak excursion
+    float modulation = 0.0f;     // 0 off (integer taps) … 1 ≈ 0.25 ms peak, ramped ~32 ms
     float lateWidth = 1.0f;      // 1 = decode as prepared; >1 more Side / bed spread / HOA Y
     float ceilingColor = 0.0f;   // 0 flat … ~0.08 dome; fades out if HF already dark
     float t60HiRatio = 1.0f;     // G: T60(f) high-band vs RT60. 1 = identity. Not ceilingColor.
@@ -68,7 +68,8 @@ private:
     void updateGains() noexcept;
     void updateDelayTargets() noexcept;
     void beginBlock (int numSamples) noexcept;
-    float readDelay (int i, bool modulate, float modAmt, float invFs) noexcept;
+    void advanceModulation() noexcept;
+    float readDelay (int i, bool modulate, float invFs) noexcept;
     void writeDelay (int i, float sample) noexcept;
     float absorb (int i, float s) noexcept;
     /** Unitary Schroeder allpass on lines 6–15 only. |H|=1 so T60
@@ -114,6 +115,10 @@ private:
     std::array<float, kLines> modCos_ {};
     std::array<float, kLines> modRotS_ {};
     std::array<float, kLines> modRotC_ {};
+    std::array<float, kLines> thiranY_ {}; // modulated-read allpass state
+    float modDepthSm_ = 0.0f;             // ramped toward cfg_.modulation
+    float modDepthNow_ = 0.0f;
+    float modSmoothStep_ = 1.0f / (48000.0f * 0.032f);
     bool lateWidthHoa_ = false;
     std::array<float, kLines * 16> surroundW_ {};
     std::array<float, kLines * 16> surroundInW_ {};

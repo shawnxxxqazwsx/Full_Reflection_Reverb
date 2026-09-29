@@ -374,33 +374,62 @@ int main()
         expectTrue (yRatio > 1.25f, "stereo into HOA at width 1.2 raises Y");
     }
 
-    // M5: same fdnInject, late energy stereo vs 9.1.6.
-    // The bed decode is a different trim from stereo (impulse-only reference).
-    // Compare ER-driven late energy divided by that reference so the inject
-    // downmix is what the number measures.
+    // M5: speaker-bed FDN inject is the pre-pan mono ER bus, the same
+    // 0.5·(L+R) sum stereo uses. scatter=0 so diffuse/last do not ride along.
+    // Compare inject 1 minus inject 0 (the ER-driven late field), then divide
+    // by the inject-0 tail so the bed decode trim cancels. Threshold ±1.5 dB.
     {
         constexpr int n = 36000;
         constexpr int a = 4800;
         constexpr int b = 30000;
-        auto run = [&] (bool bed, float inject, juce::AudioBuffer<float>& buf)
+        struct Src { const char* name; float x, y, z; };
+        const Src srcs[] = {
+            { "left",     2.0f, 1.5f, 1.6f },
+            { "centre",   3.2f, 2.0f, 1.6f },
+            { "highBack", 1.2f, 3.4f, 2.4f },
+        };
+
+        auto auroSet = []
+        {
+            using CT = juce::AudioChannelSet::ChannelType;
+            juce::Array<CT> chans;
+            const CT list[] = {
+                CT::left, CT::right, CT::centre, CT::LFE,
+                CT::leftSurround, CT::rightSurround,
+                CT::leftSurroundRear, CT::rightSurroundRear,
+                CT::topFrontLeft, CT::topFrontRight,
+                CT::topRearLeft, CT::topRearRight,
+                CT::topFrontCentre, CT::topMiddle
+            };
+            for (auto c : list)
+                chans.add (c);
+            return juce::AudioChannelSet::channelSetWithChannels (chans);
+        };
+
+        auto run = [&] (const juce::AudioChannelSet& out, float inject, const Src& src,
+                        juce::AudioBuffer<float>& buf)
         {
             FullReflectionReverbProcessor p;
-            const auto out = bed ? juce::AudioChannelSet::create9point1point6()
-                                 : juce::AudioChannelSet::stereo();
-            setLayout (p, juce::AudioChannelSet::stereo(), out);
+            expectTrue (setLayout (p, juce::AudioChannelSet::stereo(), out),
+                        "M5 output layout is supported");
             setParam (p, IDs::fdnInject, inject);
+            setParam (p, IDs::scatter, 0.0f);
             setParam (p, IDs::dryWet, 1.0f);
             setParam (p, IDs::earlyLateMix, 1.0f);
             setParam (p, IDs::modulation, 0.0f);
             setParam (p, IDs::randomizeIsm, 0.0f);
             setParam (p, IDs::outputGain, 0.0f);
             setParam (p, IDs::lateWidth, 1.0f);
+            setParam (p, IDs::srcX, src.x);
+            setParam (p, IDs::srcY, src.y);
+            setParam (p, IDs::srcZ, src.z);
             p.prepareToPlay (48000.0, 256);
             const int nOut = p.getTotalNumOutputChannels();
             buf.setSize (nOut, n, false, true, true);
             buf.clear();
             buf.setSample (0, 0, 1.0f);
-            buf.setSample (1, 0, 1.0f);
+            if (nOut > 1 && p.getTotalNumInputChannels() > 1)
+                buf.setSample (1, 0, 1.0f);
             juce::MidiBuffer midi;
             int done = 0;
             while (done < n)
@@ -416,29 +445,50 @@ int main()
             }
         };
 
-        juce::AudioBuffer<float> st0, st1, bed0, bed1;
-        run (false, 0.0f, st0);
-        run (false, 1.0f, st1);
-        run (true, 0.0f, bed0);
-        run (true, 1.0f, bed1);
-        const double eSt = energy (st1, a, b);
-        const double eBed = energy (bed1, a, b);
-        const double refSt = energy (st0, a, b);
-        const double refBed = energy (bed0, a, b);
-        const double erSt = diffEnergy (st1, st0, a, b);
-        const double erBed = diffEnergy (bed1, bed0, a, b);
-        const double ratioSt = erSt / std::max (1.0e-18, refSt);
-        const double ratioBed = erBed / std::max (1.0e-18, refBed);
-        const double rawDb = 10.0 * std::log10 ((eBed + 1.0e-30) / (eSt + 1.0e-30));
-        const double erDb = 10.0 * std::log10 ((ratioBed + 1.0e-30) / (ratioSt + 1.0e-30));
-        std::printf ("  DSP batch1 M5 raw late inject=1  stereo=%.6e  bed=%.6e  delta=%.2f dB\n",
-                     eSt, eBed, rawDb);
-        std::printf ("  DSP batch1 M5 impulse-only late  stereo=%.6e  bed=%.6e  delta=%.2f dB\n",
-                     refSt, refBed, 10.0 * std::log10 ((refBed + 1e-30) / (refSt + 1e-30)));
-        std::printf ("  DSP batch1 M5 ER/impulse late    stereo=%.6e  bed=%.6e  delta=%.2f dB\n",
-                     ratioSt, ratioBed, erDb);
-        expectTrue (std::abs (erDb) < 3.0,
-                    "fdnInject late energy stereo vs 9.1.6 within 3 dB");
+        const juce::AudioChannelSet beds[] = {
+            juce::AudioChannelSet::create9point1point6(),
+            auroSet(),
+        };
+        const char* bedNames[] = { "9.1.6", "Auro13.1" };
+
+        for (const auto& src : srcs)
+        {
+            juce::AudioBuffer<float> st0, st1;
+            run (juce::AudioChannelSet::stereo(), 0.0f, src, st0);
+            run (juce::AudioChannelSet::stereo(), 1.0f, src, st1);
+            const double eSt = energy (st1, a, b);
+            const double refSt = energy (st0, a, b);
+            const double erSt = diffEnergy (st1, st0, a, b);
+            const double ratioSt = erSt / std::max (1.0e-18, refSt);
+
+            for (int bi = 0; bi < 2; ++bi)
+            {
+                juce::AudioBuffer<float> bed0, bed1;
+                run (beds[bi], 0.0f, src, bed0);
+                run (beds[bi], 1.0f, src, bed1);
+                const double eBed = energy (bed1, a, b);
+                const double refBed = energy (bed0, a, b);
+                const double erBed = diffEnergy (bed1, bed0, a, b);
+                const double ratioBed = erBed / std::max (1.0e-18, refBed);
+                const double rawDb = 10.0 * std::log10 ((eBed + 1.0e-30) / (eSt + 1.0e-30));
+                const double refDb = 10.0 * std::log10 ((refBed + 1.0e-30) / (refSt + 1.0e-30));
+                const double erDb = 10.0 * std::log10 ((erBed + 1.0e-30) / (erSt + 1.0e-30));
+                const double normDb = 10.0 * std::log10 ((ratioBed + 1.0e-30) / (ratioSt + 1.0e-30));
+                std::printf ("  M5 %s src=%s  inject1 stereo=%.6e bed=%.6e delta=%.2f dB\n",
+                             bedNames[bi], src.name, eSt, eBed, rawDb);
+                std::printf ("  M5 %s src=%s  inject0 stereo=%.6e bed=%.6e delta=%.2f dB\n",
+                             bedNames[bi], src.name, refSt, refBed, refDb);
+                std::printf ("  M5 %s src=%s  inject1-0 stereo=%.6e bed=%.6e delta=%.2f dB\n",
+                             bedNames[bi], src.name, erSt, erBed, erDb);
+                std::printf ("  M5 %s src=%s  (inject1-0)/inject0 stereo=%.6e bed=%.6e delta=%.2f dB\n",
+                             bedNames[bi], src.name, ratioSt, ratioBed, normDb);
+                char msg[160];
+                std::snprintf (msg, sizeof msg,
+                               "ER inject %s vs stereo at %s within +/-1.5 dB",
+                               bedNames[bi], src.name);
+                expectTrue (std::abs (normDb) < 1.5, msg);
+            }
+        }
     }
 
     if (gFails != 0)

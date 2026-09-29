@@ -133,8 +133,12 @@ public:
     /** Immersive speaker bed or HOA (ACN/SN3D, up to 3rd order) baked into the taps.
         Does not replace stereo process(). */
     void processSpeakers (const float* in, float* const* out, int nCh, int numSamples) noexcept;
+    /** `erMono`, when non-null, receives the pre-pan specular sum
+        0.5·(xL·gL + xR·gR) — the same ER term stereo injects. Speaker
+        outputs stay amplitude-panned. Null skips that bus. */
     void processSpeakers (const float* in, float* const* out, int nCh,
-                          float* diffMono, float* lateMono, int numSamples) noexcept;
+                          float* diffMono, float* lateMono, int numSamples,
+                          float* erMono = nullptr) noexcept;
 
     [[nodiscard]] int activeTapCount() const noexcept;
     [[nodiscard]] float publishedHandoffSeconds() const noexcept;

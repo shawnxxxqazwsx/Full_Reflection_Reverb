@@ -223,12 +223,12 @@ inline float lateTailLift (float rt60) noexcept
 }
 
 /** Honest late T60 split. t60Lo = RT60 × T60 Low (1 = identity).
-    t60Hi = RT60 × T60 High × HF damping. HF damping 0% is no extra
-    air-band shortening: room size and ceilingColor do not pull T60
-    high below RT60 × T60 High. Those two terms scale in with the HF
-    knob (they are not a second absorption control at HF = 0). HF
-    damping shortens the air band only — it does not freeze that band
-    near 1 s when RT60 is turned up. */
+    t60Hi = RT60 × T60 High × HF damping × room/ceiling keep.
+    At HF damping 0, roomKeep and ceilKeep are 1: no extra air-band
+    shortening from room size or ceilingColor. Those keeps fade toward
+    the pre-batch (a915317) formulas and match them exactly once HF
+    damping is at or above the default 0.28. HF damping shortens the
+    air band only — it does not freeze that band near 1 s. */
 inline void lateT60Bands (float rt60, float t60LoRatio, float t60HiRatio,
                           float hfDamping, float roomMean, float ceilingColor,
                           float& t60Lo, float& t60Hi) noexcept
@@ -241,10 +241,21 @@ inline void lateT60Bands (float rt60, float t60LoRatio, float t60HiRatio,
     const float hfKeep = 1.0f / (1.0f + 2.6f * hf); // 0 → 1, 0.28 → ~0.58, 1 → ~0.28
     const float room = std::max (roomMean, 1.5f);
     const float roomDark = clampf (0.18f * std::log10 (room / 4.333f), 0.0f, 0.22f);
-    // hf = 0 → roomKeep = 1. Large-room darkening only appears as HF rises.
-    const float roomKeep = 1.0f / (1.0f + roomDark * hf);
     const float ceilAmt = clampf (ceilingColor, 0.0f, 0.12f) * 2.2f;
-    const float ceilKeep = 1.0f - ceilAmt * hf; // hf = 0 → 1; hf = 1 → 1 − ceilAmt
+    // a915317 keeps. Restored exactly at the default HF point and above.
+    const float roomKeepOld = 1.0f / (1.0f + roomDark * (1.0f - 0.55f * hf));
+    const float ceilKeepOld = std::max (0.55f, 1.0f - ceilAmt);
+    // k = 0 at HF 0 (no extra shortening). k = 1 at HF ≥ default.
+    const float k = std::min (1.0f, hf / kDefaultHfDamping);
+    float roomKeep = roomKeepOld;
+    float ceilKeep = ceilKeepOld;
+    if (k < 1.0f)
+    {
+        const float roomKeepFix = 1.0f / (1.0f + roomDark * hf);
+        const float ceilKeepFix = 1.0f - ceilAmt * hf;
+        roomKeep = roomKeepFix * (1.0f - k) + roomKeepOld * k;
+        ceilKeep = ceilKeepFix * (1.0f - k) + ceilKeepOld * k;
+    }
     t60Hi = clampf (t60 * hiR * hfKeep * roomKeep * ceilKeep, 0.08f, 14.0f);
 }
 

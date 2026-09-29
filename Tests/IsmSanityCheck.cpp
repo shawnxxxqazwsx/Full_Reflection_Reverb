@@ -3014,6 +3014,44 @@ int main()
         expectTrue (hi > 7.95f, "HF damping 0% leaves hall+dome T60 high on the knob");
         fr::lateT60Bands (8.0f, 1.0f, 1.0f, 0.28f, 18.0f, 0.080f, lo, hi);
         expectTrue (hi < 6.5f, "HF damping above 0 still shortens the air band");
+
+        // HF = 0.28 (the default) must match a915317 roomKeep/ceilKeep on dome presets.
+        auto bandsA915317 = [] (float rt60, float hfDamping, float roomMean, float ceilingColor,
+                                float& t60Lo, float& t60Hi)
+        {
+            const float t60 = fr::clampf (rt60, 0.15f, 12.0f);
+            t60Lo = fr::clampf (t60, 0.12f, 14.0f);
+            const float hf = fr::clampf (hfDamping, 0.0f, 1.0f);
+            const float hfKeep = 1.0f / (1.0f + 2.6f * hf);
+            const float room = std::max (roomMean, 1.5f);
+            const float roomDark = fr::clampf (0.18f * std::log10 (room / 4.333f), 0.0f, 0.22f);
+            const float roomKeep = 1.0f / (1.0f + roomDark * (1.0f - 0.55f * hf));
+            const float ceilKeep = std::max (0.55f, 1.0f - fr::clampf (ceilingColor, 0.0f, 0.12f) * 2.2f);
+            t60Hi = fr::clampf (t60 * hfKeep * roomKeep * ceilKeep, 0.08f, 14.0f);
+        };
+        int domeN = 0;
+        for (int i = 0; i < fr::kNumFanWrapPresets; ++i)
+        {
+            const auto& preset = fr::kFanWrapPresets[i];
+            if (preset.ceiling != fr::CeilingType::dome)
+                continue;
+            ++domeN;
+            const float room = (preset.width + preset.depth + preset.height) / 3.0f;
+            const float ceilC = fr::ceilingFdnColor (preset.ceiling);
+            float loN = 0, hiN = 0, loO = 0, hiO = 0;
+            fr::lateT60Bands (preset.rt60, 1.0f, 1.0f, 0.28f, room, ceilC, loN, hiN);
+            bandsA915317 (preset.rt60, 0.28f, room, ceilC, loO, hiO);
+            std::printf ("  HF0.28 dome %-14s roomMean=%.3f  t60Hi=%.6f  a915317=%.6f\n",
+                         preset.key, room, hiN, hiO);
+            char msg[128];
+            std::snprintf (msg, sizeof msg,
+                           "HF 0.28 dome %s matches a915317 air-band T60", preset.key);
+            expectTrue (std::abs (hiN - hiO) < 1.0e-5f, msg);
+            fr::lateT60Bands (preset.rt60, 1.0f, 1.0f, 0.0f, room, ceilC, loN, hiN);
+            expectTrue (std::abs (hiN - preset.rt60) < 0.02f,
+                        "HF 0 dome preset does not shorten the air band");
+        }
+        expectTrue (domeN >= 4, "Fan/Wrap dome presets are covered");
     }
 
     // H5: Ambisonic processSurround uses HOA width (W untouched), not the bed mean.
@@ -3153,6 +3191,8 @@ int main()
         constexpr float knob = 3.20f;
         constexpr int n = 48000 * 6;
         const float mods[] = { 0.0f, 0.30f, 1.0f };
+        double airAtMod[3] = {};
+        int modIndex = 0;
         for (float mod : mods)
         {
             fr::FdnReverb fdn;
@@ -3195,8 +3235,26 @@ int main()
             }
             const double tBroad = t60Of (broad, fs);
             const double tBand = t60Of (band, fs);
-            std::printf ("  DSP batch1 T60  mod=%.2f  broad=%.3f  band500-1k=%.3f  knob=%.2f\n",
-                         mod, tBroad, tBand, knob);
+
+            auto hpA1 = butterHigh (6000.0f, (float) fs);
+            auto hpA2 = butterHigh (6000.0f, (float) fs);
+            auto lpA1 = butterLow (10000.0f, (float) fs);
+            auto lpA2 = butterLow (10000.0f, (float) fs);
+            auto hpB1 = butterHigh (6000.0f, (float) fs);
+            auto hpB2 = butterHigh (6000.0f, (float) fs);
+            auto lpB1 = butterLow (10000.0f, (float) fs);
+            auto lpB2 = butterLow (10000.0f, (float) fs);
+            std::vector<float> air ((size_t) n);
+            for (int i = 0; i < n; ++i)
+            {
+                const float yL = lpA2.tick (lpA1.tick (hpA2.tick (hpA1.tick (L[(size_t) i]))));
+                const float yR = lpB2.tick (lpB1.tick (hpB2.tick (hpB1.tick (R[(size_t) i]))));
+                air[(size_t) i] = yL * yL + yR * yR;
+            }
+            const double tAir = t60Of (air, fs);
+            airAtMod[modIndex++] = tAir;
+            std::printf ("  DSP batch1 T60  mod=%.2f  broad=%.3f  band500-1k=%.3f  air6-10k=%.3f  knob=%.2f\n",
+                         mod, tBroad, tBand, tAir, knob);
             const bool broadOk = tBroad > 0.0 && std::abs (tBroad - knob) / knob < 0.10;
             const bool bandOk = tBand > 0.0 && std::abs (tBand - knob) / knob < 0.10;
             char msgB[96], msgN[96];
@@ -3205,6 +3263,72 @@ int main()
             expectTrue (broadOk, msgB);
             expectTrue (bandOk, msgN);
         }
+        std::printf ("  DSP batch1 air6-10k  mod0=%.3f  mod0.30=%.3f (%.1f%%)  mod1=%.3f (%.1f%%)\n",
+                     airAtMod[0], airAtMod[1],
+                     100.0 * (airAtMod[1] - airAtMod[0]) / std::max (1.0e-9, airAtMod[0]),
+                     airAtMod[2],
+                     100.0 * (airAtMod[2] - airAtMod[0]) / std::max (1.0e-9, airAtMod[0]));
+        expectTrue (airAtMod[0] > 1.0 && airAtMod[1] > 0.0
+                        && std::abs (airAtMod[1] - airAtMod[0]) / airAtMod[0] < 0.10,
+                    "6–10 kHz T30 at modulation 0.30 stays within 10% of modulation 0");
+
+        // Measured air-band decay (not the parameter). Large dome room, HF 0
+        // must track the knob; HF 0.28 is the restored a915317 shortening.
+        auto measureAir = [&] (float hf, float mod, float room, float ceiling, float rt) -> double
+        {
+            fr::FdnReverb fdn;
+            fdn.prepare (fs);
+            fr::FdnConfig c;
+            c.sampleRate = (float) fs;
+            c.rt60 = rt;
+            c.hfDamping = hf;
+            c.predelaySeconds = 0.0f;
+            c.handoffSeconds = 0.0f;
+            c.handoffGain = 0.50f;
+            c.roomMean = room;
+            c.ceilingColor = ceiling;
+            c.t60LoRatio = 1.0f;
+            c.t60HiRatio = 1.0f;
+            c.modulation = mod;
+            c.lateWidth = 1.0f;
+            fdn.setConfig (c);
+            std::vector<float> in ((size_t) n, 0.0f), L ((size_t) n), R ((size_t) n);
+            in[0] = 1.0f;
+            fdn.process (in.data(), L.data(), R.data(), n);
+            auto hp1 = butterHigh (6000.0f, (float) fs);
+            auto hp2 = butterHigh (6000.0f, (float) fs);
+            auto lp1 = butterLow (10000.0f, (float) fs);
+            auto lp2 = butterLow (10000.0f, (float) fs);
+            auto hp3 = butterHigh (6000.0f, (float) fs);
+            auto hp4 = butterHigh (6000.0f, (float) fs);
+            auto lp3 = butterLow (10000.0f, (float) fs);
+            auto lp4 = butterLow (10000.0f, (float) fs);
+            std::vector<float> air ((size_t) n), broad ((size_t) n);
+            for (int i = 0; i < n; ++i)
+            {
+                broad[(size_t) i] = L[(size_t) i] * L[(size_t) i] + R[(size_t) i] * R[(size_t) i];
+                const float yL = lp2.tick (lp1.tick (hp2.tick (hp1.tick (L[(size_t) i]))));
+                const float yR = lp4.tick (lp3.tick (hp4.tick (hp3.tick (R[(size_t) i]))));
+                air[(size_t) i] = yL * yL + yR * yR;
+            }
+            const double tAir = t60Of (air, fs);
+            const double tBroad = t60Of (broad, fs);
+            float loP = 0, hiP = 0;
+            fr::lateT60Bands (rt, 1.0f, 1.0f, hf, room, ceiling, loP, hiP);
+            std::printf ("  DSP batch1 measured  hf=%.2f mod=%.2f room=%.3f ceil=%.3f  broad=%.3f  air6-10k=%.3f  t60Hi=%.3f\n",
+                         hf, mod, room, ceiling, tBroad, tAir, hiP);
+            return tAir;
+        };
+        const float domeRoom = (20.0f + 14.0f + 12.0f) / 3.0f; // fanArena
+        const float domeCeil = fr::ceilingFdnColor (fr::CeilingType::dome);
+        const double airHf0 = measureAir (0.0f, 0.0f, domeRoom, domeCeil, knob);
+        const double airHf28 = measureAir (0.28f, 0.0f, domeRoom, domeCeil, knob);
+        const double defBroadProbe = measureAir (0.28f, 0.30f, 4.333f, 0.0f, knob);
+        (void) defBroadProbe;
+        expectTrue (airHf0 > 0.0 && std::abs (airHf0 - knob) / knob < 0.12,
+                    "HF 0 dome air-band T30 stays near the RT60 knob");
+        expectTrue (airHf28 > 0.0 && airHf28 < airHf0 * 0.85f,
+                    "HF 0.28 dome air-band T30 is shorter than HF 0");
     }
 
     if (gFails != 0)
