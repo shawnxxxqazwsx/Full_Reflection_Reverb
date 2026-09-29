@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <memory>
 #include <vector>
 
 namespace fr {
@@ -152,8 +153,33 @@ public:
 
 private:
     static constexpr int kBanks = 3;
+    // posted_ values at and above this are a bank index the audio thread has
+    // released. The message thread may write that bank. Lower values 0..2 are
+    // a bank the message thread has filled and the audio thread should adopt.
+    static constexpr int kSlotReturn = 8;
 
-    void startFadeLocked (int newIndex) noexcept;
+    struct CommitMeta
+    {
+        int count = 0;
+        float lateHandoffSeconds = 0.0f;
+        float lateHandoffGain = 0.0f;
+        float handoffBandEnergy = 0.0f;
+        float injectScale = kEarlyFdnInject;
+        float lastOrderEnergy = 0.0f;
+        float scatteredEnergy = 0.0f;
+        float injectEnergy = 0.0f;
+        float fadeSeconds = 0.018f;
+    };
+
+    void publishMeta (const IsmBuildResult& built) noexcept;
+    template <typename T>
+    T readMeta (T CommitMeta::* member, T fallback) const noexcept;
+    void reclaimWriteSlot() noexcept;
+    void storePending (const IsmBuildResult& built) noexcept;
+    bool copyPendingInto (int slot) noexcept;
+    void beginFadeAudio (int newIndex) noexcept;
+    void giveBackSpare() noexcept;
+    void adoptPosted() noexcept;
     void finishFadeIfNeeded() noexcept;
 
     std::vector<float> delay_;
@@ -170,10 +196,22 @@ private:
     std::atomic<uint32_t> publishedGen_ { 0 };
     std::atomic<uint32_t> audioGen_ { 0 };
     std::atomic<int> audioBusy_ { 0 };
+    // One cross-thread index. Release on the writer, acquire on the reader.
+    // -1 idle, 0..2 adopt this bank, kSlotReturn.. adopt-returned bank.
+    std::atomic<int> posted_ { -1 };
+    std::atomic<uint32_t> metaSeq_ { 0 };
+    std::atomic<uint32_t> pendSeq_ { 0 };
+    std::atomic<int> pendingFresh_ { 0 };
+    CommitMeta meta_ {};
+    // Message-thread overflow when every bank is owned by the audio thread.
+    // Never read as a live tap table. The audio thread copies it into a bank
+    // it is not currently reading.
+    std::unique_ptr<IsmBuildResult> pending_;
     uint32_t lastAirGen_ = 0;
     int lastAirCount_ = -1;
-    int spare_ = 1;
-    int fadeFrom_ = -1;
+    int spare_ = 2;       // audio-owned bank that is not being read
+    int writeSlot_ = 1;   // message-owned bank; audio does not read it
+    int fadeFrom_ = -1;   // audio thread only
     int queued_ = -1;
     int fadePos_ = 0;
     int fadeLen_ = 1;

@@ -79,6 +79,7 @@ private:
     void noteDelayRetune() noexcept;
     void tickSmoothers() noexcept;
     void armPredelay (float targetSamples) noexcept;
+    void advancePredelayFade() noexcept;
     float readPredelay (const float* pred, int pw) noexcept;
     /** Unitary Schroeder allpass on lines 6–15 only. |H|=1 so T60
         stays the loop gain. Different lengths raise echo density when
@@ -124,6 +125,9 @@ private:
     float inputScaleTarget_ = 0.28f;
     float predFromS_ = 0.0f;
     float predToS_ = 0.0f;
+    float predFromG_ = 1.0f;
+    float predAuxS_ = 0.0f;
+    float predAuxG_ = 0.0f;
     int predFadeLeft_ = 0;
     int predFadeLen_ = 1;
     bool predPrimed_ = false;

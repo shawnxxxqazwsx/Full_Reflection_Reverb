@@ -505,6 +505,123 @@ int main()
                     "retargeting Pre-Delay mid-fade does not step");
     }
 
+    // FDN pre-delay uses the same freeze as ErPredelay. A 1 kHz sine is an
+    // integer number of cycles in 40 ms, so jumping predToS_ mid-fade steps.
+    {
+        fr::FdnReverb fdn;
+        fdn.prepare (48000.0);
+        fr::FdnConfig c;
+        c.sampleRate = 48000.0f;
+        c.rt60 = 2.5f;
+        c.hfDamping = 0.0f;
+        c.predelaySeconds = 0.0f;
+        c.handoffSeconds = 0.0f;
+        c.handoffGain = 1.0f;
+        c.modulation = 0.0f;
+        c.roomMean = 4.333f;
+        fdn.setConfig (c);
+        constexpr int kN = 6000;
+        constexpr int kTo40 = 2048;
+        constexpr int kTo5 = 2048 + 384;
+        std::vector<float> in ((size_t) kN), outL ((size_t) kN), outR ((size_t) kN);
+        for (int i = 0; i < kN; ++i)
+            in[(size_t) i] = 0.35f * std::sin (2.0f * 3.14159265f * 1000.0f * (float) i / 48000.0f);
+        int done = 0;
+        while (done < kN)
+        {
+            if (done == kTo40)
+            {
+                c.predelaySeconds = 0.040f;
+                fdn.setConfig (c);
+            }
+            if (done == kTo5)
+            {
+                c.predelaySeconds = 0.005f;
+                fdn.setConfig (c);
+            }
+            const int m = std::min (128, kN - done);
+            fdn.process (in.data() + done, outL.data() + done, outR.data() + done, m);
+            done += m;
+        }
+        auto maxAdj = [&] (int a, int b)
+        {
+            float m = 0.0f;
+            for (int i = a + 1; i < b && i < kN; ++i)
+                m = std::max (m, std::abs (outL[(size_t) i] - outL[(size_t) i - 1]));
+            return m;
+        };
+        const float during = maxAdj (2200, 2400);
+        const float atRetarget = maxAdj (kTo5 - 2, kTo5 + 256);
+        std::printf ("  fdn predelay retarget adjacent  during-fade=%.4f  at-retarget=%.4f\n",
+                     during, atRetarget);
+        expectTrue (during > 1.0e-6f && atRetarget < during * 4.0f,
+                    "retargeting FDN pre-delay mid-fade does not step");
+    }
+
+    // ISM publish while the audio thread is inside process() must not tear
+    // the tap table that process() is reading. The in-flight block matches
+    // a render that never published.
+    {
+        fr::IsmConfig cfg;
+        cfg.order = 2;
+        cfg.randomize = false;
+        cfg.includeDirect = true;
+        cfg.sampleRate = 48000.0f;
+        cfg.lx = 4.0f;
+        cfg.ly = 3.0f;
+        cfg.lz = 2.5f;
+        cfg.src = { 1.0f, 1.0f, 1.2f };
+        cfg.lis = { 1.35f, 1.15f, 1.2f };
+        const auto first = fr::ImageSourceEngine::buildTaps (cfg);
+        cfg.lis.x = 3.2f;
+        const auto second = fr::ImageSourceEngine::buildTaps (cfg);
+        fr::ImageSourceEngine ref;
+        fr::ImageSourceEngine live;
+        ref.prepare (48000.0, 1.2f);
+        live.prepare (48000.0, 1.2f);
+        ref.publish (first);
+        live.publish (first);
+        constexpr int kN = 8192;
+        std::vector<float> xin ((size_t) kN, 0.0f), rL ((size_t) kN), rR ((size_t) kN);
+        std::vector<float> oL ((size_t) kN, 0.0f), oR ((size_t) kN, 0.0f);
+        xin[0] = 1.0f;
+        std::vector<float> prime ((size_t) 128, 0.0f), pL (128), pR (128);
+        prime[0] = 1.0f;
+        ref.process (prime.data(), pL.data(), pR.data(), 128);
+        live.process (prime.data(), pL.data(), pR.data(), 128);
+        ref.process (xin.data(), rL.data(), rR.data(), kN);
+        std::atomic<int> go { 0 };
+        std::thread audio ([&]
+        {
+            go.store (1, std::memory_order_release);
+            live.process (xin.data(), oL.data(), oR.data(), kN);
+        });
+        while (go.load (std::memory_order_acquire) == 0)
+            std::this_thread::yield();
+        int spins = 0;
+        while (spins < 1000000 && oL[400] == 0.0f && oR[400] == 0.0f)
+        {
+            ++spins;
+            std::this_thread::yield();
+        }
+        for (int k = 0; k < 40; ++k)
+            live.publish ((k & 1) != 0 ? second : first);
+        audio.join();
+        float diff = 0.0f;
+        for (int i = 0; i < kN; ++i)
+            diff = std::max (diff, std::abs (oL[(size_t) i] - rL[(size_t) i]));
+        std::printf ("  ism publish-during-process max|diff|=%.3e  spins=%d\n", diff, spins);
+        expectTrue (diff == 0.0f, "a publish during process does not tear the tap table");
+        expectTrue (std::abs (live.publishedHandoffSeconds() - second.lateHandoffSeconds) < 1.0e-5f,
+                    "the last publish commits its handoff metadata");
+        std::vector<float> tailL (256), tailR (256), z (256, 0.0f);
+        live.process (z.data(), tailL.data(), tailR.data(), 256);
+        bool finite = true;
+        for (int i = 0; i < 256; ++i)
+            finite = finite && std::isfinite (tailL[(size_t) i]) && std::isfinite (tailR[(size_t) i]);
+        expectTrue (finite, "the geometry posted during process is applied on a later block");
+    }
+
     // 5. H2 BFS vs truncated DFS.
     {
         fr::planGeo::PlanImage dfs[1024];

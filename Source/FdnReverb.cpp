@@ -1,5 +1,6 @@
 #include "FdnReverb.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace fr {
@@ -293,6 +294,8 @@ void FdnReverb::reset() noexcept
     heardAudio_ = false;
     predPrimed_ = false;
     predFadeLeft_ = 0;
+    predFromG_ = 1.0f;
+    predAuxG_ = 0.0f;
     delayFadeLeft_ = 0;
     widthSm_ = cfg_.lateWidth;
     std::fill (predelay_.begin(), predelay_.end(), 0.0f);
@@ -468,25 +471,73 @@ void FdnReverb::armPredelay (float targetSamples) noexcept
     if (! predPrimed_ || ! heardAudio_)
     {
         predFromS_ = predToS_ = targetSamples;
+        predFromG_ = 1.0f;
+        predAuxG_ = 0.0f;
         predFadeLeft_ = 0;
         predPrimed_ = true;
         return;
     }
-    if (predFadeLeft_ > 0)
+    predFadeLen_ = std::max (1, (int) std::lround (0.020f * std::max (1.0f, cfg_.sampleRate)));
+    if (predFadeLeft_ > 0 && std::abs (targetSamples - predToS_) > 0.5f)
     {
+        // Same rule as ErPredelay: a new target must not jump the tap that
+        // is already in the blend. Freeze the mix that is playing and fade
+        // from that to the new delay.
+        const float t = 1.0f - (float) predFadeLeft_ / (float) std::max (1, predFadeLen_);
+        const float gF = std::cos (t * 1.5707963f);
+        const float gT = std::sin (t * 1.5707963f);
+        const float wAux = gF * predAuxG_;
+        const float wFrom = gF * predFromG_;
+        const float wTo = gT;
+        struct Tap { float d, w; };
+        Tap taps[3] = { { predAuxS_, wAux }, { predFromS_, wFrom }, { predToS_, wTo } };
+        if (std::abs (taps[0].w) < std::abs (taps[1].w)) std::swap (taps[0], taps[1]);
+        if (std::abs (taps[1].w) < std::abs (taps[2].w)) std::swap (taps[1], taps[2]);
+        if (std::abs (taps[0].w) < std::abs (taps[1].w)) std::swap (taps[0], taps[1]);
+        if (std::abs (taps[2].w) < 1.0e-4f)
+        {
+            predAuxS_ = taps[0].d;
+            predAuxG_ = taps[0].w;
+            predFromS_ = taps[1].d;
+            predFromG_ = taps[1].w;
+        }
+        else
+        {
+            const float e1 = taps[1].w * taps[1].w;
+            const float e2 = taps[2].w * taps[2].w;
+            const float es = std::max (1.0e-12f, e1 + e2);
+            predAuxS_ = taps[0].d;
+            predAuxG_ = taps[0].w;
+            predFromS_ = (taps[1].d * e1 + taps[2].d * e2) / es;
+            predFromG_ = std::sqrt (es);
+        }
         predToS_ = targetSamples;
+        predFadeLeft_ = predFadeLen_;
         return;
     }
-    if (std::abs (targetSamples - predToS_) > 0.5f)
+    if (predFadeLeft_ <= 0 && std::abs (targetSamples - predToS_) > 0.5f)
     {
         predFromS_ = predToS_;
+        predFromG_ = 1.0f;
+        predAuxG_ = 0.0f;
         predToS_ = targetSamples;
-        predFadeLen_ = std::max (1, (int) std::lround (0.020f * std::max (1.0f, cfg_.sampleRate)));
         predFadeLeft_ = predFadeLen_;
     }
-    else
+    else if (predFadeLeft_ <= 0)
     {
         predToS_ = targetSamples;
+    }
+}
+
+void FdnReverb::advancePredelayFade() noexcept
+{
+    if (predFadeLeft_ <= 0)
+        return;
+    --predFadeLeft_;
+    if (predFadeLeft_ == 0)
+    {
+        predFromG_ = 1.0f;
+        predAuxG_ = 0.0f;
     }
 }
 
@@ -495,11 +546,14 @@ float FdnReverb::readPredelay (const float* pred, int pw) noexcept
     if (predFadeLeft_ <= 0)
         return interpolateLagrange3 (pred, predMask_, (float) pw - predToS_);
     const float t = 1.0f - (float) predFadeLeft_ / (float) std::max (1, predFadeLen_);
-    const float g0 = std::cos (t * 1.5707963f);
-    const float g1 = std::sin (t * 1.5707963f);
-    const float a = interpolateLagrange3 (pred, predMask_, (float) pw - predFromS_);
-    const float b = interpolateLagrange3 (pred, predMask_, (float) pw - predToS_);
-    return g0 * a + g1 * b;
+    const float gFrom = std::cos (t * 1.5707963f);
+    const float gTo = std::sin (t * 1.5707963f);
+    float y = gTo * interpolateLagrange3 (pred, predMask_, (float) pw - predToS_);
+    if (predFromG_ != 0.0f)
+        y += gFrom * predFromG_ * interpolateLagrange3 (pred, predMask_, (float) pw - predFromS_);
+    if (predAuxG_ != 0.0f)
+        y += gFrom * predAuxG_ * interpolateLagrange3 (pred, predMask_, (float) pw - predAuxS_);
+    return y;
 }
 
 void FdnReverb::beginBlock (int numSamples) noexcept
@@ -758,8 +812,7 @@ void FdnReverb::process (const float* in, float* outL, float* outR, int numSampl
         const bool modulate = modDepthNow_ > 1.0e-5f;
         pred[pw] = in[n];
         const float x = readPredelay (pred, pw) * inputScale_;
-        if (predFadeLeft_ > 0)
-            --predFadeLeft_;
+        advancePredelayFade();
 
         float z[kLines];
         for (int i = 0; i < kLines; ++i)
@@ -870,8 +923,7 @@ void FdnReverb::processSurround (const float* in, float* const* out, int nOut, i
         const bool modulate = modDepthNow_ > 1.0e-5f;
         pred[pw] = in[n];
         const float x = readPredelay (pred, pw) * inputScale_;
-        if (predFadeLeft_ > 0)
-            --predFadeLeft_;
+        advancePredelayFade();
 
         float z[kLines];
         for (int i = 0; i < kLines; ++i)
@@ -1051,8 +1103,7 @@ void FdnReverb::processSurroundMimo (const float* const* in, int nIn,
         for (int c = 0; c < chUse; ++c)
             acc[c] *= lift;
         applyLateWidthHoa (acc, chUse, widthSm_);
-        if (predFadeLeft_ > 0)
-            --predFadeLeft_;
+        advancePredelayFade();
 
         for (int c = 0; c < chUse; ++c)
             if (out[c] != nullptr)
