@@ -28,31 +28,44 @@ void paintRaisedBevel (juce::Graphics& g, juce::Point<float> c, float R)
 {
     const float bevel = juce::jmax (2.2f, 0.085f * R);
     const float face = juce::jmax (1.0f, R - bevel);
-    const auto shadow = juce::Colour (0xff8D8D8D);
+    const auto pi = juce::MathConstants<float>::pi;
 
-    juce::Path disc;
-    disc.addEllipse (c.x - R, c.y - R, R * 2.0f, R * 2.0f);
-    // Wide falloff, then the tighter contact shadow. Both sit on the panel.
-    juce::DropShadow (shadow.withAlpha (0.38f),
-                      juce::jmax (1, juce::roundToInt (0.40f * R)),
-                      { juce::roundToInt (0.06f * R), juce::roundToInt (0.30f * R) })
-        .drawForPath (g, disc);
-    juce::DropShadow (shadow.withAlpha (0.62f),
-                      juce::jmax (1, juce::roundToInt (0.12f * R)),
-                      { juce::roundToInt (0.04f * R), juce::roundToInt (0.22f * R) })
-        .drawForPath (g, disc);
+    // Tight edge on the panel: a few bottom arcs, spread capped at 3 px.
+    // Not a blurred disc mask (that read as a flat halo on RT60 and the meter).
+    const float spread = juce::jlimit (1.4f, 3.0f, 1.1f + 0.01f * R);
+    for (int i = 3; i >= 1; --i)
+    {
+        const float t = (float) i / 3.0f;
+        const float rr = R + 0.35f + (spread - 0.35f) * t;
+        const float dy = 0.45f + spread * 0.28f * t;
+        juce::Path crescent;
+        crescent.addCentredArc (c.x, c.y + dy, rr, rr, 0.0f, 0.58f * pi, 1.42f * pi, true);
+        g.setColour (juce::Colour (0xff8D8D8D).withAlpha (0.06f + 0.14f * (1.0f - t)));
+        g.strokePath (crescent, juce::PathStrokeType (1.05f, juce::PathStrokeType::curved,
+                                                      juce::PathStrokeType::rounded));
+    }
 
-    juce::ColourGradient metal (juce::Colour (0xffF7F7F7), c.x, c.y - R,
-                                juce::Colour (0xffB5B5B5), c.x, c.y + R, false);
-    metal.addColour (0.42, juce::Colour (0xffC8C8C8));
-    g.setGradientFill (metal);
-    g.fillEllipse (c.x - R, c.y - R, R * 2.0f, R * 2.0f);
+    // Shoulder follows the circle: outer top #F6F6F6, outer bottom #B5B5B5,
+    // inner edge settles on #C8C8C8 so the disc has no dark groove.
+    const int steps = juce::jlimit (8, 16, (int) std::ceil (bevel * 1.4f));
+    const juce::Colour lit (0xffF6F6F6);
+    const juce::Colour shade (0xffB5B5B5);
+    const juce::Colour inner (0xffC8C8C8);
+    for (int i = 0; i < steps; ++i)
+    {
+        const float u = (float) i / (float) steps;
+        const float rr = R - bevel * u;
+        const juce::Colour top = lit.interpolatedWith (inner, u);
+        const juce::Colour bot = shade.interpolatedWith (inner, std::sqrt (u));
+        juce::ColourGradient band (top, c.x, c.y - rr, bot, c.x, c.y + rr, false);
+        g.setGradientFill (band);
+        g.fillEllipse (c.x - rr, c.y - rr, rr * 2.0f, rr * 2.0f);
+    }
 
     juce::Path lip;
-    lip.addCentredArc (c.x, c.y, R - 0.7f, R - 0.7f, 0.0f,
-                       -2.35f, -0.80f, true);
-    g.setColour (juce::Colours::white.withAlpha (0.80f));
-    g.strokePath (lip, juce::PathStrokeType (1.1f, juce::PathStrokeType::curved,
+    lip.addCentredArc (c.x, c.y, R - 0.55f, R - 0.55f, 0.0f, -1.05f, 1.05f, true);
+    g.setColour (lit.withAlpha (0.90f));
+    g.strokePath (lip, juce::PathStrokeType (1.05f, juce::PathStrokeType::curved,
                                              juce::PathStrokeType::rounded));
 
     g.setColour (juce::Colour (0xff040405));

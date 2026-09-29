@@ -6,7 +6,8 @@ namespace fr::ui
 {
     /** Flat silk-screen console. Buttons read their role from the "role"
         property: "tab", "toggle", "header" (default). */
-    /** C4h raised shoulder. Outer radius R, bevel max(2.2, 0.085R), flat disc #040405. */
+    /** C4h raised shoulder. Outer radius R, bevel max(2.2, 0.085R), flat disc #040405.
+        Concentric bands follow the circle. The panel shadow is a short bottom crescent. */
     void paintRaisedBevel (juce::Graphics& g, juce::Point<float> centre, float outerR);
 
     class ConsoleLook final : public juce::LookAndFeel_V4
