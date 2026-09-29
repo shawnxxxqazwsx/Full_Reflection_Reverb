@@ -27,7 +27,9 @@ ConsoleLook::ConsoleLook()
 void ConsoleLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
                                     float pos, float a0, float a1, juce::Slider& s)
 {
-    const float R = 0.5f * (float) juce::jmin (w, h);
+    float R = 0.5f * (float) juce::jmin (w, h);
+    if (s.getProperties().contains ("frrRadius"))
+        R = (float) (double) s.getProperties()["frrRadius"];
     const juce::Point<float> c ((float) x + (float) w * 0.5f, (float) y + (float) h * 0.5f);
     const bool hot = s.isMouseOverOrDragging();
     const auto props = s.getProperties();

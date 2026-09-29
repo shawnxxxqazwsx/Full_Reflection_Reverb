@@ -390,4 +390,6 @@ Tests/IsmSanityCheck.cpp     Allen–Berkley + FDN / β / air / handoff / E2 / E
 Plugin sources: **MIT** (see `LICENSE`).  
 JUCE is **not** MIT; using `FULLREFLECTION_BUILD_PLUGIN=ON` downloads JUCE under its own GPL/commercial terms.
 
-The console embeds **Comfortaa** (display) and **Figtree** (text), both SIL Open Font License 1.1. Licenses: `Fonts/comfortaa/OFL.txt`, `Fonts/figtree/OFL.txt`. How the static weights were exported, including Figtree tabular figures, is in `Fonts/NOTICE.txt`.
+The console embeds **Comfortaa** (display) and **Figtree** (text), both SIL Open Font License 1.1. Source licenses: `Fonts/comfortaa/OFL.txt`, `Fonts/figtree/OFL.txt`. Derivation and the Reserved Font Name note are in `Fonts/NOTICE.txt`.
+
+Those three files are copied into every built bundle: `Contents/Resources/Licenses/` inside the VST3 and AU, and `Licenses/` beside the Linux standalone binary (inside the macOS app bundle on Apple). `scripts/macos-build.sh` copies them again after the build. `cmake --install <build-dir>` installs the same trio under `Licenses/`.

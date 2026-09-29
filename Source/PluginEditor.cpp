@@ -499,9 +499,9 @@ void FullReflectionReverbEditor::layoutConsole()
     lisX_.place (82, 490);
     lisY_.place (194, 490);
     lisZ_.place (306, 490);
-    order_.place (487, 452);
-    inject_.place (613, 452);
-    randomize_.setBounds (430, 532, 240, 28);
+    order_.place (487, 462);
+    inject_.place (613, 462);
+    randomize_.setBounds (430, 554, 240, 28);
 
     const int faceX[] = { 81, 194, 307 };
     const int faceY[] = { 322, 322, 322, 476, 476, 476 };

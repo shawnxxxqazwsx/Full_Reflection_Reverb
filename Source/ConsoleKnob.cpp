@@ -71,7 +71,10 @@ void Dial::focusLost (FocusChangeType t)
 bool Dial::hitTest (int x, int y)
 {
     const auto c = getLocalBounds().getCentre().toFloat();
-    return juce::Point<float> ((float) x, (float) y).getDistanceFrom (c) <= (float) getWidth() * 0.5f;
+    float R = 0.5f * (float) juce::jmin (getWidth(), getHeight());
+    if (getProperties().contains ("frrRadius"))
+        R = (float) (double) getProperties()["frrRadius"];
+    return juce::Point<float> ((float) x, (float) y).getDistanceFrom (c) <= R + 4.0f;
 }
 
 // ---------------------------------------------------------------------------
@@ -130,7 +133,10 @@ void ConsoleKnob::place (int centreX, int centreY)
     const int halfW = juce::jmax (diameter_ / 2 + 14, page ? 56 : 78);
     setBounds (centreX - halfW, top, halfW * 2, bottom - top);
     const int localCy = centreY - top;
-    dial_.setBounds (halfW - diameter_ / 2, localCy - diameter_ / 2, diameter_, diameter_);
+    // Hit disc is R+4. The drawn radius stays `diameter_/2` via frrRadius.
+    const int hit = diameter_ + 8;
+    dial_.getProperties().set ("frrRadius", (double) diameter_ * 0.5);
+    dial_.setBounds (halfW - hit / 2, localCy - hit / 2, hit, hit);
 }
 
 bool ConsoleKnob::hitTest (int x, int y)
