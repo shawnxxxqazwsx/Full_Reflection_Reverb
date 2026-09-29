@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <memory>
 #include <vector>
 
 namespace
@@ -174,6 +176,32 @@ int main()
         expectTrue (std::abs (cfg.rt60 - rawParam (dst, IDs::rt60)) < 1.0e-3f
                     && std::abs (cfg.modulation - rawParam (dst, IDs::modulation)) < 1.0e-3f,
                     "restored FDN matches the restored APVTS");
+    }
+
+    // dryWet default is 100% wet. A saved value is restored as stored.
+    {
+        // The processor is about 1 MB of speaker scratch. Keep these off main's stack.
+        auto fresh = std::make_unique<FullReflectionReverbProcessor>();
+        auto* dw = dynamic_cast<juce::RangedAudioParameter*> (fresh->apvts.getParameter (IDs::dryWet));
+        expectTrue (dw != nullptr && std::strcmp (IDs::dryWet, "dryWet") == 0,
+                    "dryWet parameter id is unchanged");
+        if (dw != nullptr)
+        {
+            const auto& r = dw->getNormalisableRange();
+            const float def = dw->convertFrom0to1 (dw->getDefaultValue());
+            expectTrue (std::abs (r.start) < 1.0e-4f && std::abs (r.end - 1.0f) < 1.0e-4f
+                        && std::abs (def - 1.0f) < 1.0e-4f
+                        && std::abs (rawParam (*fresh, IDs::dryWet) - 1.0f) < 1.0e-4f,
+                        "dryWet stays 0..1, new instance default is 100% wet");
+        }
+        auto src = std::make_unique<FullReflectionReverbProcessor>();
+        setParam (*src, IDs::dryWet, 0.38f);
+        juce::MemoryBlock state;
+        src->getStateInformation (state);
+        auto restored = std::make_unique<FullReflectionReverbProcessor>();
+        restored->setStateInformation (state.getData(), (int) state.getSize());
+        expectTrue (std::abs (rawParam (*restored, IDs::dryWet) - 0.38f) < 1.0e-4f,
+                    "saved session keeps stored dryWet 0.38");
     }
 
     auto prepDry = [] (FullReflectionReverbProcessor& p)
@@ -663,24 +691,25 @@ int main()
         const float blur = fr::erImageBlurAmount (fr::kDefaultScatter);
         const float erCoef = (1.0f - fr::kDefaultEarlyLateMix) * kEarly;
         const float lift = fr::lateTailLift (fr::kDefaultRt60);
-        const float cp = fr::dryWetConstantPower (fr::kDefaultDryWet);
+        const float cp38 = fr::dryWetConstantPower (0.38f);
         std::printf ("  level stages  kEarly=%.3f (%.2f dB)  blurAmt=%.2f  "
                      "wetSum ER coef=%.3f (%.2f dB) late coef=%.2f (%.2f dB)  "
-                     "lateTailLift=%.3f (%.2f dB)  dry@0.38=%.2f dB  wet@0.38=%.2f dB  "
+                     "lateTailLift=%.3f (%.2f dB)  dry@0.38=%.2f dB  wet share@0.38=%.2f dB  "
                      "outputGain=0 dB  hadamard 1/sqrt(16)=%.2f dB (unitary)  "
                      "wetTrim stereo %.2f / bed %.2f / ambi %.2f dB  "
-                     "dryWet constant-power @0.38 %.2f dB\n",
+                     "constant-power @0.38 %.2f dB  APVTS dryWet default %.2f (norm 0 dB)\n",
                      kEarly, 20.0 * std::log10 (kEarly), blur,
                      erCoef, 20.0 * std::log10 (erCoef),
                      fr::kDefaultEarlyLateMix, 20.0 * std::log10 (fr::kDefaultEarlyLateMix),
                      lift, 20.0 * std::log10 (lift),
-                     20.0 * std::log10 (1.0f - fr::kDefaultDryWet),
-                     20.0 * std::log10 (fr::kDefaultDryWet),
+                     20.0 * std::log10 (1.0f - 0.38f),
+                     20.0 * std::log10 (0.38f),
                      20.0 * std::log10 (0.25),
                      20.0 * std::log10 (fr::kWetTrimStereo),
                      20.0 * std::log10 (fr::kWetTrimBed),
                      20.0 * std::log10 (fr::kWetTrimAmbi),
-                     20.0 * std::log10 (cp));
+                     20.0 * std::log10 (cp38),
+                     fr::kDefaultDryWet);
 
         {
             FullReflectionReverbProcessor p;
@@ -741,43 +770,39 @@ int main()
 
         for (const auto& cs : cases)
         {
+            // dryWet < 0 leaves the APVTS default (100% wet) unset.
             const auto byp = render (cs.set, -1.0f, true, pinkL, pinkR, -1.0f);
-            const auto wet = render (cs.set, 1.0f, false, pinkL, pinkR, -1.0f);
-            const auto def = render (cs.set, fr::kDefaultDryWet, false, pinkL, pinkR, -1.0f);
-            const auto tr = render (cs.set, 1.0f, false, burstL, burstR, -1.0f);
-            const auto trDef = render (cs.set, fr::kDefaultDryWet, false, burstL, burstR, -1.0f);
+            const auto def = render (cs.set, -1.0f, false, pinkL, pinkR, -1.0f);
+            const auto tr = render (cs.set, -1.0f, false, burstL, burstR, -1.0f);
             const Lvl Lb = levels (byp, kMeasA, kPinkN);
-            const Lvl Lw = levels (wet, kMeasA, kPinkN);
             const Lvl Ld = levels (def, kMeasA, kPinkN);
             const Lvl Lt = levels (tr, 0, 48000);
-            const Lvl Ltd = levels (trDef, 0, 48000);
+            const double wetDb = db (Ld.total) - db (Lb.total);
             std::printf ("  level %-8s pink bypass  meanRMS %.2f  total %.2f  K %.2f  peak %.2f dBFS\n",
                          cs.name, db (Lb.rms), db (Lb.total), db (Lb.k), db (Lb.peak));
-            std::printf ("  level %-8s pink wet100  meanRMS %.2f  total %.2f  K %.2f  peak %.2f  "
+            std::printf ("  level %-8s pink default meanRMS %.2f  total %.2f  K %.2f  peak %.2f  "
                          "vsBypass total %.2f dB\n",
-                         cs.name, db (Lw.rms), db (Lw.total), db (Lw.k), db (Lw.peak),
-                         db (Lw.total) - db (Lb.total));
-            std::printf ("  level %-8s pink dryWet  meanRMS %.2f  total %.2f  K %.2f  peak %.2f  "
-                         "vsBypass total %.2f dB\n",
-                         cs.name, db (Ld.rms), db (Ld.total), db (Ld.k), db (Ld.peak),
-                         db (Ld.total) - db (Lb.total));
-            std::printf ("  level %-8s burst wet100 peak %.2f dBFS   defaultMix peak %.2f dBFS\n",
-                         cs.name, db (Lt.peak), db (Ltd.peak));
-            const double wetDb = db (Lw.total) - db (Lb.total);
-            const double mixDb = db (Ld.total) - db (Lb.total);
+                         cs.name, db (Ld.rms), db (Ld.total), db (Ld.k), db (Ld.peak), wetDb);
+            std::printf ("  level %-8s burst default peak %.2f dBFS\n", cs.name, db (Lt.peak));
             char msg[192];
             std::snprintf (msg, sizeof msg,
-                           "%s wet-only total vs bypass %.2f dB is inside [-3, 0]",
+                           "%s default 100%% wet total vs bypass %.2f dB is inside [-3, 0]",
                            cs.name, wetDb);
             expectTrue (wetDb >= -3.0 && wetDb <= 0.15, msg);
             std::snprintf (msg, sizeof msg,
-                           "%s default mix total vs bypass %.2f dB is not quieter",
-                           cs.name, mixDb);
-            expectTrue (mixDb >= -0.50, msg);
-            std::snprintf (msg, sizeof msg,
-                           "%s peaks stay below 0 dBFS (pink wet %.2f mix %.2f, burst wet %.2f mix %.2f)",
-                           cs.name, db (Lw.peak), db (Ld.peak), db (Lt.peak), db (Ltd.peak));
-            expectTrue (Lw.peak < 1.0 && Ld.peak < 1.0 && Lt.peak < 1.0 && Ltd.peak < 1.0, msg);
+                           "%s default peaks stay below 0 dBFS (pink %.2f, burst %.2f)",
+                           cs.name, db (Ld.peak), db (Lt.peak));
+            expectTrue (Ld.peak < 1.0 && Lt.peak < 1.0, msg);
+            if (std::strcmp (cs.name, "stereo") == 0)
+            {
+                const auto explicitWet = render (cs.set, 1.0f, false, pinkL, pinkR, -1.0f);
+                const Lvl Le = levels (explicitWet, kMeasA, kPinkN);
+                const double match = db (Le.total) - db (Ld.total);
+                std::snprintf (msg, sizeof msg,
+                               "stereo explicit dryWet 1 matches the new default (%.3f dB)",
+                               match);
+                expectTrue (std::abs (match) < 0.05, msg);
+            }
         }
 
         {

@@ -170,7 +170,7 @@ inline constexpr float kEarlyFdnInject = 0.16f;
 inline constexpr float kDefaultEarlyLateMix = 0.70f;
 inline constexpr float kDefaultScatter      = 0.30f;
 inline constexpr float kDefaultLateWidth    = 1.20f;
-inline constexpr float kDefaultDryWet       = 0.38f;
+inline constexpr float kDefaultDryWet       = 1.0f; // 100% wet. Sends. Saved sessions keep their stored value.
 inline constexpr float kDefaultRt60         = 3.20f;
 inline constexpr float kDefaultHfDamping    = 0.28f;
 inline constexpr float kDefaultModulation   = 0.30f;
@@ -208,9 +208,10 @@ inline float wetLoudnessTrim (bool ambisonic, bool speakerBed) noexcept
 }
 
 /** Linear dry/wet of two equal-RMS uncorrelated signals dips at partial
-    mixes: at the default 0.38, (1−dw)²+dw² = 0.529 (−2.76 dB). This
-    restores that dip. Unity at dry/wet 0 and 1, so bypass and fully-wet
-    are unchanged. It scales dry and wet together, so the knob ratio stays. */
+    mixes: at 0.38, (1−dw)²+dw² = 0.529 (−2.76 dB). This restores that dip.
+    Unity at dry/wet 0 and 1. The APVTS default is 1, so a new instance
+    does not use the partial-mix boost. It scales dry and wet together,
+    so the knob ratio stays. */
 inline float dryWetConstantPower (float dryWet) noexcept
 {
     const float d = 1.0f - dryWet;

@@ -2,7 +2,7 @@
 
 ## Unreleased: DSP batch 1
 
-No version bump. Parameter IDs, ranges and defaults are unchanged. Size still does not write RT60. Stereo `process()` is still the stereo entry; 9.1.6, Auro 13.1 and FOA/HOA stay on their buses.
+No version bump. Parameter IDs and ranges are unchanged. The one default change is `dryWet` **0.38 → 1.0** (100% wet); other defaults are unchanged. A saved session keeps its stored Dry/Wet. Size still does not write RT60. Stereo `process()` is still the stereo entry; 9.1.6, Auro 13.1 and FOA/HOA stay on their buses.
 
 - **C1.** `prepareToPlay` calls `applyLateConfig()` after `rebuildEarly()`. A fresh instance was running `FdnConfig` defaults (RT60 2.5, HF 0.35, modulation 0, Late Width 1.0), and late parameters restored by `setStateInformation` before `prepare` were dropped. After prepare the tank matches the APVTS (shipped defaults 3.20 / 0.28 / 0.30 / 1.20). `FrrDspBatch1` renders an impulse on a fresh processor and on setState-then-prepare.
 - **C2.** Removed the cross-line `diff` term in `process`, `processSurround` and `processSurroundMimo`, so the feedback matrix is the unitary Hadamard again. Modulation depth is a delay excursion (peak **0.25 ms** at 100%, about **1.9 cents** on the 0.71 Hz line, about **0.6 cents** at the 30% default). A 0→1 jump ramps over **32 ms**. Each line is a quadrature oscillator with a fixed incommensurate phase. Modulated reads are a first-order Thiran allpass. Modulation 0 keeps integer taps. Measured T30 (Schroeder, −5 to −35 dB fit, HF damping 0, knob **3.20 s**). The “before” columns are the cross-line diff term; 6–10 kHz was not measured on that build:
@@ -30,16 +30,17 @@ No version bump. Parameter IDs, ranges and defaults are unchanged. Size still do
   | Auro 13.1 | highBack | −1.16 dB |
 
   Raw inject=1 versus stereo is now about **+3.20 dB** (9.1.6) and **+2.67 dB** (Auro). Raw inject1−inject0 is about **+2.0 to +2.1 dB** (9.1.6) and **+1.5 to +1.6 dB** (Auro). Those absolute figures include the wet-loudness trim below (beds +17.70 dB, stereo +10.18 dB). They are not the decode trim on its own. The normalized ratio above does not include that trim.
-- **Wet level.** Existing sessions get a louder wet bus. `outputGain` is still −24…+12 dB, default 0. The makeup is internal, after `wet = (1−mix)·ER·kEarly + mix·Late`: stereo **+10.18 dB**, speaker beds **+17.70 dB**, FOA/HOA **+14.02 dB**. A constant-power dry/wet norm, `1/sqrt((1−dw)²+dw²)`, is 1 at 0% and 100% and **+2.77 dB** at the default 38%. Pink noise, each channel −18 dBFS RMS, 48 kHz, defaults, total power versus that layout’s bypass (3–6 s). “Before” is this branch before the trim:
+- **Dry/Wet default.** New instances open at **100% wet** (`dryWet` default 1.0) for send use. The ID stays `dryWet` and the range stays 0…1. `setStateInformation` restores a stored value, so an existing session does not jump to 100%. `FrrDspBatch1` checks a fresh processor is 1.0 and a session saved at 0.38 reloads 0.38.
+- **Wet level.** Existing sessions get a louder wet bus. `outputGain` is still −24…+12 dB, default 0. The makeup is internal, after `wet = (1−mix)·ER·kEarly + mix·Late`: stereo **+10.18 dB**, speaker beds **+17.70 dB**, FOA/HOA **+14.02 dB**. A constant-power dry/wet norm, `1/sqrt((1−dw)²+dw²)`, is 1 at 0% and 100% and **+2.77 dB** at a 38% mix. The new default is 100%, where that norm is unity, so the send level is the fully-wet column. Pink noise, each channel −18 dBFS RMS, 48 kHz, other knobs at their defaults, total power versus that layout’s bypass (3–6 s). “Before” is this branch before the trim. “38% mix” is the old default knob, not the new one:
 
-  | Layout | Wet 100% before | Wet 100% after | Default mix before | Default mix after |
+  | Layout | Wet 100% before | Wet 100% after (new default) | 38% mix before | 38% mix after |
   | --- | ---: | ---: | ---: | ---: |
   | Stereo | −10.58 dB | −0.40 dB | −3.90 dB | +0.17 dB |
   | 9.1.6 | −18.13 dB | −0.43 dB | −4.10 dB | +0.02 dB |
   | Auro 13.1 | −18.06 dB | −0.36 dB | −4.10 dB | +0.08 dB |
   | HOA3 | −14.42 dB | −0.40 dB | −1.06 dB | +2.54 dB |
 
-  ITU 9.1.6 after: wet −0.34 dB, default mix +0.04 dB. FOA after: wet −1.01 dB, default mix +0.14 dB. HOA2 after: wet −0.67 dB, default mix +1.51 dB. Fully-wet and default-mix peaks on pink and on a 50 ms −18 dBFS RMS burst stay below 0 dBFS (loudest default-mix pink peak −4.25 dBFS on HOA, loudest burst peak −4.07 dBFS). Stereo K-weighted RMS moves with the trim (wet −37.98 → −27.80 dB) and stays about 10 dB below dry bypass, because the tail is darker than the pink input. C2 did not cause the deficit: the old cross-line term was applied after the output read, and lengthening T60 (1.827 s → 3.284 s at HF 0, modulation 30%) raised steady-state energy by about 2.5 dB. `FrrDspBatch1` asserts wet-only total power in [−3, 0] dB of bypass and the default mix not below bypass.
+  ITU 9.1.6 after: wet −0.34 dB, default mix +0.04 dB. FOA after: wet −1.01 dB, default mix +0.14 dB. HOA2 after: wet −0.67 dB, default mix +1.51 dB. Fully-wet and default-mix peaks on pink and on a 50 ms −18 dBFS RMS burst stay below 0 dBFS (loudest default-mix pink peak −4.25 dBFS on HOA, loudest burst peak −4.07 dBFS). Stereo K-weighted RMS moves with the trim (wet −37.98 → −27.80 dB) and stays about 10 dB below dry bypass, because the tail is darker than the pink input. C2 did not cause the deficit: the old cross-line term was applied after the output read, and lengthening T60 (1.827 s → 3.284 s at HF 0, modulation 30%) raised steady-state energy by about 2.5 dB. `FrrDspBatch1` asserts the new-instance default (100% wet) total power is in [−3, 0] dB of bypass.
 
 ## 1.2.11 — Knobs console polish (UI only)
 

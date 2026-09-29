@@ -2550,7 +2550,7 @@ int main()
         expectTrue (std::abs (fr::kDefaultEarlyLateMix - 0.70f) < 1.0e-6f
                     && std::abs (fr::kDefaultScatter - 0.30f) < 1.0e-6f
                     && std::abs (fr::kDefaultLateWidth - 1.20f) < 1.0e-6f
-                    && std::abs (fr::kDefaultDryWet - 0.38f) < 1.0e-6f
+                    && std::abs (fr::kDefaultDryWet - 1.0f) < 1.0e-6f
                     && std::abs (fr::kDefaultRt60 - 3.20f) < 1.0e-6f
                     && std::abs (fr::kDefaultHfDamping - 0.28f) < 1.0e-6f
                     && std::abs (fr::kDefaultModulation - 0.30f) < 1.0e-6f,
