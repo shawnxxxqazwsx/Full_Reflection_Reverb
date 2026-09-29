@@ -981,8 +981,11 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
         float* erBus = nullptr;
         if (! mimoIn && ! fr::isAmbisonicKind (immersiveKind_))
             erBus = erMono_.data();
+        float* specPtr[fr::kMaxSpeakers];
+        for (int c = 0; c < fr::kMaxSpeakers; ++c)
+            specPtr[c] = specN_[(size_t) c].data();
         ism_.processSpeakers (inScratch_.data(), earlyPtr, nSpk,
-                             diffL_.data(), lastL_.data(), m, erBus);
+                             diffL_.data(), lastL_.data(), m, erBus, specPtr);
 
         // D′: 0.16 × (ER spec + smeared diffuse + last-order spec). Not makeup.
         const float injTarget = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
@@ -1002,7 +1005,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
             {
                 const float inj = nextInj();
                 for (int acn = 0; acn < nSpk; ++acn)
-                    hoaIn_[(size_t) acn][(size_t) i] += inj * earlyN_[(size_t) acn][(size_t) i];
+                    hoaIn_[(size_t) acn][(size_t) i] += inj * specN_[(size_t) acn][(size_t) i];
                 hoaIn_[0][(size_t) i] += inj * (diffL_[(size_t) i] + lastL_[(size_t) i]);
             }
             const float* inPtr[fr::kMaxHoaChannels];
@@ -1017,7 +1020,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
                 const float inj = nextInj();
                 const float dim = inj * (diffL_[(size_t) i] + lastL_[(size_t) i]);
                 if (fr::isAmbisonicKind (immersiveKind_))
-                    inScratch_[(size_t) i] += inj * earlyN_[0][(size_t) i] + dim;
+                    inScratch_[(size_t) i] += inj * specN_[0][(size_t) i] + dim;
                 else
                     inScratch_[(size_t) i] += inj * erMono_[(size_t) i] + dim;
             }
@@ -1150,8 +1153,9 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
         for (int i = 0; i < m; ++i)
             inScratch_[(size_t) i] = 0.5f * (inL[done + i] + inR[done + i]);
 
-        ism_.process (inScratch_.data(), earlyL_.data(), earlyR_.data(),
-                      diffL_.data(), diffR_.data(), lastL_.data(), lastR_.data(), m);
+        ism_.process (inScratch_.data(), specL_.data(), specR_.data(),
+                      diffL_.data(), diffR_.data(), lastL_.data(), lastR_.data(), m,
+                      earlyL_.data(), earlyR_.data());
         const float injTarget = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
         const float wetS = ism_.publishedScatteredEnergy() > 1.0e-10f ? 1.0f : 0.0f;
         smear_.process (diffL_.data(), diffR_.data(), m, wetS);
@@ -1159,7 +1163,7 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
         {
             injSm_ += audioSmooth_ * (injTarget - injSm_);
             inScratch_[(size_t) i] += injSm_ * 0.5f
-                * (earlyL_[(size_t) i] + earlyR_[(size_t) i]
+                * (specL_[(size_t) i] + specR_[(size_t) i]
                    + diffL_[(size_t) i] + diffR_[(size_t) i]
                    + lastL_[(size_t) i] + lastR_[(size_t) i]);
         }
