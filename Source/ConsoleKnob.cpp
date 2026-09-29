@@ -135,9 +135,9 @@ int ConsoleKnob::dialSize (Tier t) noexcept
         case Tier::hero:      return 112;
         case Tier::heroSmall: return 95;    // 112 / 1.18
         case Tier::primary:
-        case Tier::compact:   return 56;
+        case Tier::compact:   return 76;
     }
-    return 56;
+    return 76;
 }
 
 // Dial bounds carry a margin for the focus ring. Hero tiers share one cell

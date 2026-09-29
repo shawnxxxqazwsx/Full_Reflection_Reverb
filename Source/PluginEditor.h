@@ -72,7 +72,6 @@ private:
     void layoutConsole();
     void layoutPages();
     void applySizeMenu (int comboId);
-    juce::String sizeHint() const;
     void showScaleMenu();
 
     FullReflectionReverbProcessor& proc_;
@@ -106,7 +105,6 @@ private:
     Knob focus_ { "Ceiling Focus", Tier::primary, Accent::gold };
     Knob aim_   { "Ceiling Aim",   Tier::primary, Accent::gold };
     juce::ComboBox sizeBox_, shapeBox_, ceilBox_;
-    int sizeChoice_ = 0;
 
     // Advanced — ENGINE, SOURCE, LISTENER
     Knob order_  { "ISM Order",  Tier::compact, Accent::gold };
