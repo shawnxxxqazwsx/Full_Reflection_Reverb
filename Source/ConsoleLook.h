@@ -6,9 +6,11 @@ namespace fr::ui
 {
     /** Flat silk-screen console. Buttons read their role from the "role"
         property: "tab", "toggle", "header" (default). */
-    /** C4h raised shoulder. Outer radius R, bevel max(2.2, 0.085R), flat disc #040405.
-        Panel shadow is the light-from-above DropShadow. Knobs up to Ø80 keep that
-        spread; RT60 and the meter ring clamp it to a tight bevel. */
+    /** Shoulder thickness in pixels. Same on a Ø48 knob, RT60, and the meter ring. */
+    inline constexpr float kRaisedShoulderPx = 3.0f;
+
+    /** Raised shoulder. Outer radius R, black face inset by kRaisedShoulderPx.
+        Contact shadow is a cached bottom arc, not a blurred disc. */
     void paintRaisedBevel (juce::Graphics& g, juce::Point<float> centre, float outerR);
 
     class ConsoleLook final : public juce::LookAndFeel_V4
