@@ -5,7 +5,7 @@
 No version bump. Parameter IDs and ranges are unchanged. `dryWet` stays default 1.0. Size still does not write RT60. This branch stacks on DSP batch 1.
 
 - **FDN DC, at the source.** The all-ones Hadamard mode only loses the absorption, so a constant drive builds a DC resonance. Fully zero-mean injection removes the musical Mid image (unmodulated L/R correlation fell to 0.405; the contract is > 0.55). The inject therefore keeps its common term (diff weight 0.46). An 8 Hz one-pole high-pass inside `absorb()` kills the mode. The 25 Hz wet high-pass stays a safety net. On `FdnReverb::process` directly (RT60 8 s, before the 25 Hz high-pass): sub-40 Hz energy at 7–8 s / 4–5 s is **0.938**, late low-pass share of broadband **0.0033**, constant-input tail mean **2.64e-5**. Unmodulated correlation **0.570**, modulated **0.512** (floor 0.50). `FrrDspBatch2` asserts those two correlations (window ±0.015) and the 0.50 floor. Factory broadband T30 moved **2.662 → 2.651 s** and stays in the 2.60–2.72 s window. The 8 Hz loop high-pass is not free: at RT60 3.2 s it shortens T60 by about **15% at 31.5 Hz (about 2.71 s)**, about **4% at 63 Hz**, and a negligible amount from 125 Hz up. There is no absorption compensation for that. Mid-band T60 stays on the knob.
-- **Loudness trims, re-measured, not refit.** Gated BS.1770 versus encoded dry, pink −18 dBFS RMS, 48 kHz, defaults, steady 3–6 s, same trims as batch 1: stereo **−1.02 LU** (38% mix −0.24), 9.1.6 **−0.79** (−0.20), ITU **−0.70** (−0.18), Auro **−1.38** (−0.34), FOA **−1.00** (−0.24, W-only −0.63), HOA2 **−1.01** (−0.24, W-only −0.32), HOA3 **−1.00** (−0.24, W-only −0.17). Stereo at 44.1 kHz **−1.12 LU**, 500 Hz–1 kHz T30 **3.195 s**; at 96 kHz **−1.45 LU**, T30 **3.198 s**. Processor mid T30 at 48 kHz **3.214 s**. On this branch the default-mix peak cell is produced by `FrrDspBatch2`: HOA3, RT60 8 s, true 2×2×2 m, −8 dBFS RMS, Early/Late left at 0.70, Output 0 **+8.28 dBFS**, Output +12 **+20.28 dBFS** (within 1 dB). Before batch 1’s knob compensation the same cell was +13.72 / +25.72 dBFS. Early-only worst **+23.55 dBFS**. 6×4×3 m at −18 dBFS worst **−0.15 dBFS**. LFE/L **−32.35 dB** (9.1.6) and **−33.17 dB** (Auro). M5 normalized (inject1−0)/inject0 is **+0.35 to +0.44 dB**.
+- **Loudness trims, re-measured, not refit.** Gated BS.1770 versus encoded dry, pink −18 dBFS RMS, 48 kHz, defaults, steady 3–6 s, same trims as batch 1: stereo **−1.02 LU** (38% mix −0.24), 9.1.6 **−0.79** (−0.20), ITU **−0.70** (−0.18), Auro **−1.38** (−0.34), FOA **−1.00** (−0.24, W-only −0.63), HOA2 **−1.01** (−0.24, W-only −0.32), HOA3 **−1.00** (−0.24, W-only −0.17). Stereo at 44.1 kHz **−1.12 LU**, 500 Hz–1 kHz T30 **3.195 s**; at 96 kHz **−1.45 LU**, T30 **3.198 s**. Processor mid T30 at 48 kHz **3.214 s**. On this branch the default-mix peak cell is produced by `FrrDspBatch2`: HOA3, RT60 8 s, true 2×2×2 m, −8 dBFS RMS, Early/Late left at 0.70, Output 0 **+8.28 dBFS**, Output +12 **+20.28 dBFS** (within 1 dB). History, this cell with the 8 Hz blocker and no knob compensation: +13.72 / +25.72 dBFS. History, batch 1 before compensation and without the blocker: output +12 worst +25.59 dBFS, early-only worst +23.55 dBFS. Current post-compensation peaks on this tree: gain-0 matrix worst **+9.04 dBFS** (HOA3, RT60 0.30 s, 2×2×2 m, −8), output-+12 sweep worst **+20.96 dBFS** (HOA3, RT60 3.20 s, 2×2×2, −8), early-only sweep worst **+9.18 dBFS**, 6×4×3 m at −18 dBFS worst **−1.56 dBFS**. The full-early combined corner stays HOA3 **+20.99 dBFS**; Auro 13.1 on that corner is **+13.79 dBFS**. LFE/L **−32.35 dB** (9.1.6) and **−33.17 dB** (Auro). M5 normalized (inject1−0)/inject0 is **+0.35 to +0.44 dB**. Setting grid on this tree: stereo **−3.44…+1.57 LU**, 9.1.6 **−3.18…−0.05**, HOA3 **−3.49…−0.92**, ITU **−3.14…+0.40**, Auro **−3.76…−0.01** (loud corner −3.76), FOA **−3.55…−0.98**, HOA2 **−3.52…−0.99**. Versus the batch 1 grid (no 8 Hz blocker) every edge moved by less than 0.1 LU.
 - **H1.** ISM geometry publishes crossfade over ~20 ms (equal power, three banks). A rebuild during the fade does not drop the bank still being heard. Source step, steady adjacent sample 0.529, jump 0.483, ratio **0.91**.
 - **H3.** FDN delay-length changes crossfade two fixed reads over ~20 ms (no Doppler slew). RT60 3.2→8 s on this head: steady 0.400, jump 0.360, ratio **0.90**. The tank config reads back **8.000 s**.
 - **M6.** Bypass crossfades over 15 ms (prepare snaps if bypass is already on). Sine 440 Hz step ratio **1.26**. Pre-delay now delays the early path as well as the late path (the FDN inject is not delayed a second time). Onset shift: 8 ms → **8.00 ms**, 50 ms → **50.00 ms**. A Pre-Delay target that changes during the 20 ms equal-power crossfade freezes the blend already playing and fades from that to the new target, so the read does not step. Scatter, early inject, FDN gains and late width ramp ~20 ms after the first block.
@@ -61,11 +61,11 @@ No version bump. Parameter IDs and ranges are unchanged. The one default change 
 
   `FrrDspBatch1` requires 100% wet in [−3, +0.15] LU and the 38% mix in [−3, +1.5] LU, both versus encoded dry. At −18 dBFS RMS on the default room, wet, 38% mix and a 50 ms burst all peak under 0 dBFS (loudest wet −2.36 dBFS on HOA3, loudest 38% mix −4.06 dBFS on HOA3, loudest burst −3.51 dBFS on HOA3). LFE/L power is −32.18 dB (9.1.6) and −32.93 dB (Auro), about 21 dB below a trimmed full-range channel. C2 did not cause the old deficit: the cross-line term was applied after the output read, and lengthening T60 raised steady-state energy by about 2.5 dB.
 
-  **Peaks, 100% wet. The plug-in does not limit and does not soft-clip.** Pink, 3 s. Users have to gain-stage: the combined corner below exceeds 0 dBFS on every layout. The cell table further down is the measurement from before setting compensation (gain-0 worst +13.59 dBFS, output +12 worst +25.59 dBFS, early-only worst +23.55 dBFS). Current figures are in the setting-compensation note. Regression ceilings stay +16 dBFS (gain-0 matrix) and +28 dBFS (the separate output-+12 and early-only sweeps). They are headroom checks, not a product limit, and they do not include the combined corner.
+  **Peaks, 100% wet. The plug-in does not limit and does not soft-clip.** Pink, 3 s. Users have to gain-stage: the combined corner below exceeds 0 dBFS on every layout. The cell table further down is history, measured before setting compensation (gain-0 worst +13.59 dBFS, output +12 worst +25.59 dBFS, early-only worst +23.55 dBFS). Current post-compensation peaks are in the no-limiter paragraph below. Regression ceilings stay +16 dBFS (gain-0 matrix) and +28 dBFS (the separate output-+12 and early-only sweeps). They are headroom checks, not a product limit, and they do not include the combined corner.
 
   W-only Ambisonic loudness versus encoded-dry W: FOA −0.60 LU, HOA2 −0.29 LU, HOA3 −0.14 LU. Stereo at 44.1 kHz is −1.05 LU with 500 Hz–1 kHz T30 **3.184 s**; at 96 kHz it is −1.42 LU and **3.193 s**. K-weighting coefficients are computed per sample rate from BS.1770 and checked against the 48 kHz table.
 
-  Gain-0 peaks on 6×4×3 m and 20×16×12 m (the old table; “small” there meant 6×4×3 m):
+  History, before setting compensation. Gain-0 peaks on 6×4×3 m and 20×16×12 m (the old table; “small” there meant 6×4×3 m):
 
   | Layout | RT60 | Room | −18 dBFS | −8 dBFS |
   | --- | ---: | --- | ---: | ---: |
@@ -119,39 +119,39 @@ No version bump. Parameter IDs and ranges are unchanged. The one default change 
   | Stereo | +18.54 dBFS |
   | 9.1.6 | +14.66 dBFS |
   | ITU 9.1.6 | +16.30 dBFS |
-  | Auro 13.1 | +14.24 dBFS |
+  | Auro 13.1 | +13.79 dBFS |
   | FOA | +20.34 dBFS |
   | HOA2 | +20.82 dBFS |
   | HOA3 | **+20.99 dBFS** |
 
-  After setting compensation the gain-0 matrix (output 0 dB) peaks at **+9.25 dBFS** (HOA3, RT60 0.30 s, large room, −8 dBFS RMS; ceiling +16). The separate output-+12 sweep peaks at **+20.87 dBFS** (HOA3, RT60 3.20 s, 2×2×2, −8). The separate early-only sweep peaks at **+9.18 dBFS** (HOA3, large, −8). Every −18 dBFS row on 6×4×3 m stays under 0 dBFS (loudest **−1.56 dBFS**). Gain-stage the send. A 0 dBFS bus will clip the combined corner.
+  Remeasured on this branch (setting compensation plus the 8 Hz loop high-pass). The gain-0 matrix (output 0 dB) peaks at **+9.04 dBFS** (HOA3, RT60 0.30 s, true 2×2×2 m, −8 dBFS RMS; ceiling +16). Before the blocker that worst was +9.25 dBFS (HOA3, RT60 0.30 s, large room). The separate output-+12 sweep peaks at **+20.96 dBFS** (HOA3, RT60 3.20 s, 2×2×2, −8; +20.87 before the blocker). The separate early-only sweep peaks at **+9.18 dBFS** (HOA3, large, −8). Every −18 dBFS row on 6×4×3 m stays under 0 dBFS (loudest **−1.56 dBFS**). Gain-stage the send. A 0 dBFS bus will clip the combined corner.
 
 - **Setting loudness compensation.** `wetSettingGain` is computed from RT60, Early/Late, Scatter, HF damping and room mean. It is not a signal follower, so it does not pump and the wet/dry ratio does not depend on input level. Early and late are uncorrelated: \(P=(1-m)^2 R e+m^2 l\), \(g=\sqrt{P_\mathrm{def}/P}\), with \(e\) and \(l\) equal to 1 at the shipped defaults, so \(g=1\) there and the K-weight trim is unchanged (defaults stay −1.00 / −0.82 / −0.73 / −1.41 / −1.00 / −1.00 / −1.00 LU). \(R\) is per bus (stereo 1.208, 9.1.6 and ITU 2.004, Auro 2.310, FOA 19.19, HOA2 22.27, HOA3 26.18). \(e\) follows Size and Scatter. \(l\) follows RT60, Size, Scatter and HF damping. Short RT60 raises the Size exponent (1 at 3.2 s, 2.26 at 0.5 s). Size anchors are Vocal Booth, the default room and Cathedral-ish, so they include that preset’s wall β and positions. Wall Beta or a position moved alone is not a separate term. The gain is a 30 ms linear smoother (snapped in `prepareToPlay`), applied with the wet trim, not on LFE, and the ER/LATE meters use it. A ±30 dB clamp is only a divide-by-zero safety; the grid below does not hit it. While the gain tracks a knob in about 30 ms, the tank still settles over the decay.
 
-  The wet path is linear. Stereo defaults, gated BS.1770, 3–6 s: pink from about **−40 LUFS to −6 LUFS** (scales 0.0593, 0.374, 0.747, 1.49, 2.97 versus −18 dBFS RMS, plus the −18 dBFS RMS pink itself) all read **−1.00 LU** versus encoded dry. A drum/vocal-like transient (40 ms noise plus 120 ms harmonic decay, one hit each 0.5 s) reads **−0.30 LU** at full level and at −20 dB.
+  The wet path is linear. Stereo defaults, gated BS.1770, 3–6 s: pink from about **−40 LUFS to −6 LUFS** (scales 0.0593, 0.374, 0.747, 1.49, 2.97 versus −18 dBFS RMS, plus the −18 dBFS RMS pink itself) all read **−1.02 LU** versus encoded dry on this branch (batch 1, before the 8 Hz blocker, read −1.00 LU). A drum/vocal-like transient (40 ms noise plus 120 ms harmonic decay, one hit each 0.5 s) reads **−0.28 LU** at full level and at −20 dB (−0.30 LU before the blocker).
 
-  Spread versus encoded dry, gated BS.1770. **Before** is the uncompensated bus (modulation 0, 2–4 s of a 4 s render; the default row there is a few tenths off the 3–6 s figure). **After** is the product (modulation 30%, 3–6 s of 6 s). Loud = RT60 8 s, full late, Scatter 0, HF 0, Vocal Booth. Quiet = RT60 0.5 s, full early, Scatter 1, HF 1, Cathedral-ish.
+  Spread versus encoded dry, gated BS.1770. **Before** is the uncompensated bus (modulation 0, 2–4 s of a 4 s render; the default row there is a few tenths off the 3–6 s figure). **After** is this branch: compensation plus the 8 Hz loop high-pass (modulation 30%, 3–6 s of 6 s). Loud = RT60 8 s, full late, Scatter 0, HF 0, Vocal Booth. Quiet = RT60 0.5 s, full early, Scatter 1, HF 1, Cathedral-ish.
 
   | Point | Stereo before | Stereo after | 9.1.6 before | 9.1.6 after | HOA3 before | HOA3 after |
   | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-  | RT60 0.5 s | −7.48 | −1.03 | −5.89 | −0.76 | −1.68 | −0.99 |
-  | RT60 1 s | −5.60 | −1.00 | −4.55 | −0.73 | −1.55 | −1.00 |
-  | RT60 2 s | −3.00 | −0.96 | −2.68 | −0.81 | −1.30 | −1.00 |
-  | RT60 3.2 s | −0.75 | −1.00 | −0.70 | −0.82 | −0.90 | −1.00 |
-  | RT60 5 s | +1.95 | −1.14 | +1.71 | −0.90 | −0.18 | −1.04 |
-  | RT60 8 s | +4.99 | −1.06 | +4.53 | −0.89 | +1.05 | −1.07 |
-  | Size booth | +1.08 | −1.17 | +0.87 | −0.94 | +2.86 | −1.02 |
-  | Size cathedral | −4.35 | −1.13 | −4.15 | −0.43 | −9.80 | −1.08 |
-  | Full early | +2.32 | −0.97 | +4.05 | −0.82 | +8.74 | −1.00 |
-  | Full late | +1.50 | −1.01 | +1.03 | −0.82 | −5.44 | −1.06 |
-  | Scatter 0 | +1.07 | −1.01 | +1.38 | −0.80 | +2.47 | −0.92 |
-  | Scatter 1 | −3.31 | −0.91 | −3.73 | −0.87 | −6.99 | −1.45 |
-  | HF 0 | +0.10 | −1.10 | 0.00 | −0.85 | −0.71 | −1.02 |
-  | HF 1 | −1.76 | −0.91 | −1.54 | −0.81 | −1.08 | −0.99 |
-  | Loud corner | +8.53 | −3.38 | +7.51 | −3.26 | +1.41 | −3.46 |
+  | RT60 0.5 s | −7.48 | −1.05 | −5.89 | −0.77 | −1.68 | −0.99 |
+  | RT60 1 s | −5.60 | −1.02 | −4.55 | −0.73 | −1.55 | −0.99 |
+  | RT60 2 s | −3.00 | −1.03 | −2.68 | −0.78 | −1.30 | −1.00 |
+  | RT60 3.2 s | −0.75 | −1.02 | −0.70 | −0.79 | −0.90 | −1.00 |
+  | RT60 5 s | +1.95 | −1.18 | +1.71 | −0.86 | −0.18 | −1.05 |
+  | RT60 8 s | +4.99 | −1.06 | +4.53 | −0.85 | +1.05 | −1.06 |
+  | Size booth | +1.08 | −1.16 | +0.87 | −0.88 | +2.86 | −1.01 |
+  | Size cathedral | −4.35 | −1.12 | −4.15 | −0.42 | −9.80 | −1.02 |
+  | Full early | +2.32 | −0.97 | +4.05 | −0.82 | +8.74 | −0.99 |
+  | Full late | +1.50 | −1.04 | +1.03 | −0.77 | −5.44 | −1.10 |
+  | Scatter 0 | +1.07 | −1.04 | +1.38 | −0.77 | +2.47 | −0.92 |
+  | Scatter 1 | −3.31 | −0.92 | −3.73 | −0.84 | −6.99 | −1.46 |
+  | HF 0 | +0.10 | −1.11 | 0.00 | −0.81 | −0.71 | −1.02 |
+  | HF 1 | −1.76 | −0.94 | −1.54 | −0.79 | −1.08 | −0.98 |
+  | Loud corner | +8.53 | −3.44 | +7.51 | −3.18 | +1.41 | −3.49 |
   | Quiet corner | −16.14 | +1.57 | −17.06 | −1.02 | −12.31 | −1.16 |
 
-  Spot-check spreads after compensation: ITU **−3.21…+0.38 LU**, Auro **−3.83…−0.03 LU** (own \(R = 2.310\); the Vocal Booth / RT60 8 s / full-late / Scatter 0 / HF 0 corner was −4.01 LU while Auro borrowed the 9.1.6 ratio), FOA **−3.52…−1.00 LU**, HOA2 **−3.49…−1.00 LU**. `FrrDspBatch1` requires every layout on the grid inside **−4…+2 LU**. Defaults stay inside the existing −3…+0.15 LU check.
+  Spot-check spreads on this branch: ITU **−3.14…+0.40 LU**, Auro **−3.76…−0.01 LU** (own \(R = 2.310\); the Vocal Booth / RT60 8 s / full-late / Scatter 0 / HF 0 corner is −3.76 LU; it was −4.01 LU while Auro borrowed the 9.1.6 ratio), FOA **−3.55…−0.98 LU**, HOA2 **−3.52…−0.99 LU**. On batch 1 alone (no 8 Hz blocker) those spreads were stereo −3.38…+1.57, 9.1.6 −3.26…−0.08, HOA3 −3.46…−0.92, ITU −3.21…+0.38, Auro −3.83…−0.03, FOA −3.52…−1.00, HOA2 −3.49…−1.00. Every edge moved by less than 0.1 LU, inside 0.5 LU, so the anchors were not refit. `FrrDspBatch1` requires every layout on the grid inside **−4…+2 LU**. Defaults stay inside the existing −3…+0.15 LU check.
 
 ## 1.2.11 — Knobs console polish (UI only)
 

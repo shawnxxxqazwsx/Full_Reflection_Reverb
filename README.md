@@ -42,10 +42,10 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
    - 不是无损 FDN 单独冒充「全反射房间」  
    - 不是光学全内反射（TIR）  
    - 没有 Scheme L、没有衍射 portal、没有卷积主路径  
-   - **没有输出限幅，也没有软削波。** 热输入、2×2×2 m、RT60 8 s、全早期、Output +12 dB 时，峰值可以到立体声 +18.54 dBFS、HOA3 **+20.99 dBFS**。同一房间、默认 Early/Late、HOA3：Output 0 dB 为 **+8.28 dBFS**，Output +12 dB 为 **+20.28 dBFS**。请自己做增益分配。
+   - **没有输出限幅，也没有软削波。** 热输入、2×2×2 m、RT60 8 s、全早期、Output +12 dB 时，峰值可以到立体声 +18.54 dBFS、Auro 13.1 +13.79 dBFS、HOA3 **+20.99 dBFS**。同一房间、默认 Early/Late、HOA3：Output 0 dB 为 **+8.28 dBFS**，Output +12 dB 为 **+20.28 dBFS**。增益 0 的矩阵最响是 **+9.04 dBFS**（HOA3，RT60 0.30 s，2×2×2 m，−8 dBFS）。请自己做增益分配。
 
 4. **湿声电平**  
-   100% 湿声在出厂设置下比编码干声大约低 1 LU。旋钮补偿 `wetSettingGain` 只由参数算出（不是跟信号的自动增益），30 ms 平滑，默认增益为 1。常用 RT60 / Size / Early-Late / Scatter / HF 落在大约 −4…+2 LU。它不随输入电平变化；−40 LUFS 到 −6 LUFS 的湿干差仍是 −1.00 LU。Size 锚点含该预设的墙面 β 和声源/听者位置，单独拧 Wall Beta 不会被这条增益跟上。LFE 不乘这档增益。
+   100% 湿声在出厂设置下比编码干声大约低 1 LU。旋钮补偿 `wetSettingGain` 只由参数算出（不是跟信号的自动增益），30 ms 平滑，默认增益为 1。常用 RT60 / Size / Early-Late / Scatter / HF 落在 −4…+2 LU。合上 8 Hz 环路高通之后：立体声 −3.44…+1.57 LU，9.1.6 −3.18…−0.05，HOA3 −3.49…−0.92，ITU −3.14…+0.40，Auro −3.76…−0.01（最响角 −3.76），FOA −3.55…−0.98，HOA2 −3.52…−0.99。相对没有这只高通的补偿网格，每一边的漂移都不到 0.1 LU。它不随输入电平变化；−40 LUFS 到 −6 LUFS 的湿干差是 −1.02 LU。Size 锚点含该预设的墙面 β 和声源/听者位置，单独拧 Wall Beta 不会被这条增益跟上。LFE 不乘这档增益。Auro 13.1 用自己的早期/后期功率比 2.310。钳位注释与代码一致，都是 ±30 dB。
 
 ### 扫频回声（sweeping echo）
 
@@ -243,16 +243,16 @@ The plug-in **does not limit and does not soft-clip**. Output can exceed 0 dBFS.
 | Stereo | +18.54 dBFS |
 | 9.1.6 | +14.66 dBFS |
 | ITU 9.1.6 | +16.30 dBFS |
-| Auro 13.1 | +14.24 dBFS |
+| Auro 13.1 | +13.79 dBFS |
 | FOA | +20.34 dBFS |
 | HOA2 | +20.82 dBFS |
 | HOA3 | **+20.99 dBFS** |
 
-`FrrDspBatch1` checks each of those within 1 dB, so a later limiter would fail the test. Separate regression ceilings (+16 dBFS on the gain-0 matrix, +28 dBFS on the output-+12 and early-only sweeps) are headroom checks, not a product limit. After the compensation below, the gain-0 matrix peaks at **+9.25 dBFS** (HOA3, RT60 0.30 s, large room, −8 dBFS RMS). Every −18 dBFS row on 6×4×3 m stays under 0 dBFS (loudest −1.56 dBFS).
+`FrrDspBatch1` checks each of those within 1 dB, so a later limiter would fail the test. Separate regression ceilings (+16 dBFS on the gain-0 matrix, +28 dBFS on the output-+12 and early-only sweeps) are headroom checks, not a product limit. After the compensation below, and with the 8 Hz loop high-pass, the gain-0 matrix peaks at **+9.04 dBFS** (HOA3, RT60 0.30 s, true 2×2×2 m, −8 dBFS RMS). The separate output-+12 sweep peaks at **+20.96 dBFS** (HOA3, RT60 3.20 s, 2×2×2, −8). The separate early-only sweep peaks at **+9.18 dBFS**. Every −18 dBFS row on 6×4×3 m stays under 0 dBFS (loudest −1.56 dBFS).
 
 **Default Early/Late (0.70), same hot 2×2×2 m cell.** HOA3, RT60 8 s, −8 dBFS RMS, wall β left at 0.98: Output 0 dB peaks at **+8.28 dBFS**, Output +12 dB at **+20.28 dBFS**. `FrrDspBatch2` renders that cell and requires both within 1 dB. Before the knob compensation those two peaks were +13.72 dBFS and +25.72 dBFS.
 
-**Setting compensation** (`wetSettingGain`) is a deterministic gain from the knobs, smoothed over 30 ms with the output-gain ramp, snapped in `prepareToPlay`. It is not a signal follower: the same settings always produce the same gain, so it does not pump, and the wet/dry ratio does not depend on input level. Measured on stereo defaults, the gated wet−dry offset stays **−1.00 LU** from about −40 LUFS through −6 LUFS (pink scales 0.0593…2.97 versus −18 dBFS RMS) and on a short drum/vocal-like transient at full level and at −20 dB.
+**Setting compensation** (`wetSettingGain`) is a deterministic gain from the knobs, smoothed over 30 ms with the output-gain ramp, snapped in `prepareToPlay`. It is not a signal follower: the same settings always produce the same gain, so it does not pump, and the wet/dry ratio does not depend on input level. Measured on stereo defaults on this branch, the gated wet−dry offset stays **−1.02 LU** from about −40 LUFS through −6 LUFS (pink scales 0.0593…2.97 versus −18 dBFS RMS) and a short drum/vocal-like transient reads **−0.28 LU** at full level and at −20 dB.
 
 Early and late are treated as uncorrelated. With mix \(m\), bus ratio \(R = E_0/L_0\) and relative powers \(e\), \(l\) (each 1 at the shipped defaults):
 
@@ -264,7 +264,7 @@ P = (1-m)^2 R\, e + m^2 l, \qquad g = \sqrt{P_\mathrm{def}/P}
 
 Size anchors are the factory presets (Vocal Booth, the default 6×4×3 m room, Cathedral-ish), so they include that preset’s wall β and source/listener positions. Moving Wall Beta or a position on its own is not a separate term. ITU shares the 9.1.6 ratio. Auro has its own (2.310).
 
-Before this gain, common settings spanned roughly **−17 to +9 LU** versus encoded dry (HOA3 Early/Late and Size, stereo RT60). After it, stereo is **−3.38…+1.57 LU**, 9.1.6 **−3.26…−0.08 LU**, HOA3 **−3.46…−0.92 LU**. Defaults stay −1.00 / −0.82 / −1.00 LU. `FrrDspBatch1` requires the grid inside **−4…+2 LU** (about ±3 LU around the −1 LU default).
+Before this gain, common settings spanned roughly **−17 to +9 LU** versus encoded dry (HOA3 Early/Late and Size, stereo RT60). After it, on this branch (compensation plus the 8 Hz loop high-pass): stereo **−3.44…+1.57 LU**, 9.1.6 **−3.18…−0.05 LU**, HOA3 **−3.49…−0.92 LU**, ITU **−3.14…+0.40 LU**, Auro **−3.76…−0.01 LU** (Vocal Booth / RT60 8 s / full late / Scatter 0 / HF 0 is −3.76), FOA **−3.55…−0.98 LU**, HOA2 **−3.52…−0.99 LU**. The same grid before the 8 Hz high-pass was within 0.1 LU on every edge. Defaults stay about −1.02 / −0.79 / −0.70 / −1.38 / −1.00 / −1.01 / −1.00 LU. `FrrDspBatch1` requires the grid inside **−4…+2 LU** (about ±3 LU around the −1 LU default).
 
 ### Sweeping echo
 
