@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -130,19 +131,27 @@ public:
     void publish (const IsmBuildResult& built) noexcept;
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
     /** Specular ER plus optional D′ buses (diff → smear, late = last-order spec).
-        Null buses are skipped. Stereo process() is the isolated nOut==2 path. */
+        Null buses are skipped. Stereo process() is the isolated nOut==2 path.
+        `outL`/`outR` stay the coherent image (FDN inject). When `listenL` /
+        `listenR` are set they receive the same image with per-tap HF scatter,
+        which is the reflection the wet bus plays. */
     void process (const float* in, float* outL, float* outR,
                   float* diffL, float* diffR, float* lateL, float* lateR,
-                  int numSamples) noexcept;
+                  int numSamples,
+                  float* listenL = nullptr, float* listenR = nullptr) noexcept;
     /** Immersive speaker bed or HOA (ACN/SN3D, up to 3rd order) baked into the taps.
         Does not replace stereo process(). */
     void processSpeakers (const float* in, float* const* out, int nCh, int numSamples) noexcept;
     /** `erMono`, when non-null, receives the pre-pan specular sum
         0.5·(xL·gL + xR·gR) — the same ER term stereo injects. Speaker
-        outputs stay amplitude-panned. Null skips that bus. */
+        outputs stay amplitude-panned. Null skips that bus.
+        When `specOut` is set, `out` is the HF-scattered listening field and
+        `specOut` is the coherent field the tank injects. A null `specOut`
+        leaves `out` specular, which is what the tests render. */
     void processSpeakers (const float* in, float* const* out, int nCh,
                           float* diffMono, float* lateMono, int numSamples,
-                          float* erMono = nullptr) noexcept;
+                          float* erMono = nullptr,
+                          float* const* specOut = nullptr) noexcept;
 
     [[nodiscard]] int activeTapCount() const noexcept;
     [[nodiscard]] float publishedHandoffSeconds() const noexcept;
@@ -193,6 +202,21 @@ private:
     void giveBackSpare() noexcept;
     void adoptPosted() noexcept;
     void finishFadeIfNeeded() noexcept;
+    void clearHfScatter() noexcept;
+    void moveHfScatterToFade() noexcept;
+    struct HfSplit2
+    {
+        float z1 = 0.0f;
+    };
+    float splitLow (HfSplit2& st, float x) const noexcept;
+    void buildHfPattern (const IsmBuildResult& b, int ear, int maxD,
+                         int16_t* off, int8_t* sgn) const noexcept;
+    /** High band of one specular read, redistributed onto a short cluster
+        whose offsets depend on this tap. Low band stays on the image. */
+    float scatterReflectionHf (float xSpec, float keep, HfSplit2& st,
+                               const int16_t* off, const int8_t* sgn,
+                               const float* hfBuf, int mask, int writePos,
+                               int delayBase, int maxDelay) const noexcept;
 
     std::vector<float> delay_;
     int delayMask_ = 0;
@@ -214,6 +238,20 @@ private:
     std::array<float, IsmBuildResult::kMaxTaps> airShelfFadeL2_ {};
     std::array<float, IsmBuildResult::kMaxTaps> airShelfFadeR1_ {};
     std::array<float, IsmBuildResult::kMaxTaps> airShelfFadeR2_ {};
+    // Per-tap HF scatter. One real pole keeps the image on the specular
+    // sample. The complementary high band is a short decay, spread across a
+    // jittered velvet whose offsets depend on the tap. Fade bank mirrors the
+    // air-state handoff. Unused when the caller does not ask for a listening
+    // field, so the specular inject stays the coherent image.
+    float hfG_ = 0.27f;
+    HfSplit2 hfIn_ {};
+    std::vector<float> hfDelay_;
+    std::array<HfSplit2, IsmBuildResult::kMaxTaps> hfL_ {};
+    std::array<HfSplit2, IsmBuildResult::kMaxTaps> hfR_ {};
+    std::array<HfSplit2, IsmBuildResult::kMaxTaps> hfFadeL_ {};
+    std::array<HfSplit2, IsmBuildResult::kMaxTaps> hfFadeR_ {};
+    std::vector<int16_t> hfOffL_, hfOffR_, hfOffFadeL_, hfOffFadeR_;
+    std::vector<int8_t> hfSgnL_, hfSgnR_, hfSgnFadeL_, hfSgnFadeR_;
     std::atomic<int> publishedIndex_ { 0 };
     std::atomic<uint32_t> publishedGen_ { 0 };
     std::atomic<uint32_t> audioGen_ { 0 };

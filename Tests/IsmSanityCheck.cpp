@@ -63,6 +63,239 @@ namespace
         const float dz = iz - lis.z;
         return std::sqrt (dx * dx + dy * dy + dz * dz) / c;
     }
+
+    void fftRadix2 (std::vector<double>& re, std::vector<double>& im)
+    {
+        const int n = (int) re.size();
+        for (int i = 1, j = 0; i < n; ++i)
+        {
+            int bit = n >> 1;
+            for (; (j & bit) != 0; bit >>= 1)
+                j ^= bit;
+            j ^= bit;
+            if (i < j)
+            {
+                std::swap (re[(size_t) i], re[(size_t) j]);
+                std::swap (im[(size_t) i], im[(size_t) j]);
+            }
+        }
+        for (int len = 2; len <= n; len <<= 1)
+        {
+            const double ang = -2.0 * std::acos (-1.0) / (double) len;
+            const double wRe = std::cos (ang);
+            const double wIm = std::sin (ang);
+            for (int i = 0; i < n; i += len)
+            {
+                double wr = 1.0, wi = 0.0;
+                for (int k = 0; k < len / 2; ++k)
+                {
+                    const int u = i + k;
+                    const int v = i + k + len / 2;
+                    const double tr = wr * re[(size_t) v] - wi * im[(size_t) v];
+                    const double ti = wr * im[(size_t) v] + wi * re[(size_t) v];
+                    re[(size_t) v] = re[(size_t) u] - tr;
+                    im[(size_t) v] = im[(size_t) u] - ti;
+                    re[(size_t) u] += tr;
+                    im[(size_t) u] += ti;
+                    const double nwr = wr * wRe - wi * wIm;
+                    wi = wr * wIm + wi * wRe;
+                    wr = nwr;
+                }
+            }
+        }
+    }
+
+    double smoothDb (const std::vector<double>& db, int k, int nBins, double factor, double binHz)
+    {
+        const double f = (double) k * binHz;
+        const double f0 = f / factor;
+        const double f1 = f * factor;
+        const int k0 = std::max (1, (int) std::floor (f0 / binHz));
+        const int k1 = std::min (nBins - 1, (int) std::ceil (f1 / binHz));
+        double sum = 0.0;
+        int nSum = 0;
+        for (int j = k0; j <= k1; ++j)
+        {
+            sum += db[(size_t) j];
+            ++nSum;
+        }
+        return sum / (double) std::max (1, nSum);
+    }
+
+    /** Comb depth in [fLo, fHi]. rmsDb is the RMS of a ±20 Hz smooth of
+        dB(|H|) minus a 1-octave smooth. p90Db is the mean depth of the
+        deepest seventh of those signed residuals (the notches). Bin-to-bin
+        Rayleigh jitter averages out of the ±20 Hz smooth. */
+    void combResidual (const float* x, int n, double fs, double fLo, double fHi,
+                       double& rmsDb, double& p90Db)
+    {
+        constexpr int N = 8192;
+        std::vector<double> re ((size_t) N, 0.0), im ((size_t) N, 0.0), db ((size_t) N / 2, 0.0);
+        const int use = std::min (n, N);
+        for (int i = 0; i < use; ++i)
+            re[(size_t) i] = (double) x[i];
+        fftRadix2 (re, im);
+        const int nBins = N / 2;
+        for (int k = 0; k < nBins; ++k)
+        {
+            const double mag = std::sqrt (re[(size_t) k] * re[(size_t) k]
+                                        + im[(size_t) k] * im[(size_t) k]);
+            db[(size_t) k] = 20.0 * std::log10 (std::max (mag, 1.0e-12));
+        }
+        const double binHz = fs / (double) N;
+        constexpr double kCoarse = 1.41421356237; // ±1/2 oct = 1 oct window
+        const int fineRad = std::max (1, (int) std::lround (20.0 / binHz)); // ±20 Hz
+        auto fineAt = [&] (int k) -> double
+        {
+            const int k0 = std::max (1, k - fineRad);
+            const int k1 = std::min (nBins - 1, k + fineRad);
+            double sum = 0.0;
+            int nSum = 0;
+            for (int j = k0; j <= k1; ++j)
+            {
+                sum += db[(size_t) j];
+                ++nSum;
+            }
+            return sum / (double) std::max (1, nSum);
+        };
+        std::vector<double> res;
+        res.reserve (2048);
+        double acc = 0.0;
+        int cnt = 0;
+        for (int k = 1; k < nBins; ++k)
+        {
+            const double f = (double) k * binHz;
+            if (f < fLo || f > fHi)
+                continue;
+            const double e = fineAt (k) - smoothDb (db, k, nBins, kCoarse, binHz);
+            res.push_back (e);
+            acc += e * e;
+            ++cnt;
+        }
+        rmsDb = cnt > 0 ? std::sqrt (acc / (double) cnt) : 0.0;
+        double notch = 0.0;
+        if (! res.empty())
+        {
+            std::vector<double> dips = res;
+            std::sort (dips.begin(), dips.end());
+            const int nDip = std::max (1, (int) dips.size() / 7);
+            double sumDip = 0.0;
+            for (int i = 0; i < nDip; ++i)
+                sumDip += dips[(size_t) i];
+            notch = -sumDip / (double) nDip;
+        }
+
+        p90Db = notch;
+    }
+
+    /** Peak |autocorrelation| of a 4–14 kHz slice, lags in [lag0, lag1),
+        divided by the lag-0 energy. Sparse image arrivals leave a peak.
+        A per-tap high-band cluster should pull it down. */
+    double hfEchoPeak (const float* x, int n, double fs, double lag0Sec, double lag1Sec)
+    {
+        constexpr int N = 8192;
+        std::vector<double> re ((size_t) N, 0.0), im ((size_t) N, 0.0);
+        const int use = std::min (n, N);
+        for (int i = 0; i < use; ++i)
+            re[(size_t) i] = (double) x[i];
+        fftRadix2 (re, im);
+        const double binHz = fs / (double) N;
+        for (int k = 0; k < N; ++k)
+        {
+            const int kk = k <= N / 2 ? k : N - k;
+            const double f = (double) kk * binHz;
+            if (f < 4000.0 || f > 14000.0)
+            {
+                re[(size_t) k] = 0.0;
+                im[(size_t) k] = 0.0;
+            }
+        }
+        for (int k = 0; k < N; ++k)
+            im[(size_t) k] = -im[(size_t) k];
+        fftRadix2 (re, im);
+        const double scale = 1.0 / (double) N;
+        double e0 = 0.0;
+        for (int i = 0; i < use; ++i)
+        {
+            const double s = re[(size_t) i] * scale;
+            re[(size_t) i] = s;
+            e0 += s * s;
+        }
+        if (e0 < 1.0e-18)
+            return 0.0;
+        const int a0 = std::max (1, (int) std::lround (lag0Sec * fs));
+        const int a1 = std::min (use - 1, (int) std::lround (lag1Sec * fs));
+        double peak = 0.0;
+        for (int lag = a0; lag <= a1; ++lag)
+        {
+            double c = 0.0;
+            const int lim = use - lag;
+            for (int i = 0; i < lim; ++i)
+                c += re[(size_t) i] * re[(size_t) (i + lag)];
+            peak = std::max (peak, std::abs (c));
+        }
+        return peak / e0;
+    }
+
+    /** Peak / RMS of a 4–14 kHz slice. A handful of specular clicks sits well
+        above a short per-tap cluster. */
+    double hfCrest (const float* x, int n, double fs)
+    {
+        constexpr int N = 8192;
+        std::vector<double> re ((size_t) N, 0.0), im ((size_t) N, 0.0);
+        const int use = std::min (n, N);
+        for (int i = 0; i < use; ++i)
+            re[(size_t) i] = (double) x[i];
+        fftRadix2 (re, im);
+        const double binHz = fs / (double) N;
+        for (int k = 0; k < N; ++k)
+        {
+            const int kk = k <= N / 2 ? k : N - k;
+            const double f = (double) kk * binHz;
+            if (f < 4000.0 || f > 14000.0)
+            {
+                re[(size_t) k] = 0.0;
+                im[(size_t) k] = 0.0;
+            }
+        }
+        for (int k = 0; k < N; ++k)
+            im[(size_t) k] = -im[(size_t) k];
+        fftRadix2 (re, im);
+        const double scale = 1.0 / (double) N;
+        double pk = 0.0, e = 0.0;
+        for (int i = 0; i < use; ++i)
+        {
+            const double s = re[(size_t) i] * scale;
+            pk = std::max (pk, std::abs (s));
+            e += s * s;
+        }
+        const double rms = std::sqrt (e / (double) std::max (1, use));
+        return rms > 0.0 ? pk / rms : 0.0;
+    }
+
+    double bandMeanDb (const float* x, int n, double fs, double fLo, double fHi)
+    {
+        constexpr int N = 8192;
+        std::vector<double> re ((size_t) N, 0.0), im ((size_t) N, 0.0);
+        const int use = std::min (n, N);
+        for (int i = 0; i < use; ++i)
+            re[(size_t) i] = (double) x[i];
+        fftRadix2 (re, im);
+        const double binHz = fs / (double) N;
+        double sum = 0.0;
+        int cnt = 0;
+        for (int k = 1; k < N / 2; ++k)
+        {
+            const double f = (double) k * binHz;
+            if (f < fLo || f > fHi)
+                continue;
+            const double mag = std::sqrt (re[(size_t) k] * re[(size_t) k]
+                                        + im[(size_t) k] * im[(size_t) k]);
+            sum += 20.0 * std::log10 (std::max (mag, 1.0e-12));
+            ++cnt;
+        }
+        return cnt > 0 ? sum / (double) cnt : 0.0;
+    }
 }
 
 int main()
@@ -3545,6 +3778,126 @@ int main()
                     "after the D3 fade the FDN holds the energy");
         (void) wetL;
         (void) wetR;
+    }
+
+    // High-frequency reflection comb. Each image used to be one impulse, so
+    // the listening field's 4–14 kHz magnitude is an irregular comb and the
+    // 0–40 ms slice is a few clicks (high crest). The listening field keeps
+    // that impulse below one pole at 2.4 kHz and spreads the high band across
+    // a jittered velvet that is different for every tap. The specular outputs
+    // stay the FDN inject and must match a render that never asks for the
+    // listening field.
+    {
+        fr::IsmConfig ic;
+        ic.lx = 6.0f;
+        ic.ly = 4.0f;
+        ic.lz = 3.0f;
+        ic.src = { 2.0f, 1.5f, 1.6f };
+        ic.lis = { 4.5f, 2.8f, 1.6f };
+        ic.order = 3;
+        ic.beta = 0.98f;
+        ic.randomize = true;
+        ic.scatter = fr::kDefaultScatter;
+        ic.airAbsorption = 0.0012f;
+        ic.rt60 = 3.2f;
+        ic.sampleRate = 48000.0f;
+        ic.includeDirect = false;
+        ic.applyMakeup = true;
+        const auto taps = fr::ImageSourceEngine::buildTaps (ic);
+
+        constexpr int kN = 8192;
+        constexpr double kFs = 48000.0;
+        std::vector<float> in ((size_t) kN, 0.0f);
+        in[0] = 1.0f;
+        std::vector<float> aL ((size_t) kN), aR ((size_t) kN);
+        std::vector<float> sL ((size_t) kN), sR ((size_t) kN);
+        std::vector<float> hL ((size_t) kN), hR ((size_t) kN);
+
+        fr::ImageSourceEngine specOnly;
+        specOnly.prepare (kFs, 1.80f);
+        specOnly.publish (taps);
+        specOnly.process (in.data(), aL.data(), aR.data(), kN);
+
+        fr::ImageSourceEngine both;
+        both.prepare (kFs, 1.80f);
+        both.publish (taps);
+        both.process (in.data(), sL.data(), sR.data(), nullptr, nullptr, nullptr, nullptr,
+                      kN, hL.data(), hR.data());
+
+        float specDelta = 0.0f;
+        float listenDelta = 0.0f;
+        double eSpec = 0.0, eListen = 0.0;
+        for (int i = 0; i < kN; ++i)
+        {
+            specDelta = std::max (specDelta, std::abs (aL[(size_t) i] - sL[(size_t) i]));
+            specDelta = std::max (specDelta, std::abs (aR[(size_t) i] - sR[(size_t) i]));
+            listenDelta = std::max (listenDelta, std::abs (aL[(size_t) i] - hL[(size_t) i]));
+            listenDelta = std::max (listenDelta, std::abs (aR[(size_t) i] - hR[(size_t) i]));
+            eSpec += (double) aL[(size_t) i] * aL[(size_t) i];
+            eListen += (double) hL[(size_t) i] * hL[(size_t) i];
+        }
+
+        double rmsB = 0, p90B = 0, rmsA = 0, p90A = 0;
+        double rmsBL = 0, p90BL = 0, rmsAL = 0, p90AL = 0;
+        double rmsBR = 0, p90BR = 0, rmsAR = 0, p90AR = 0;
+        const int n24 = (int) std::lround (0.024 * kFs);
+        const int n40 = (int) std::lround (0.040 * kFs);
+        double e24bL = 0, e24bR = 0, e24aL = 0, e24aR = 0, e40bL = 0, e40bR = 0, e40aL = 0, e40aR = 0;
+        combResidual (aL.data(), n24, kFs, 4000.0, 14000.0, e24bL, e24bR);
+        combResidual (hL.data(), n24, kFs, 4000.0, 14000.0, e24aL, e24aR);
+        combResidual (aL.data(), n40, kFs, 4000.0, 14000.0, e40bL, e40bR);
+        combResidual (hL.data(), n40, kFs, 4000.0, 14000.0, e40aL, e40aR);
+        std::printf ("  HF comb windows L  0-24 ms RMS %.2f → %.2f (notch %.2f → %.2f)   0-40 ms RMS %.2f → %.2f (notch %.2f → %.2f)\n",
+                     e24bL, e24aL, e24bR, e24aR, e40bL, e40aL, e40bR, e40aR);
+        combResidual (aL.data(), kN, kFs, 4000.0, 14000.0, rmsBL, p90BL);
+        combResidual (aR.data(), kN, kFs, 4000.0, 14000.0, rmsBR, p90BR);
+        combResidual (hL.data(), kN, kFs, 4000.0, 14000.0, rmsAL, p90AL);
+        combResidual (hR.data(), kN, kFs, 4000.0, 14000.0, rmsAR, p90AR);
+        rmsB = 0.5 * (rmsBL + rmsBR);
+        p90B = 0.5 * (p90BL + p90BR);
+        rmsA = 0.5 * (rmsAL + rmsAR);
+        p90A = 0.5 * (p90AL + p90AR);
+        const double lfL = bandMeanDb (hL.data(), kN, kFs, 150.0, 700.0)
+                         - bandMeanDb (aL.data(), kN, kFs, 150.0, 700.0);
+        const double lfR = bandMeanDb (hR.data(), kN, kFs, 150.0, 700.0)
+                         - bandMeanDb (aR.data(), kN, kFs, 150.0, 700.0);
+        const double lf = 0.5 * (lfL + lfR);
+        const double eRatio = eListen / std::max (eSpec, 1.0e-18);
+        const double echoB = hfEchoPeak (aL.data(), n40, kFs, 0.004, 0.028);
+        const double echoA = hfEchoPeak (hL.data(), n40, kFs, 0.004, 0.028);
+        const double echoBf = hfEchoPeak (aL.data(), kN, kFs, 0.005, 0.030);
+        const double echoAf = hfEchoPeak (hL.data(), kN, kFs, 0.005, 0.030);
+        auto bandD = [&] (double f0, double f1) -> double
+        {
+            return 0.5 * (bandMeanDb (hL.data(), kN, kFs, f0, f1) - bandMeanDb (aL.data(), kN, kFs, f0, f1)
+                        + bandMeanDb (hR.data(), kN, kFs, f0, f1) - bandMeanDb (aR.data(), kN, kFs, f0, f1));
+        };
+        const double crestB = hfCrest (aL.data(), n40, kFs);
+        const double crestA = hfCrest (hL.data(), n40, kFs);
+        const double crestBR = hfCrest (aR.data(), n40, kFs);
+        const double crestAR = hfCrest (hR.data(), n40, kFs);
+        std::printf ("  HF crest 4-14 kHz 0-40 ms  L %.2f → %.2f   R %.2f → %.2f\n",
+                     crestB, crestA, crestBR, crestAR);
+        std::printf ("  HF echo |R| peak  0-40 ms lags 4-28 ms  %.3f → %.3f    full lags 5-30 ms  %.3f → %.3f\n",
+                     echoB, echoA, echoBf, echoAf);
+        std::printf ("  band delta dB  0.7-2k %+.2f  2-4k %+.2f  4-8k %+.2f  8-14k %+.2f\n",
+                     bandD (700.0, 2000.0), bandD (2000.0, 4000.0), bandD (4000.0, 8000.0), bandD (8000.0, 14000.0));
+        std::printf ("  HF comb 4-14 kHz ±20 Hz vs 1-oct  before L/R %.2f / %.2f dB RMS (notch %.2f / %.2f)  avg %.2f dB\n",
+                     rmsBL, rmsBR, p90BL, p90BR, rmsB);
+        std::printf ("  HF comb 4-14 kHz ±20 Hz vs 1-oct  after  L/R %.2f / %.2f dB RMS (notch %.2f / %.2f)  avg %.2f dB\n",
+                     rmsAL, rmsAR, p90AL, p90AR, rmsA);
+        std::printf ("  HF comb LF 150-700 Hz mean level delta %+.2f dB   L energy ratio %.3f   specular delta %.3e  listen delta %.3e\n",
+                     lf, eRatio, specDelta, listenDelta);
+        const double crestDropL = crestB > 0.0 ? crestA / crestB : 1.0;
+        const double crestDropR = crestBR > 0.0 ? crestAR / crestBR : 1.0;
+        expectTrue (specDelta == 0.0f, "listening HF scatter does not change the specular inject");
+        expectTrue (std::abs (lf) < 1.0, "HF scatter leaves the 150-700 Hz reflection level within 1 dB");
+        expectTrue (eRatio > 0.90 && eRatio < 1.35, "HF scatter keeps early L energy near the specular field");
+        expectTrue (crestDropL < 0.80 && crestDropR < 0.80,
+                    "each ear's 4-14 kHz crest in 0-40 ms falls by at least 20%");
+        expectTrue (rmsA + 0.45 < rmsB, "average 4-14 kHz comb residual falls by more than 0.45 dB");
+        expectTrue (p90A + 0.40 < p90B, "average 4-14 kHz notch depth falls by more than 0.40 dB");
+        expectTrue (e40aL + 0.50 < e40bL, "0-40 ms left-ear comb residual falls by more than 0.50 dB");
     }
 
     if (gFails != 0)

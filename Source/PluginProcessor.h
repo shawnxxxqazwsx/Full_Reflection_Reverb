@@ -121,6 +121,10 @@ private:
     std::array<float, 4096> inScratch_ {};
     std::array<float, 4096> earlyL_ {};
     std::array<float, 4096> earlyR_ {};
+    // Coherent image for the 0.16 FDN inject. earlyL_/earlyR_ are the
+    // HF-scattered listening field.
+    std::array<float, 4096> specL_ {};
+    std::array<float, 4096> specR_ {};
     std::array<float, 4096> lateL_ {};
     std::array<float, 4096> lateR_ {};
     std::array<float, 4096> erMono_ {}; // pre-pan specular ER for speaker-bed FDN inject
@@ -129,6 +133,8 @@ private:
     std::array<float, 4096> lastL_ {};
     std::array<float, 4096> lastR_ {};
     std::array<std::array<float, 4096>, fr::kMaxSpeakers> earlyN_ {};
+    // Coherent immersive field for the tank inject. earlyN_ is the listening field.
+    std::array<std::array<float, 4096>, fr::kMaxSpeakers> specN_ {};
     std::array<std::array<float, 4096>, fr::kMaxSpeakers> lateN_ {};
     std::array<std::array<float, 4096>, fr::kMaxHoaChannels> hoaIn_ {};
     std::array<int, fr::kMaxSpeakers> hostMap_ {};

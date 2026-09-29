@@ -4,6 +4,7 @@
 #include "ScatterSmear.h"
 
 #include <cmath>
+#include <cstdint>
 #include <memory>
 
 namespace fr {
@@ -136,6 +137,31 @@ void fillCeilingMeta (IsmBuildResult& out, const IsmTap* taps, int n) noexcept
     out.earlyOverheadRatio = eTot > 1.0e-18 ? (float) (eOver / eTot) : 0.0f;
     out.seeOmegaEff = e15 > 1.0e-18 ? (float) (e15o / e15) : 0.0f;
     (void) eLat;
+}
+
+/** HF energy taken off the specular sample and shared by a jittered velvet.
+    a0² + N·as² = 1. One real pole keeps the grain short; a second pole or a
+    Butterworth pair lengthens it and puts ripple back into the high band.
+    The grid is jittered inside each Td so the velvet itself is not a second comb. */
+constexpr float kHfA0 = 0.22f;
+constexpr int kHfN = 32;
+constexpr float kHfAs = 0.17245f; // sqrt((1 - kHfA0²) / kHfN)
+static_assert (kHfN == 32, "HF velvet length is the value baked into kHfAs");
+static_assert (kHfA0 * kHfA0 + (float) kHfN * kHfAs * kHfAs > 0.995f
+               && kHfA0 * kHfA0 + (float) kHfN * kHfAs * kHfAs < 1.005f,
+               "HF cluster keeps high-band power");
+constexpr float kHfSplitHz = 2400.0f;
+constexpr float kHfGapSec = 0.00040f;
+
+float hfAirKeep (float pole, const AirShelfCoeffs& shelf, float fs) noexcept
+{
+    return airOnePoleMag (pole, 8000.0f, fs) * airShelfMag (shelf, 8000.0f, fs);
+}
+
+void flushDenorm (float& s) noexcept
+{
+    if (std::abs (s) < 1.0e-20f)
+        s = 0.0f;
 }
 
 } // namespace
@@ -573,8 +599,19 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
 void ImageSourceEngine::prepare (double sampleRate, float maxDelaySeconds)
 {
     sampleRate_ = (float) sampleRate;
+    hfG_ = 1.0f - std::exp (-kTwoPi * kHfSplitHz / std::max (1.0f, sampleRate_));
+    const int patN = IsmBuildResult::kMaxTaps * kHfN;
+    hfOffL_.assign ((size_t) patN, 0);
+    hfOffR_.assign ((size_t) patN, 0);
+    hfOffFadeL_.assign ((size_t) patN, 0);
+    hfOffFadeR_.assign ((size_t) patN, 0);
+    hfSgnL_.assign ((size_t) patN, 1);
+    hfSgnR_.assign ((size_t) patN, 1);
+    hfSgnFadeL_.assign ((size_t) patN, 1);
+    hfSgnFadeR_.assign ((size_t) patN, 1);
     const int need = nextPowerOfTwo ((int) std::ceil (std::max (0.25f, maxDelaySeconds) * sampleRate_) + 8);
     delay_.assign ((size_t) need, 0.0f);
+    hfDelay_.assign ((size_t) need, 0.0f);
     delayMask_ = need - 1;
     writePos_ = 0;
     banks_.assign (kBanks, {});
@@ -604,6 +641,7 @@ void ImageSourceEngine::prepare (double sampleRate, float maxDelaySeconds)
     airShelfFadeL2_.fill (0.0f);
     airShelfFadeR1_.fill (0.0f);
     airShelfFadeR2_.fill (0.0f);
+    clearHfScatter();
     spare_ = 2;
     writeSlot_ = 1;
     fadeFrom_ = -1;
@@ -628,6 +666,7 @@ void ImageSourceEngine::reset() noexcept
     airShelfFadeL2_.fill (0.0f);
     airShelfFadeR1_.fill (0.0f);
     airShelfFadeR2_.fill (0.0f);
+    clearHfScatter();
     fadeFrom_ = -1;
     queued_ = -1;
     fadePos_ = 0;
@@ -746,6 +785,7 @@ void ImageSourceEngine::beginFadeAudio (int newIndex) noexcept
     airShelfFadeL2_ = airShelfL2_;
     airShelfFadeR1_ = airShelfR1_;
     airShelfFadeR2_ = airShelfR2_;
+    moveHfScatterToFade();
     airStateL_.fill (0.0f);
     airStateR_.fill (0.0f);
     airShelfL1_.fill (0.0f);
@@ -894,6 +934,97 @@ void ImageSourceEngine::publish (const IsmBuildResult& built) noexcept
         writeSlot_ = -1;
 }
 
+void ImageSourceEngine::clearHfScatter() noexcept
+{
+    hfIn_ = {};
+    std::fill (hfDelay_.begin(), hfDelay_.end(), 0.0f);
+    hfL_.fill ({});
+    hfR_.fill ({});
+    hfFadeL_.fill ({});
+    hfFadeR_.fill ({});
+}
+
+void ImageSourceEngine::moveHfScatterToFade() noexcept
+{
+    hfFadeL_ = hfL_;
+    hfFadeR_ = hfR_;
+    hfL_.fill ({});
+    hfR_.fill ({});
+}
+
+float ImageSourceEngine::splitLow (HfSplit2& st, float x) const noexcept
+{
+    // One real pole. A second pole lengthens the grain and puts the ripple
+    // back into the 4–14 kHz residual.
+    st.z1 += hfG_ * (x - st.z1);
+    flushDenorm (st.z1);
+    return st.z1;
+}
+
+void ImageSourceEngine::buildHfPattern (const IsmBuildResult& b, int ear, int maxD,
+                                        int16_t* off, int8_t* sgn) const noexcept
+{
+    if (off == nullptr || sgn == nullptr)
+        return;
+    const int td = std::max (4, (int) std::lround (kHfGapSec * (double) sampleRate_));
+    const int n = std::min (b.count, IsmBuildResult::kMaxTaps);
+    for (int t = 0; t < n; ++t)
+    {
+        const auto& tap = b.taps[(size_t) t];
+        const int delayInt = ear == 0 ? tap.delayIntL : tap.delayIntR;
+        const int delayBase = clampi (delayInt, 1, std::max (1, maxD - 2));
+        const int maxExtra = std::max (8, maxD - delayBase - 4);
+        const int lim = std::min (32767, std::max (td * 2, maxExtra));
+        uint32_t s = (uint32_t) std::max (0, delayInt) * 2246822519u
+                   ^ (uint32_t) (tap.order + 1) * 3266489917u
+                   ^ (ear == 0 ? 0xA341B0u : 0x51F1E7u);
+        int16_t* oRow = off + t * kHfN;
+        int8_t* sRow = sgn + t * kHfN;
+        for (int i = 0; i < kHfN; ++i)
+        {
+            s = s * 1664525u + 1013904223u;
+            const int jitter = (int) (s % (uint32_t) td);
+            int o = (i + 1) * td + jitter - td / 2;
+            if (o < td / 2)
+                o = td / 2;
+            if (o > lim)
+                o = lim;
+            oRow[i] = (int16_t) o;
+            s = s * 1664525u + 1013904223u;
+            sRow[i] = (s & 1u) ? (int8_t) 1 : (int8_t) -1;
+        }
+    }
+}
+
+float ImageSourceEngine::scatterReflectionHf (float xSpec, float keep, HfSplit2& st,
+                                              const int16_t* off, const int8_t* sgn,
+                                              const float* hfBuf, int mask, int writePos,
+                                              int delayBase, int maxDelay) const noexcept
+{
+    // Complementary split: lp + hp = xSpec, so the lows of this image stay
+    // on the specular sample. Two one-poles, so the coherent residue is
+    // already small at 4 kHz and the high band is a short decay. hfBuf is
+    // that same high band of the input. Each tap's offsets differ, which
+    // stops the sum factoring into one comb.
+    const float lp0 = splitLow (st, xSpec);
+    const float hp0 = xSpec - lp0;
+    float y = lp0 + kHfA0 * hp0;
+    if (hfBuf == nullptr || off == nullptr || sgn == nullptr)
+        return y;
+    const int room = std::max (1, maxDelay - 2);
+    for (int k = 0; k < kHfN; ++k)
+    {
+        int d = delayBase + (int) off[k];
+        if (d < 1)
+            d = 1;
+        if (d > room)
+            d = room;
+        const int idx = (writePos - d) & mask;
+        y += (float) sgn[k] * kHfAs * keep * hfBuf[idx];
+    }
+    return y;
+}
+
 void ImageSourceEngine::process (const float* in, float* outL, float* outR, int numSamples) noexcept
 {
     process (in, outL, outR, nullptr, nullptr, nullptr, nullptr, numSamples);
@@ -901,7 +1032,7 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR, int 
 
 void ImageSourceEngine::process (const float* in, float* outL, float* outR,
                                  float* diffL, float* diffR, float* lateL, float* lateR,
-                                 int numSamples) noexcept
+                                 int numSamples, float* listenL, float* listenR) noexcept
 {
     if (delay_.empty() || in == nullptr || outL == nullptr || outR == nullptr)
         return;
@@ -921,17 +1052,49 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
     const int mask = delayMask_;
     int w = writePos_;
     const float maxDelay = (float) mask - 4.0f;
+    const bool wantListen = listenL != nullptr || listenR != nullptr;
+    const int maxD = (int) maxDelay;
 
+    auto fillKeep = [&] (const IsmBuildResult& b, float* kL, float* kR)
+    {
+        for (int t = 0; t < b.count; ++t)
+        {
+            kL[t] = hfAirKeep (b.taps[(size_t) t].airPoleL, b.taps[(size_t) t].airShelfL, sampleRate_);
+            kR[t] = hfAirKeep (b.taps[(size_t) t].airPoleR, b.taps[(size_t) t].airShelfR, sampleRate_);
+        }
+    };
+    std::array<float, IsmBuildResult::kMaxTaps> keepL {};
+    std::array<float, IsmBuildResult::kMaxTaps> keepR {};
+    std::array<float, IsmBuildResult::kMaxTaps> keepFadeL {};
+    std::array<float, IsmBuildResult::kMaxTaps> keepFadeR {};
+    if (wantListen)
+    {
+        fillKeep (bank, keepL.data(), keepR.data());
+        buildHfPattern (bank, 0, maxD, hfOffL_.data(), hfSgnL_.data());
+        buildHfPattern (bank, 1, maxD, hfOffR_.data(), hfSgnR_.data());
+        if (fading)
+        {
+            fillKeep (banks_[(size_t) fromIdx], keepFadeL.data(), keepFadeR.data());
+            buildHfPattern (banks_[(size_t) fromIdx], 0, maxD, hfOffFadeL_.data(), hfSgnFadeL_.data());
+            buildHfPattern (banks_[(size_t) fromIdx], 1, maxD, hfOffFadeR_.data(), hfSgnFadeR_.data());
+        }
+    }
+
+    const float* hfBuf = hfDelay_.empty() ? nullptr : hfDelay_.data();
     auto accum = [&] (const IsmBuildResult& b, float* airL, float* airR,
                       float* shL1, float* shL2, float* shR1, float* shR2,
+                      HfSplit2* stL, HfSplit2* stR,
+                      const float* kL, const float* kR,
+                      const int16_t* offL, const int8_t* sgnL,
+                      const int16_t* offR, const int8_t* sgnR,
                       float& accL, float& accR, float& accDL, float& accDR,
-                      float& accLL, float& accLR)
+                      float& accLL, float& accLR, float& lisL, float& lisR)
     {
         for (int t = 0; t < b.count; ++t)
         {
             const auto& tap = b.taps[(size_t) t];
-            const int dL = clampi (tap.delayIntL, 1, (int) maxDelay - 2);
-            const int dR = clampi (tap.delayIntR, 1, (int) maxDelay - 2);
+            const int dL = clampi (tap.delayIntL, 1, maxD - 2);
+            const int dR = clampi (tap.delayIntR, 1, maxD - 2);
             float xL = applyLagrange3 (buf, mask, w, dL, tap.hL);
             float xR = applyLagrange3 (buf, mask, w, dR, tap.hR);
             xL = applyAirSample (xL, tap.airPoleL, tap.airShelfL, airL[t], shL1[t], shL2[t]);
@@ -948,38 +1111,63 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
                 accLL += xL * tap.lateGainL;
                 accLR += xR * tap.lateGainR;
             }
+            if (wantListen)
+            {
+                const float yL = scatterReflectionHf (xL, kL[t], stL[t],
+                                                      offL + t * kHfN, sgnL + t * kHfN,
+                                                      hfBuf, mask, w, dL, maxD);
+                const float yR = scatterReflectionHf (xR, kR[t], stR[t],
+                                                      offR + t * kHfN, sgnR + t * kHfN,
+                                                      hfBuf, mask, w, dR, maxD);
+                lisL += yL * tap.gainL;
+                lisR += yR * tap.gainR;
+            }
         }
     };
 
     for (int n = 0; n < numSamples; ++n)
     {
         buf[w] = in[n];
+        if (wantListen && hfBuf != nullptr)
+            hfDelay_[(size_t) w] = in[n] - splitLow (hfIn_, in[n]);
         float accL = 0.0f, accR = 0.0f, accDL = 0.0f, accDR = 0.0f, accLL = 0.0f, accLR = 0.0f;
+        float lisL = 0.0f, lisR = 0.0f;
         accum (bank, airStateL_.data(), airStateR_.data(),
                airShelfL1_.data(), airShelfL2_.data(), airShelfR1_.data(), airShelfR2_.data(),
-               accL, accR, accDL, accDR, accLL, accLR);
-        float gTo = 1.0f, gFrom = 0.0f;
+               hfL_.data(), hfR_.data(), keepL.data(), keepR.data(),
+               hfOffL_.data(), hfSgnL_.data(), hfOffR_.data(), hfSgnR_.data(),
+               accL, accR, accDL, accDR, accLL, accLR, lisL, lisR);
         if (fading)
         {
             float bL = 0.0f, bR = 0.0f, bDL = 0.0f, bDR = 0.0f, bLL = 0.0f, bLR = 0.0f;
-            accum (banks_[fromIdx], airFadeL_.data(), airFadeR_.data(),
+            float blL = 0.0f, blR = 0.0f;
+            accum (banks_[(size_t) fromIdx], airFadeL_.data(), airFadeR_.data(),
                    airShelfFadeL1_.data(), airShelfFadeL2_.data(),
                    airShelfFadeR1_.data(), airShelfFadeR2_.data(),
-                   bL, bR, bDL, bDR, bLL, bLR);
+                   hfFadeL_.data(), hfFadeR_.data(),
+                   keepFadeL.data(), keepFadeR.data(),
+                   hfOffFadeL_.data(), hfSgnFadeL_.data(), hfOffFadeR_.data(), hfSgnFadeR_.data(),
+                   bL, bR, bDL, bDR, bLL, bLR, blL, blR);
             const float t = (float) fadePos_ / (float) std::max (1, fadeLen_);
-            gFrom = std::cos (t * 1.5707963f);
-            gTo = std::sin (t * 1.5707963f);
+            const float gFrom = std::cos (t * 1.5707963f);
+            const float gTo = std::sin (t * 1.5707963f);
             accL = gFrom * bL + gTo * accL;
             accR = gFrom * bR + gTo * accR;
             accDL = gFrom * bDL + gTo * accDL;
             accDR = gFrom * bDR + gTo * accDR;
             accLL = gFrom * bLL + gTo * accLL;
             accLR = gFrom * bLR + gTo * accLR;
+            lisL = gFrom * blL + gTo * lisL;
+            lisR = gFrom * blR + gTo * lisR;
             if (fadePos_ < fadeLen_)
                 ++fadePos_;
         }
         outL[n] = accL;
         outR[n] = accR;
+        if (listenL != nullptr)
+            listenL[n] = lisL;
+        if (listenR != nullptr)
+            listenR[n] = lisR;
         if (diffL != nullptr)
             diffL[n] = accDL;
         if (diffR != nullptr)
@@ -1003,7 +1191,7 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
 
 void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int nCh,
                                          float* diffMono, float* lateMono, int numSamples,
-                                         float* erMono) noexcept
+                                         float* erMono, float* const* specOut) noexcept
 {
     if (delay_.empty() || in == nullptr || out == nullptr || nCh <= 0)
         return;
@@ -1024,22 +1212,54 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
     int w = writePos_;
     const float maxDelay = (float) mask - 4.0f;
     const int chUse = nCh < kMaxSpeakers ? nCh : kMaxSpeakers;
+    const int maxD = (int) maxDelay;
+    const bool cluster = specOut != nullptr;
 
+    auto fillKeep = [&] (const IsmBuildResult& b, float* kL)
+    {
+        for (int t = 0; t < b.count; ++t)
+            kL[t] = hfAirKeep (b.taps[(size_t) t].airPoleL, b.taps[(size_t) t].airShelfL, sampleRate_);
+    };
+    std::array<float, IsmBuildResult::kMaxTaps> keepL {};
+    std::array<float, IsmBuildResult::kMaxTaps> keepFadeL {};
+    if (cluster)
+    {
+        fillKeep (bank, keepL.data());
+        buildHfPattern (bank, 0, maxD, hfOffL_.data(), hfSgnL_.data());
+        if (fading)
+        {
+            fillKeep (banks_[(size_t) fromIdx], keepFadeL.data());
+            buildHfPattern (banks_[(size_t) fromIdx], 0, maxD, hfOffFadeL_.data(), hfSgnFadeL_.data());
+        }
+    }
+
+    const float* hfBuf = hfDelay_.empty() ? nullptr : hfDelay_.data();
     auto accum = [&] (const IsmBuildResult& b, float* airL, float* airR,
                       float* shL1, float* shL2, float* shR1, float* shR2,
-                      float* acc, float& accD, float& accLate, float& accEr)
+                      HfSplit2* stL, const float* kL,
+                      const int16_t* offL, const int8_t* sgnL,
+                      float* acc, float* specAcc, float& accD, float& accLate, float& accEr)
     {
         for (int t = 0; t < b.count; ++t)
         {
             const auto& tap = b.taps[(size_t) t];
-            const int d = clampi (tap.delayIntL, 1, (int) maxDelay - 2);
+            const int d = clampi (tap.delayIntL, 1, maxD - 2);
             float x = applyLagrange3 (buf, mask, w, d, tap.hL);
             x = applyAirSample (x, tap.airPoleL, tap.airShelfL, airL[t], shL1[t], shL2[t]);
+            const float y = cluster
+                ? scatterReflectionHf (x, kL[t], stL[t],
+                                       offL + t * kHfN, sgnL + t * kHfN,
+                                       hfBuf, mask, w, d, maxD)
+                : x;
             for (int k = 0; k < kMaxHoaChannels; ++k)
             {
                 const int c = (int) tap.spkIndex[k];
                 if (c >= 0 && c < chUse && tap.spkGain[k] != 0.0f)
-                    acc[c] += x * tap.spkGain[k];
+                {
+                    acc[c] += y * tap.spkGain[k];
+                    if (specAcc != nullptr)
+                        specAcc[c] += x * tap.spkGain[k];
+                }
             }
             if (diffMono != nullptr)
                 accD += x * 0.5f * (tap.diffGainL + tap.diffGainR);
@@ -1047,7 +1267,7 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
                 accLate += x * 0.5f * (tap.lateGainL + tap.lateGainR);
             if (erMono != nullptr)
             {
-                const int dR = clampi (tap.delayIntR, 1, (int) maxDelay - 2);
+                const int dR = clampi (tap.delayIntR, 1, maxD - 2);
                 float xR = applyLagrange3 (buf, mask, w, dR, tap.hR);
                 xR = applyAirSample (xR, tap.airPoleR, tap.airShelfR, airR[t], shR1[t], shR2[t]);
                 accEr += 0.5f * (x * tap.gainL + xR * tap.gainR);
@@ -1058,24 +1278,33 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
     for (int n = 0; n < numSamples; ++n)
     {
         buf[w] = in[n];
+        if (cluster && hfBuf != nullptr)
+            hfDelay_[(size_t) w] = in[n] - splitLow (hfIn_, in[n]);
         float acc[kMaxSpeakers] {};
+        float specAcc[kMaxSpeakers] {};
         float accD = 0.0f, accLate = 0.0f, accEr = 0.0f;
         accum (bank, airStateL_.data(), airStateR_.data(),
                airShelfL1_.data(), airShelfL2_.data(), airShelfR1_.data(), airShelfR2_.data(),
-               acc, accD, accLate, accEr);
+               hfL_.data(), keepL.data(), hfOffL_.data(), hfSgnL_.data(),
+               acc, cluster ? specAcc : nullptr, accD, accLate, accEr);
         if (fading)
         {
             float bAcc[kMaxSpeakers] {};
+            float bSpec[kMaxSpeakers] {};
             float bD = 0.0f, bLate = 0.0f, bEr = 0.0f;
-            accum (banks_[fromIdx], airFadeL_.data(), airFadeR_.data(),
+            accum (banks_[(size_t) fromIdx], airFadeL_.data(), airFadeR_.data(),
                    airShelfFadeL1_.data(), airShelfFadeL2_.data(),
                    airShelfFadeR1_.data(), airShelfFadeR2_.data(),
-                   bAcc, bD, bLate, bEr);
+                   hfFadeL_.data(), keepFadeL.data(), hfOffFadeL_.data(), hfSgnFadeL_.data(),
+                   bAcc, cluster ? bSpec : nullptr, bD, bLate, bEr);
             const float t = (float) fadePos_ / (float) std::max (1, fadeLen_);
             const float gFrom = std::cos (t * 1.5707963f);
             const float gTo = std::sin (t * 1.5707963f);
             for (int c = 0; c < chUse; ++c)
+            {
                 acc[c] = gFrom * bAcc[c] + gTo * acc[c];
+                specAcc[c] = gFrom * bSpec[c] + gTo * specAcc[c];
+            }
             accD = gFrom * bD + gTo * accD;
             accLate = gFrom * bLate + gTo * accLate;
             accEr = gFrom * bEr + gTo * accEr;
@@ -1083,8 +1312,12 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
                 ++fadePos_;
         }
         for (int c = 0; c < chUse; ++c)
+        {
             if (out[c] != nullptr)
                 out[c][n] = acc[c];
+            if (specOut != nullptr && specOut[c] != nullptr)
+                specOut[c][n] = specAcc[c];
+        }
         if (diffMono != nullptr)
             diffMono[n] = accD;
         if (lateMono != nullptr)

@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased: HF reflection scatter
+
+No version bump. No new parameter. Parameter IDs and ranges are unchanged. No limiter. No soft clip. UI, manufacturer, bundle id, and the plugin version are unchanged. `wetSettingGain` and the five K-weight trims were not refit. The loudness window stays **−4.50…+2.15 LU**. HOA W-only stays **−3…+0.25 LU**. The FDN low-shelf, ISO air absorption, the FDN velvet, modulation, and the 8 Hz loop high-pass are unchanged. `kEarlyFdnInject` is still **0.16**, and that feed is still the coherent image. This branch stacks on DSP batch 5 (`2e0bd6d`).
+
+- **Listening reflections.** Each image used to be one fractional delay. The sum of those delays is the high-frequency comb: sparse clicks, and notches between arrivals a few milliseconds apart. `scatterCoeff` is steeper at high frequencies, but the running path only moves a broadband mean onto the diffuse bus. `ErWetBlur` is an allpass on the already-summed early field, so it cannot fill a magnitude notch. The low-shelf, the air filter, the FDN velvet, modulation, and the 8 Hz loop high-pass were measured against that comb and left in place.
+
+  The listening outputs only (`earlyL`/`earlyR`, and the scattered speaker or HOA field) now split each image with one real pole at 2.4 kHz. The low band stays on the specular sample. Of the high band, amplitude **0.22** stays on that sample and the rest goes to **32** jittered velvet reads of one shared high-passed input. Spacing is 0.40 ms (about 12.8 ms across the cluster). Signs are ±. Amplitudes satisfy \(a_0^2 + N a_s^2 = 1\) with \(a_s = 0.17245\). The offset pattern is seeded by the tap delay, the image order, and the ear, so one FIR does not factor out of the sum. A regular grid was rejected: every offset on the same gap is a second comb. Satellite reads are integer and scaled by the air-filter magnitude at 8 kHz, so the shelf is not undone. The primary path still runs the per-tap air filter. The specular inject (`specL`/`specR`, the bed mono sum, HOA `specN`) is the unscattered image. A render that does not ask for the listening field is bit-identical.
+
+- **How the comb was measured.** `IsmSanityCheck`, factory room 6×4×3 m, order 3, scatter 0.30, air 0.0012, RT60 3.2 s, makeup on, direct sound off, 48 kHz, one-sample impulse, 8192-point FFT. The residual is a ±20 Hz smooth of dB(|H|) minus a 1-octave smooth, over 4–14 kHz. RMS is that residual. Notch depth is the mean of the deepest seventh of the signed residual. Crest is peak/RMS of the 4–14 kHz slice of the first 40 ms.
+
+  | | Before | After |
+  | --- | ---: | ---: |
+  | Full IR RMS, L / R (avg) | 4.89 / 4.65 (**4.77 dB**) | 4.19 / 4.08 (**4.13 dB**) |
+  | Notch depth, L / R | 8.27 / 7.18 | **7.40 / 6.75** |
+  | 0–40 ms L, RMS / notch | 5.06 / 8.69 | **4.23 / 7.41** |
+  | Crest 0–40 ms, L / R | 6.56 / 6.57 | **4.56 / 4.11** |
+  | 150–700 Hz mean level | | **−0.09 dB** |
+  | Early L energy ratio | | **1.160** |
+  | Specular inject, max abs delta | | **0** |
+
+  The 0–24 ms left-ear RMS is 5.29 → 5.44 because that window cuts the velvet. The locked checks are the full-IR residual (more than 0.45 dB), the notch depth (more than 0.40 dB), the 0–40 ms residual (more than 0.50 dB), the crest (at least 20% on each ear), the 150–700 Hz window (1 dB), and a zero specular delta.
+
+- **Loudness, not retuned.** Gated BS.1770 versus encoded dry, pink −18 dBFS RMS, 48 kHz, steady 3–6 s. Before is DSP batch 5. The compensation formula was not changed.
+
+  | Layout | Before | After |
+  | --- | ---: | ---: |
+  | Stereo | −1.24 (38% −0.31) | **−1.29** (38% −0.32) |
+  | 9.1.6 | −0.98 | **−1.05** (38% −0.25) |
+  | ITU | −0.87 | **−0.93** (38% −0.23) |
+  | Auro | −1.52 | **−1.59** (38% −0.37) |
+  | FOA | −0.73 (W −0.35) | **−0.87** (W **−0.43**) |
+  | HOA2 | −0.72 (W −0.04) | **−0.89** (W **−0.12**) |
+  | HOA3 | −0.69 (W +0.11) | **−0.90** (W **+0.03**) |
+
+  Spreads: stereo **−2.86…−0.74**, 9.1.6 **−1.31…−0.39**, HOA3 **−1.87…−0.64**, ITU **−1.20…−0.35**, Auro **−1.78…−1.00**, FOA **−1.82…−0.72**, HOA2 **−1.89…−0.68**. Stereo level-linearity stays **−1.29 LU**. Transient **−0.65 LU**. Air knob 0 / 0.02 on the default room is **−1.19 / −1.55 LU**; the cathedral early corner is **−0.17 / −2.95**. 44.1 kHz **−1.22 LU**, T30 **3.117 s**; 96 kHz **−1.20 LU**, T30 **3.174 s**. Processor mid T30 stays **3.117 s**, 6–10 kHz **2.074 s**, broadband reference **2.494 s**. Unmodulated L/R correlation stays **0.570**, modulated **0.512**. The sub-40 Hz ratio stays **0.720**.
+
+- **Peaks, no limiter.** The 1 dB locks were not rewritten. Full-early combined corner (2×2×2 m, RT60 8 s, Early/Late 0, Output +12, −8 dBFS RMS): stereo +18.76 → **+18.60**, 9.1.6 +14.86 → **+14.66**, ITU +16.51 → **+16.11**, Auro +14.11 → **+13.83**, FOA +20.49 → **+20.57**, HOA2 +20.97 → **+21.05**, HOA3 +21.14 → **+21.22 dBFS**. Default Early/Late 0.70, same room, HOA3: Output 0 +9.02 → **+8.79**, Output +12 +21.02 → **+20.79**.
+
+  Old sessions keep their parameter values. The listening early timbre is the part that changes: high frequencies of each image are a short cluster instead of one click. Knobs, IDs, and the inject coefficient are the same.
+
 ## Unreleased: DSP batch 5
 
 No version bump. Parameter IDs and ranges are unchanged. No new parameter. No third-octave GEQ. No limiter. UI, manufacturer, and bundle id are unchanged. Modulation, velvet noise, air absorption, `wetSettingGain`, and the early-to-late handoff gain are unchanged. This branch stacks on DSP batch 4 (`78be57a`).
