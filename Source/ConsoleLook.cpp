@@ -54,6 +54,72 @@ namespace
 
         return cache.emplace (key, std::move (img)).first->second;
     }
+
+    // Baby Audio fine-grain texture for the near-black knob disc:
+    // A very fine, sparse, low-contrast speckle simulating matte injection-molded plastic.
+    // Cached per face radius to avoid re-generating on every repaint.
+    const juce::Image& knobDiscTexture (float faceRadius)
+    {
+        const int key = juce::roundToInt (faceRadius * 4.0f);
+        static std::map<int, juce::Image> cache;
+        if (const auto found = cache.find (key); found != cache.end())
+            return found->second;
+
+        const float face = (float) key / 4.0f;
+        const int dim = juce::jmax (1, (int) std::ceil (face * 2.0f));
+        juce::Image img (juce::Image::ARGB, dim, dim, true);
+
+        const float cx = (float) dim * 0.5f;
+        const float cy = (float) dim * 0.5f;
+        const float rLimitSq = (face - 0.5f) * (face - 0.5f);
+
+        // Deterministic PRNG using PCG-like integer hash
+        auto hash2d = [] (uint32_t x, uint32_t y) -> uint32_t
+        {
+            uint32_t h = x * 374761393u + y * 668265263u + 0x9E3779B9u;
+            h = (h ^ (h >> 13)) * 1274126177u;
+            return h ^ (h >> 16);
+        };
+
+        juce::Image::BitmapData bdata (img, juce::Image::BitmapData::readWrite);
+        for (int y = 0; y < dim; ++y)
+        {
+            const float dy = (float) y + 0.5f - cy;
+            for (int x = 0; x < dim; ++x)
+            {
+                const float dx = (float) x + 0.5f - cx;
+                if (dx * dx + dy * dy >= rLimitSq)
+                    continue;
+
+                uint32_t h = hash2d ((uint32_t) x, (uint32_t) y);
+                // Sparse speckle: ~14% probability of a speckle
+                const uint32_t prob = h % 1000;
+                if (prob < 140)
+                {
+                    // Extremely subtle, low-contrast matte speckle:
+                    // mostly slight lift/light speckles (alpha 0.04 ~ 0.09, warm light grey)
+                    // or subtle dark speckles (alpha 0.04 ~ 0.08, black)
+                    if (prob < 105)
+                    {
+                        // Light speckle: very fine, low-contrast
+                        const float alpha = 0.040f + 0.050f * ((float) (h >> 16 & 0xFF) / 255.0f);
+                        const uint8_t a = (uint8_t) juce::roundToInt (alpha * 255.0f);
+                        const uint8_t lum = (uint8_t) (190 + (h >> 24 & 0x3F)); // 190..253
+                        bdata.setPixelColour (x, y, juce::Colour (lum, lum, lum, a));
+                    }
+                    else
+                    {
+                        // Dark micro-speckle
+                        const float alpha = 0.040f + 0.040f * ((float) (h >> 16 & 0xFF) / 255.0f);
+                        const uint8_t a = (uint8_t) juce::roundToInt (alpha * 255.0f);
+                        bdata.setPixelColour (x, y, juce::Colour ((uint8_t) 0, (uint8_t) 0, (uint8_t) 0, a));
+                    }
+                }
+            }
+        }
+
+        return cache.emplace (key, std::move (img)).first->second;
+    }
 }
 
 ConsoleLook::ConsoleLook()
@@ -140,6 +206,19 @@ void ConsoleLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int 
     const float dotR = juce::jmin (3.2f, juce::jmax (1.8f, 0.065f * R));
     const float arcR = R * 0.64f;
     paintRaisedBevel (g, c, R);
+
+    // Baby Audio fine-grain texture applied ONLY inside the near-black knob disc,
+    // UNDER the colored arc, tick, and pointer so those stay crisp.
+    {
+        const float rimThickness = (R >= 120.0f) ? 12.0f : juce::jlimit (3.4f, 13.0f, R * 0.145f);
+        const float face = juce::jmax (1.0f, R - rimThickness);
+        const auto& tex = knobDiscTexture (face);
+        g.drawImage (tex,
+                     c.x - (float) tex.getWidth() * 0.5f,
+                     c.y - (float) tex.getHeight() * 0.5f,
+                     (float) tex.getWidth(), (float) tex.getHeight(),
+                     0, 0, tex.getWidth(), tex.getHeight());
+    }
 
     auto angleOf = [&] (float v)
     {
