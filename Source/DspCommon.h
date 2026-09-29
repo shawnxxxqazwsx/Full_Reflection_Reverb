@@ -189,6 +189,7 @@ enum class WetTrimBus : int
 {
     stereo = 0,
     bed,
+    auro,
     foa,
     hoa2,
     hoa3
@@ -215,6 +216,7 @@ inline float wetLoudnessTrim (WetTrimBus bus) noexcept
     switch (bus)
     {
         case WetTrimBus::bed:  return kWetTrimBed;
+        case WetTrimBus::auro: return kWetTrimBed;
         case WetTrimBus::foa:  return kWetTrimFoa;
         case WetTrimBus::hoa2: return kWetTrimHoa2;
         case WetTrimBus::hoa3: return kWetTrimHoa3;
@@ -230,12 +232,15 @@ inline constexpr float kBoothRoomMean   = (2.4f + 2.0f + 2.3f) / 3.0f;
 inline constexpr float kHallRoomMean    = (20.0f + 14.0f + 12.0f) / 3.0f;
 
 /** Early-bus power / late-bus power at the shipped defaults (mix extremes,
-    gated BS.1770, pink −18 dBFS RMS). Beds share the 9.1.6 ratio. */
+    gated BS.1770, pink −18 dBFS RMS, setting gain divided out). ITU shares
+    the 9.1.6 ratio. Auro does not: the same measurement is 2.310, and
+    9.1.6 on that run was 2.005 against the stored 2.004. */
 inline float wetEarlyLatePowerRatio (WetTrimBus bus) noexcept
 {
     switch (bus)
     {
         case WetTrimBus::bed:  return 2.004f;
+        case WetTrimBus::auro: return 2.310f;
         case WetTrimBus::foa:  return 19.19f;
         case WetTrimBus::hoa2: return 22.27f;
         case WetTrimBus::hoa3: return 26.18f;
@@ -248,6 +253,7 @@ inline float wetEarlySizeAtBooth (WetTrimBus bus) noexcept
     switch (bus)
     {
         case WetTrimBus::bed:  return 2.52f;
+        case WetTrimBus::auro: return 2.52f;
         case WetTrimBus::foa:  return 2.89f;
         case WetTrimBus::hoa2: return 2.72f;
         case WetTrimBus::hoa3: return 2.64f;
@@ -316,7 +322,7 @@ namespace detail
     wall β and source/listener positions. Wall Beta or a position moved
     on its own is not a separate term. Room mean below Vocal Booth or
     above Cathedral-ish extrapolates the end segment. The result is
-    clamped to ±24 dB only so a zero-power corner cannot explode. */
+    clamped to ±30 dB only so a zero-power corner cannot explode. */
 inline float wetSettingGain (WetTrimBus bus, float rt60, float earlyLateMix,
                              float scatter, float hfDamping, float roomMean) noexcept
 {

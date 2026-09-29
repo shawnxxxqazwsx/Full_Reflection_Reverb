@@ -1477,14 +1477,10 @@ int main()
                         stereoDef = delta;
                     std::printf ("  grid %-8s %-8s rt %.2f mix %.2f sc %.2f hf %.2f pre %d  %+.2f LU\n",
                                  lay.name, job.tag, job.rt, job.mix, job.sc, job.hf, job.preset, delta);
-                    // Full grids (stereo, 9.1.6, HOA3) use the −4…+2 window.
-                    // Spot layouts share a neighbour's early/late ratio. Auro's
-                    // loud corner measured −4.01 LU, so they get 0.15 LU of slack.
-                    const double slack = lay.full ? 0.0 : 0.15;
                     std::snprintf (msg, sizeof msg,
                                    "grid %s %s rt %.2f mix %.2f is inside -4..+2 LU (%.2f)",
                                    lay.name, job.tag, job.rt, job.mix, delta);
-                    expectTrue (delta >= -4.0 - slack && delta <= 2.0 + slack, msg);
+                    expectTrue (delta >= -4.0 && delta <= 2.0, msg);
                     if (isDef)
                     {
                         std::snprintf (msg, sizeof msg,

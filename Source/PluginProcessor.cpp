@@ -762,6 +762,7 @@ fr::WetTrimBus FullReflectionReverbProcessor::wetTrimBus() const noexcept
         case fr::ImmersiveLayout::foa:  return fr::WetTrimBus::foa;
         case fr::ImmersiveLayout::hoa2: return fr::WetTrimBus::hoa2;
         case fr::ImmersiveLayout::hoa3: return fr::WetTrimBus::hoa3;
+        case fr::ImmersiveLayout::auro131: return fr::WetTrimBus::auro;
         case fr::ImmersiveLayout::stereo: return fr::WetTrimBus::stereo;
         default: return fr::WetTrimBus::bed;
     }

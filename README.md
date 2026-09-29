@@ -260,7 +260,7 @@ P = (1-m)^2 R\, e + m^2 l, \qquad g = \sqrt{P_\mathrm{def}/P}
 
 \(e\) follows Size (room mean) and Scatter. \(l\) follows RT60, Size, Scatter and HF damping. Below 3.2 s the Size exponent rises from 1 to 2.26 at 0.5 s, because a cathedral late bus at 0.5 s was about 3.6 dB quieter than the product of the one-knob curves. At the shipped defaults (RT60 3.2 s, Early/Late 0.70, Scatter 0.30, HF 0.28, room mean (6+4+3)/3) \(g = 1\), so the K-weight trim still lands near **−1 LU** versus encoded dry. LFE does not take \(g\). A ±30 dB clamp is only a divide-by-zero safety; the measured grid does not hit it.
 
-Size anchors are the factory presets (Vocal Booth, the default 6×4×3 m room, Cathedral-ish), so they include that preset’s wall β and source/listener positions. Moving Wall Beta or a position on its own is not a separate term. ITU and Auro share the 9.1.6 ratio.
+Size anchors are the factory presets (Vocal Booth, the default 6×4×3 m room, Cathedral-ish), so they include that preset’s wall β and source/listener positions. Moving Wall Beta or a position on its own is not a separate term. ITU shares the 9.1.6 ratio. Auro has its own (2.310).
 
 Before this gain, common settings spanned roughly **−17 to +9 LU** versus encoded dry (HOA3 Early/Late and Size, stereo RT60). After it, stereo is **−3.38…+1.57 LU**, 9.1.6 **−3.26…−0.08 LU**, HOA3 **−3.46…−0.92 LU**. Defaults stay −1.00 / −0.82 / −1.00 LU. `FrrDspBatch1` requires the grid inside **−4…+2 LU** (about ±3 LU around the −1 LU default).
 
