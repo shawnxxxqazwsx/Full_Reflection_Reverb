@@ -319,7 +319,7 @@ void PositionPad::paint (juce::Graphics& g)
     {
         g.setColour (juce::Colour (0xff15171D));
         g.fillRoundedRectangle (r, 8.0f);
-        g.setColour (mLabel());
+        g.setColour (meterIO());
         g.setFont (font (10.0f, Weight::medium));
         g.drawFittedText (text, r.toNearestInt(), juce::Justification::centred, 1, 1.0f);
     };
@@ -391,6 +391,11 @@ void PositionPad::paint (juce::Graphics& g)
         }
         g.setColour (juce::Colours::black);
         g.fillEllipse (p.x - 0.6f, p.y - 0.6f, 1.2f, 1.2f);
+        g.setColour (juce::Colour (0xff040405));
+        g.setFont (font (10.0f, Weight::black));
+        g.drawText (who == Who::source ? "S" : "L",
+                    juce::Rectangle<float> (p.x - 8.0f, p.y - 7.0f, 16.0f, 14.0f).toNearestInt(),
+                    juce::Justification::centred, false);
         if (on && ! drag)
         {
             g.setColour (accent().withAlpha (0.60f));
