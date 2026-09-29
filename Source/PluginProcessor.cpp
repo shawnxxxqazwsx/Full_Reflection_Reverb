@@ -6,6 +6,7 @@
 #include "PlanEditor.h"
 #endif
 #include "UiMode.h"
+#include "FactoryPresets.h"
 #include "FanWrapPresets.h"
 #include "Materials.h"
 #include "PlanGeometry.h"
@@ -204,6 +205,123 @@ void FullReflectionReverbProcessor::applyFanWrapPreset (int index)
     setFloatParam (IDs::wallBetaCeil,  0.98f);
 }
 
+void FullReflectionReverbProcessor::setAllFaceMaterials (int materialIndex)
+{
+    const int index = juce::jlimit (0, fr::kNumFaceMaterials - 1, materialIndex);
+    setChoiceIndex (IDs::matL, index);
+    setChoiceIndex (IDs::matR, index);
+    setChoiceIndex (IDs::matF, index);
+    setChoiceIndex (IDs::matB, index);
+    setChoiceIndex (IDs::matFloor, index);
+    setChoiceIndex (IDs::matCeil, index);
+}
+
+void FullReflectionReverbProcessor::applyFactoryPreset (int index)
+{
+    if (index < 0 || index >= fr::kNumFactoryPresets)
+        return;
+
+    program_ = index;
+    const auto& preset = fr::kFactoryPresets[index];
+
+    auto setIf = [this] (const char* id, float value)
+    {
+        if (value > fr::kPresetSkip + 1.0f)
+            setFloatParam (id, value);
+    };
+
+    if (preset.resetDefaults)
+    {
+        setFloatParam (IDs::roomWidth, 6.0f);
+        setFloatParam (IDs::roomDepth, 4.0f);
+        setFloatParam (IDs::roomHeight, 3.0f);
+        setFloatParam (IDs::srcX, 2.0f);
+        setFloatParam (IDs::srcY, 1.5f);
+        setFloatParam (IDs::srcZ, 1.6f);
+        setFloatParam (IDs::lisX, 4.5f);
+        setFloatParam (IDs::lisY, 2.8f);
+        setFloatParam (IDs::lisZ, 1.6f);
+        setFloatParam (IDs::ismOrder, 3.0f);
+        setFloatParam (IDs::wallBeta, 0.98f);
+        setFloatParam (IDs::wallBetaL, 0.98f);
+        setFloatParam (IDs::wallBetaR, 0.98f);
+        setFloatParam (IDs::wallBetaF, 0.98f);
+        setFloatParam (IDs::wallBetaB, 0.98f);
+        setFloatParam (IDs::wallBetaFloor, 0.98f);
+        setFloatParam (IDs::wallBetaCeil, 0.98f);
+        setFloatParam (IDs::airAbsorption, 0.0012f);
+        setChoiceIndex (IDs::planShape, (int) fr::PlanShape::shoeBox);
+        setChoiceIndex (IDs::ceilingType, (int) fr::CeilingType::flat);
+        setFloatParam (IDs::ceilingFocus, 0.50f);
+        setFloatParam (IDs::ceilingAim, 0.40f);
+        setFloatParam (IDs::fdnInject, 1.0f);
+        setFloatParam (IDs::t60Lo, 1.0f);
+        setFloatParam (IDs::t60Hi, 1.0f);
+        setFloatParam (IDs::outputGain, 0.0f);
+        setAllFaceMaterials (0);
+        if (auto* randomize = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (IDs::randomizeIsm)))
+        {
+            randomize->beginChangeGesture();
+            randomize->setValueNotifyingHost (1.0f);
+            randomize->endChangeGesture();
+        }
+    }
+    else if (preset.sizeKey != nullptr)
+    {
+        applyRoomSizePreset (fr::indexOfRoomSizePreset (preset.sizeKey));
+    }
+    else if (preset.fanKey != nullptr)
+    {
+        applyFanWrapPreset (fr::indexOfFanWrapPreset (preset.fanKey));
+    }
+
+    setFloatParam (IDs::earlyLateMix, fr::kDefaultEarlyLateMix);
+    setFloatParam (IDs::dryWet, fr::kDefaultDryWet);
+    setIf (IDs::rt60, preset.rt60);
+    setIf (IDs::hfDamping, preset.hfDamping);
+    setIf (IDs::scatter, preset.scatter);
+    setIf (IDs::modulation, preset.modulation);
+    setIf (IDs::lateWidth, preset.lateWidth);
+    setIf (IDs::preDelay, preset.preDelayMs);
+    setIf (IDs::earlyLevel, preset.earlyDb);
+    setIf (IDs::lateLevel, preset.lateDb);
+    if (preset.resetDefaults)
+    {
+        setFloatParam (IDs::rt60, fr::kDefaultRt60);
+        setFloatParam (IDs::hfDamping, fr::kDefaultHfDamping);
+        setFloatParam (IDs::scatter, fr::kDefaultScatter);
+        setFloatParam (IDs::modulation, fr::kDefaultModulation);
+        setFloatParam (IDs::lateWidth, fr::kDefaultLateWidth);
+        setFloatParam (IDs::preDelay, 8.0f);
+        setFloatParam (IDs::earlyLevel, 0.0f);
+        setFloatParam (IDs::lateLevel, 0.0f);
+    }
+    if (preset.material >= 0)
+        setAllFaceMaterials (preset.material);
+}
+
+int FullReflectionReverbProcessor::getNumPrograms()
+{
+    return fr::kNumFactoryPresets;
+}
+
+int FullReflectionReverbProcessor::getCurrentProgram()
+{
+    return program_;
+}
+
+void FullReflectionReverbProcessor::setCurrentProgram (int index)
+{
+    applyFactoryPreset (index);
+}
+
+const juce::String FullReflectionReverbProcessor::getProgramName (int index)
+{
+    if (index < 0 || index >= fr::kNumFactoryPresets)
+        return {};
+    return fr::kFactoryPresets[index].name;
+}
+
 void FullReflectionReverbProcessor::clampPositionsToRoom()
 {
     const float margin = 0.05f;
@@ -317,11 +435,15 @@ void FullReflectionReverbProcessor::prepareToPlay (double sampleRate, int sample
     const double ramp = 0.03;
     dryWetSm_.reset (sampleRate, ramp);
     mixSm_.reset (sampleRate, ramp);
+    earlySm_.reset (sampleRate, ramp);
+    lateSm_.reset (sampleRate, ramp);
     gainSm_.reset (sampleRate, ramp);
     settingSm_.reset (sampleRate, ramp);
     bypassSm_.reset (sampleRate, 0.015);
     dryWetSm_.setCurrentAndTargetValue (readParam (IDs::dryWet));
     mixSm_.setCurrentAndTargetValue (readParam (IDs::earlyLateMix));
+    earlySm_.setCurrentAndTargetValue (fr::dbToGain (readParam (IDs::earlyLevel)));
+    lateSm_.setCurrentAndTargetValue (fr::dbToGain (readParam (IDs::lateLevel)));
     gainSm_.setCurrentAndTargetValue (fr::dbToGain (readParam (IDs::outputGain)));
     settingSm_.setCurrentAndTargetValue (wetSettingTarget());
     bypassSm_.setCurrentAndTargetValue (readParam (IDs::bypass) >= 0.5f ? 1.0f : 0.0f);
@@ -1045,6 +1167,8 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
         {
             const float dw = dryWetSm_.getNextValue();
             const float mix = mixSm_.getNextValue();
+            const float eG = earlySm_.getNextValue();
+            const float lG = lateSm_.getNextValue();
             const float gOut = gainSm_.getNextValue();
             const float g = gOut * fr::dryWetConstantPower (dw);
             const float sg = settingSm_.getNextValue();
@@ -1074,7 +1198,7 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
                 pLate = std::max (pLate, std::abs (late * trim));
                 if (host < 0 || host >= nOut)
                     continue;
-                float wet = (1.0f - mix) * er * kEarly + mix * late;
+                float wet = (1.0f - mix) * er * kEarly * eG + mix * late * lG;
                 wet = wetHp_.tick (wetHpState_[(size_t) spk], wet);
                 // LFE trim is 1. Other channels take the K-weight trim and the
                 // knob-derived setting gain. Meters above use the same trim.
@@ -1131,6 +1255,8 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
 
     dryWetSm_.setTargetValue (readParam (IDs::dryWet));
     mixSm_.setTargetValue (readParam (IDs::earlyLateMix));
+    earlySm_.setTargetValue (fr::dbToGain (readParam (IDs::earlyLevel)));
+    lateSm_.setTargetValue (fr::dbToGain (readParam (IDs::lateLevel)));
     settingSm_.setTargetValue (wetSettingTarget());
 
     if (nOut > 2)
@@ -1198,8 +1324,10 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
             const float erR = fr::finiteOrZero (earlyR_[(size_t) i]);
             const float ltL = fr::finiteOrZero (lateL_[(size_t) i]);
             const float ltR = fr::finiteOrZero (lateR_[(size_t) i]);
-            const float sumL = (1.0f - mix) * erL * kEarly + mix * ltL;
-            const float sumR = (1.0f - mix) * erR * kEarly + mix * ltR;
+            const float eG = earlySm_.getNextValue();
+            const float lG = lateSm_.getNextValue();
+            const float sumL = (1.0f - mix) * erL * kEarly * eG + mix * ltL * lG;
+            const float sumR = (1.0f - mix) * erR * kEarly * eG + mix * ltR * lG;
             const float wetL = fr::finiteOrZero (wetHp_.tick (wetHpState_[0], sumL) * wetScale);
             const float wetR = fr::finiteOrZero (wetHp_.tick (wetHpState_[1], sumR) * wetScale);
             float yL = (inL[done + i] * (1.0f - dw) + wetL * dw) * g;

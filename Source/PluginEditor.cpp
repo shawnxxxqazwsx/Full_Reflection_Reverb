@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "FactoryPresets.h"
 #include "FanWrapPresets.h"
 #include "Materials.h"
 #include "PlanTypes.h"
@@ -13,10 +14,10 @@ namespace
     constexpr int kLedX[] = { 62, 146, 236, 320 };
 
     const char* const kTabNotes[] = {
-        "Tail shaping and the two decay bands. T60 Low/High multiply RT60 below and above about 4 kHz. No separate Late level or bass EQ.",
+        "Tail shaping and the two decay bands. Early and Late are level trims in dB. T60 Low/High multiply RT60 below and above about 4 kHz. No bass EQ.",
         "Room width, height and depth in metres, and ceiling behaviour. Size loads room, positions and Wall Beta; it never writes RT60.",
         "Image-source order, the early-to-late feed, and source / listener position. Drag the plan for X and Y; the height knobs set Z.",
-        "Six face trims (effective beta = Wall Beta x trim / 0.98), face materials, global Wall Beta and early air absorption.",
+        "Six face trims (effective beta = Wall Beta x trim / 0.98), per-face materials, one control that sets every face, global Wall Beta and early air absorption.",
     };
 
     const juce::Rectangle<int> kFooter { 0, 608, kDesignW, 32 };
@@ -156,6 +157,22 @@ void FullReflectionReverbEditor::setupHeader()
 
     scaleBtn_.getProperties().set ("role", "header");
     scaleBtn_.onClick = [this] { showScaleMenu(); };
+    presetBox_.setTextWhenNothingSelected ("Preset");
+    presetBox_.setJustificationType (juce::Justification::centredLeft);
+    for (int i = 0; i < fr::kNumFactoryPresets; ++i)
+        presetBox_.addItem (fr::kFactoryPresets[i].name, i + 1);
+    presetBox_.setSelectedId (proc_.getCurrentProgram() + 1, juce::dontSendNotification);
+    presetBox_.onChange = [this]
+    {
+        const int id = presetBox_.getSelectedId();
+        if (id > 0)
+            proc_.setCurrentProgram (id - 1);
+    };
+    console_.addAndMakeVisible (presetBox_);
+    addHelp (presetBox_, "Preset",
+             "Factory preset. Loads geometry and the knobs the engine already has. It does not add a new reverb type.",
+             [this] { return presetBox_.getText(); });
+
     console_.addAndMakeVisible (scaleBtn_);
     addHelp (scaleBtn_, "UI Size", "Editor size in fixed steps: 75, 100, 125, 150 or 200 %.",
              [this] { return juce::String (scalePercent_) + " %"; });
@@ -172,8 +189,10 @@ void FullReflectionReverbEditor::setupFixed()
 
     fixed (rt60_, IDs::rt60, fmt::seconds(),
            "Late decay time of the body band. Size presets never change it.");
-    fixed (earlyLate_, IDs::earlyLateMix, fmt::earlyLate(),
-           "Wet balance: E = early reflections (image sources), L = late tail (FDN).");
+    fixed (early_, IDs::earlyLevel, fmt::dB(),
+           "Early reflection level. 0 dB is unity on that bus, after the stored Early/Late balance.");
+    fixed (late_, IDs::lateLevel, fmt::dB(),
+           "Late tail level. 0 dB is unity on that bus, after the stored Early/Late balance.");
     fixed (scatter_, IDs::scatter, fmt::percent(),
            "Scatter s: early reflections keep (1 - s) of their energy and the late tank takes s.");
     fixed (dryWet_, IDs::dryWet, fmt::percent(),
@@ -317,6 +336,23 @@ void FullReflectionReverbEditor::setupPages()
                  [box] { return box->getText(); });
     }
 
+    allWalls_.setTextWhenNothingSelected ("Set all walls");
+    allWalls_.setJustificationType (juce::Justification::centredLeft);
+    for (int i = 0; i < mats.size(); ++i)
+        allWalls_.addItem (mats[i], i + 1);
+    allWalls_.onChange = [this]
+    {
+        const int id = allWalls_.getSelectedId();
+        if (id < 1)
+            return;
+        proc_.setAllFaceMaterials (id - 1);
+        allWalls_.setSelectedId (0, juce::dontSendNotification);
+    };
+    refl.addAndMakeVisible (allWalls_);
+    addHelp (allWalls_, "All Walls",
+             "Sets every face material at once. The six face menus stay and can still differ.",
+             [this] { return allWalls_.getText(); });
+
     master.painter = [] (juce::Graphics& g)
     {
         groupRule (g, 36.0f, 352.0f, 348.0f, "TAIL");
@@ -457,6 +493,7 @@ void FullReflectionReverbEditor::resized()
 
 void FullReflectionReverbEditor::layoutConsole()
 {
+    presetBox_.setBounds (620, 6, 236, 22);
     scaleBtn_.setBounds (868, 6, 94, 22);
     bypass_.setBounds (972, 6, 104, 22);
 
@@ -505,6 +542,7 @@ void FullReflectionReverbEditor::layoutConsole()
         faces[i]->place (faceX[col], faceY[i]);
         mats[i]->setBounds (faceX[col] - 48, faceY[i] == 322 ? 394 : 548, 96, 24);
     }
+    allWalls_.setBounds (36, 576, 316, 24);
 
     wallBeta_.place (482, 488);
     air_.place (618, 488);
@@ -513,17 +551,20 @@ void FullReflectionReverbEditor::layoutConsole()
 void FullReflectionReverbEditor::placeSharedKnobs()
 {
     const bool advanced = tab_ == 2;
-    earlyLate_.setVisible (! advanced);
+    early_.setVisible (! advanced);
+    late_.setVisible (! advanced);
     scatter_.setVisible (! advanced);
     if (tab_ == 0)
     {
         scatter_.place (114, 150);
-        earlyLate_.place (114, 258);
+        early_.place (56, 258);
+        late_.place (168, 258);
     }
     else
     {
-        earlyLate_.place (118, 162);
-        scatter_.place (270, 162);
+        early_.place (70, 162);
+        late_.place (182, 162);
+        scatter_.place (300, 162);
     }
 }
 

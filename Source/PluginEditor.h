@@ -10,7 +10,7 @@
 #include <vector>
 
 /** v4-2 D-Y1 knobs console on one faceplate. Header, RT60, meter and Mix stay
-    put. Early/Late and Scatter sit on Master, Character and Reflections;
+    put. Early, Late and Scatter sit on Master, Character and Reflections;
     Advanced replaces that column with the plan. Laid out at 1100 × 640 and
     scaled by one transform (75 / 100 / 125 / 150 / 200 %). */
 class FullReflectionReverbEditor final : public juce::AudioProcessorEditor,
@@ -79,7 +79,8 @@ private:
     Console console_ { *this };
 
     Knob rt60_      { "RT60",       168, fr::ui::Group::decay, false, fr::ui::LabelStyle::hero };
-    Knob earlyLate_ { "Early/Late",  64, fr::ui::Group::space, false, fr::ui::LabelStyle::fixed };
+    Knob early_ { "Early", 64, fr::ui::Group::space, true, fr::ui::LabelStyle::page };
+    Knob late_  { "Late",  64, fr::ui::Group::space, true, fr::ui::LabelStyle::page };
     Knob scatter_   { "Scatter",     64, fr::ui::Group::space, false, fr::ui::LabelStyle::fixed };
     Knob dryWet_    { "Dry/Wet",     64, fr::ui::Group::mix,   false, fr::ui::LabelStyle::fixed };
     Knob output_    { "Output",      64, fr::ui::Group::mix,   true,  fr::ui::LabelStyle::fixed };
@@ -89,7 +90,8 @@ private:
     juce::TextButton tabs_[4];
     int tab_ = 0;
 
-    // Master — Top: Scatter + Early/Late stacked (left), Pre-Delay (right).
+    // Master — Scatter (114, 150). Early and Late share the old Early/Late row.
+    //          Pre-Delay (264, 204). Lower group is unchanged.
     //          Lower: HF Damping (left), Modulation + Stereo Width stacked (right).
     Knob preDelay_    { "Pre-Delay",    80, fr::ui::Group::decay, false, fr::ui::LabelStyle::page };
     Knob hfDamp_      { "HF Damping",   80, fr::ui::Group::tone,  false, fr::ui::LabelStyle::page };
@@ -124,6 +126,8 @@ private:
     Knob wallFl_ { "Floor",   52, fr::ui::Group::tone, false, fr::ui::LabelStyle::page };
     Knob wallC_  { "Ceiling", 52, fr::ui::Group::tone, false, fr::ui::LabelStyle::page };
     juce::ComboBox matL_, matR_, matF_, matB_, matFl_, matC_;
+    juce::ComboBox allWalls_;
+    juce::ComboBox presetBox_;
 
     juce::TextButton scaleBtn_;
     juce::ToggleButton bypass_ { "Bypass" };

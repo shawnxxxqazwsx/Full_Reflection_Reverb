@@ -27,7 +27,7 @@ inline constexpr const char* kProductControlIds[] = {
     "ismOrder", "wallBeta",
     "wallBetaL", "wallBetaR", "wallBetaF", "wallBetaB",
     "wallBetaFloor", "wallBetaCeil",
-    "rt60", "earlyLateMix", "dryWet", "preDelay",
+    "rt60", "earlyLateMix", "earlyLevel", "lateLevel", "dryWet", "preDelay",
     "hfDamping", "modulation", "lateWidth",
     "randomizeIsm", "bypass", "outputGain",
     "planShape", "ceilingType",

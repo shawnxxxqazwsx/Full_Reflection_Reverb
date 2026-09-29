@@ -150,29 +150,29 @@ cmake --build build-tests -j
 
 | 菜单 | Shape | Ceiling | W×D×H | β | RT60 建议 |
 |------|-------|---------|-------|---|------|
-| Fan Intimate ★ | Fan Hall | Dome | 9×7×6 | 0.97 | 2.00 |
-| Fan Lyric ★ | Fan Hall | Barrel Vault | 12×9×8 | 0.98 | 2.50 |
-| Symphony Wrap ★ | Vineyard Wrap | Dome | 16×12×10 | 0.96 | 2.80 |
-| Symphony Main ★ | Vineyard Wrap | Wide Barrel | 18×13×11 | 0.97 | 3.20 |
-| Fan Arena ★ | Fan Hall | Dome | 20×14×12 | 0.985 | 4.00 |
+| Fan Intimate | Fan Hall | Dome | 9×7×6 | 0.97 | 2.00 |
+| Fan Lyric | Fan Hall | Barrel Vault | 12×9×8 | 0.98 | 2.50 |
+| Symphony Wrap | Vineyard Wrap | Dome | 16×12×10 | 0.96 | 2.80 |
+| Symphony Main | Vineyard Wrap | Wide Barrel | 18×13×11 | 0.97 | 3.20 |
+| Fan Arena | Fan Hall | Dome | 20×14×12 | 0.985 | 4.00 |
 | Fan Chamber | Fan Hall | Flat | 7×5.5×4.5 | 0.94 | 1.40 |
-| Ellipse Court ★ | Ellipse | Dome | 11×8×7 | 0.975 | 2.30 |
-| Vineyard Studio ★ | Vineyard Wrap | Barrel Vault | 10×8×5.5 | 0.95 | 1.80 |
+| Ellipse Court | Ellipse | Dome | 11×8×7 | 0.975 | 2.30 |
+| Vineyard Studio | Vineyard Wrap | Barrel Vault | 10×8×5.5 | 0.95 | 1.80 |
 
 | 菜单 | W×D×H | β | RT60 建议 |
 |------|-------|---|------|
 | Vocal Booth | 2.4×2.0×2.3 | 0.88 | 0.35 |
 | Iso Booth | 2.6×2.1×2.4 | 0.90 | 0.45 |
-| Control Room | 5.5×4.2×2.8 | 0.92 | 0.55 |
-| Studio Live ★ | 6.0×4.0×3.0 | 0.98 | 2.50 |
-| Tracking Room ★ | 8.0×6.5×3.5 | 0.97 | 1.80 |
-| Scoring Stage ★ | 14.0×11.0×8.0 | 0.96 | 2.20 |
-| Concert Hall ★ | 18.0×12.0×10.0 | 0.95 | 2.80 |
-| Cathedral-ish ★ | 20.0×14.0×12.0 | 0.985 | 4.50 |
+| Control Desk | 5.5×4.2×2.8 | 0.92 | 0.55 |
+| Studio Live | 6.0×4.0×3.0 | 0.98 | 2.50 |
+| Tracking | 8.0×6.5×3.5 | 0.97 | 1.80 |
+| Scoring Stage | 14.0×11.0×8.0 | 0.96 | 2.20 |
+| Concert | 18.0×12.0×10.0 | 0.95 | 2.80 |
+| Cathedral | 20.0×14.0×12.0 | 0.985 | 4.50 |
 | Corridor | 12.0×2.4×2.6 | 0.94 | 1.20 |
-| Bathroom-ish ★ | 3.2×2.2×2.5 | 0.99 | 1.10 |
+| Bath | 3.2×2.2×2.5 | 0.99 | 1.10 |
 | Garage | 7.0×5.0×2.5 | 0.93 | 0.90 |
-| Chamber ★ | 4.5×3.2×3.8 | 0.975 | 1.60 |
+| Chamber | 4.5×3.2×3.8 | 0.975 | 1.60 |
 
 `wallBeta` 仍是编辑器上的总控：每面 \(\beta_i = \texttt{wallBeta}\times(\texttt{wallBetaFace}_i/0.98)\)。六面默认 0.98 时，拉 Wall Beta 等于六面一起变。
 
@@ -278,10 +278,10 @@ Load **Lumora Veil** (Standalone or VST3/AU). Shipped defaults: Dry/Wet **100%**
 | Size | Listen for |
 |------|------------|
 | Vocal Booth / Iso Booth | Tight ER cluster, then a short tail — no hole at ~50 ms, no boom |
-| Control Room | Short RT60 still joins; no empty notch after the early hits |
+| Control Desk | Short RT60 still joins; no empty notch after the early hits |
 | Studio Live ★ | Default: even join, Mid-solid late (not Side-only), mild air darkening with distance |
-| Bathroom-ish ★ | High β, small box — Randomize On should kill the sweep; Off to hear the zing |
-| Cathedral-ish ★ | Long tail, no metallic seam at 70–80 ms, not brittle HF |
+| Bath | High β, small box — Randomize On should kill the sweep; Off to hear the zing |
+| Cathedral | Long tail, no metallic seam at 70–80 ms, not brittle HF |
 | Corridor | Flutter risk if Randomize Off; On keeps it usable |
 | Fan Intimate ★ / Ellipse Court ★ / Vineyard Studio ★ | Shape vs Shoe-box: early pattern should move (approx, not optical) |
 

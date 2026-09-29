@@ -40,6 +40,14 @@ No version bump. No new parameter. Parameter IDs and ranges are unchanged. No li
 
   Old sessions keep their parameter values. The listening early timbre is the part that changes: high frequencies of each image are a short cluster instead of one click. Knobs, IDs, and the inject coefficient are the same.
 
+## Unreleased: Early and Late levels, factory presets, all-wall material
+
+No version bump. Manufacturer code `FlRf`, plugin code `FrRv`, and bundle id `com.fullreflection.reverb` are unchanged. Existing APVTS ids are unchanged. Display name stays Lumora Veil. No limiter. The wet crossfade is unchanged at the default trims.
+
+- **Early and Late.** The console Early/Late mix knob is two knobs, Early and Late, both defaulting to 0 dB (`earlyLevel`, `lateLevel`, −60…+12 dB). They trim the early and late buses after the stored `earlyLateMix` crossfade (still default 0.70, still host-automatable, no longer drawn). At 0 dB the wet sum matches the previous tree. Master keeps Scatter at (114, 150), Pre-Delay at (264, 204) Ø80, the TAIL rule at y=348, HF Damping at (114, 450) Ø80, Modulation at (264, 396), Stereo Width at (264, 504), the unlabeled hairline at y=590, and the locked RT60, T60 Low, T60 High, meter, Dry/Wet, and Output positions. Early sits at (56, 258) and Late at (168, 258).
+- **All walls.** Reflections keeps the six face materials and adds one extra combo, Set all walls. Choosing a material writes that choice onto every face.
+- **Factory presets.** The header list has clear English names. None contain Hall or Room. Each preset only writes parameters the engine already has: existing size or fan geometry, RT60, HF damping, scatter, modulation, stereo width, pre-delay, Early/Late trims, and an optional material on all six faces. The Size menu still does not write RT60. Size and fan menu labels drop the star and the old Hall / Room / “-ish” wording; the geometry keys are unchanged.
+
 ## Unreleased: DSP batch 5
 
 No version bump. Parameter IDs and ranges are unchanged. No new parameter. No third-octave GEQ. No limiter. UI, manufacturer, and bundle id are unchanged. Modulation, velvet noise, air absorption, `wetSettingGain`, and the early-to-late handoff gain are unchanged. This branch stacks on DSP batch 4 (`78be57a`).

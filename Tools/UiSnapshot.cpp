@@ -143,7 +143,8 @@ int runSelfTest (juce::Component& ed, FullReflectionReverbProcessor& proc)
         if (advanced->onClick)
             advanced->onClick();
     }
-    check (findTitled (ed, "Early/Late") == nullptr, "Advanced hides Early/Late");
+    check (findTitled (ed, "Early") == nullptr, "Advanced hides Early");
+    check (findTitled (ed, "Late") == nullptr, "Advanced hides Late");
     check (findTitled (ed, "Src Height") != nullptr, "Src Z is labelled Src Height");
     check (findTitled (ed, "Binaural (unused)") == nullptr, "no Binaural control");
 
