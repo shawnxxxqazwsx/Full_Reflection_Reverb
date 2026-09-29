@@ -1,0 +1,12 @@
+Comfortaa 3.105 and Figtree 2.002 are used under the SIL Open Font License 1.1.
+The license texts are Fonts/comfortaa/OFL.txt and Fonts/figtree/OFL.txt.
+
+The files shipped here are static instances exported from the upstream variable
+fonts with fontTools varLib.instancer:
+
+- Comfortaa wght 300, 600, 700 (display: product title, LED tab names, group titles)
+- Figtree wght 600, 650, 700, 750, 800 (all other UI text)
+
+Figtree's OpenType tnum feature is frozen into the cmap (digits point at the
+.tf glyphs) because JUCE does not apply OpenType features. The font names are
+unchanged. Comfortaa has no tnum feature; it is not used for numeric readouts.

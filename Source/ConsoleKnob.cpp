@@ -153,12 +153,13 @@ void ConsoleKnob::paint (juce::Graphics& g)
     auto nameBox = juce::Rectangle<int> (0, nameY, getWidth(), nameH);
     auto valueBox = juce::Rectangle<int> (0, valueY, getWidth(), nameH);
 
-    g.setFont (font (namePx, Weight::bold).withExtraKerningFactor (page ? 0.018f : 0.024f));
+    g.setFont (font (namePx, page ? Weight::bold : Weight::extra)
+                   .withExtraKerningFactor (page ? 0.2f / 11.0f : 0.3f / 12.5f));
     g.setColour (text());
     g.drawFittedText (title_, nameBox, juce::Justification::centred, 1, 1.0f);
 
     g.setColour (ink);
-    g.setFont (font (valuePx, Weight::semibold));
+    g.setFont (font (valuePx, page ? Weight::semibold : Weight::medium));
     g.drawFittedText (valueText(), valueBox, juce::Justification::centred, 1, 1.0f);
 }
 

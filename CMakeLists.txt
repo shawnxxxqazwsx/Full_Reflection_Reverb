@@ -51,15 +51,20 @@ if(FULLREFLECTION_BUILD_PLUGIN)
     )
     FetchContent_MakeAvailable(JUCE)
 
-    # OFL Inter, static cuts. Embedded so the console does not depend on the host font set.
+    # Comfortaa (display) and Figtree (text). Static instances of the OFL variable
+    # fonts; Figtree has tnum frozen into the cmap. See Fonts/NOTICE.txt.
     juce_add_binary_data(FrrUiFonts
         NAMESPACE FrrFonts
         HEADER_NAME FrrFonts.h
         SOURCES
-            Fonts/Inter-Regular.ttf
-            Fonts/Inter-Medium.ttf
-            Fonts/Inter-SemiBold.ttf
-            Fonts/Inter-Bold.ttf
+            Fonts/comfortaa/Comfortaa-300.ttf
+            Fonts/comfortaa/Comfortaa-600.ttf
+            Fonts/comfortaa/Comfortaa-700.ttf
+            Fonts/figtree/Figtree-600.ttf
+            Fonts/figtree/Figtree-650.ttf
+            Fonts/figtree/Figtree-700.ttf
+            Fonts/figtree/Figtree-750.ttf
+            Fonts/figtree/Figtree-800.ttf
     )
 
     if(APPLE)

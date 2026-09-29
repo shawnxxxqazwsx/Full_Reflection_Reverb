@@ -200,7 +200,7 @@ void ConsoleLook::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool h
     if (role == "tab")
     {
         const bool on = b.getToggleState();
-        g.setFont (font (11.0f, on ? Weight::bold : Weight::semibold));
+        g.setFont (font (11.0f, on ? Weight::bold : Weight::semibold, Family::display));
         g.setColour (on ? brandInk() : highlighted ? text() : text2());
         g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedTop (28),
                           juce::Justification::centred, 1, 1.0f);
@@ -210,7 +210,7 @@ void ConsoleLook::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool h
     auto bounds = b.getLocalBounds().reduced (10, 0);
     if (role == "header")
         bounds.removeFromRight (12);
-    g.setFont (font (11.5f, Weight::semibold));
+    g.setFont (font (11.5f, Weight::medium));
     g.setColour (hdrText());
     g.drawFittedText (b.getButtonText(), bounds, juce::Justification::centred, 1, 1.0f);
 }
@@ -239,7 +239,7 @@ void ConsoleLook::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bo
                                                  juce::PathStrokeType::rounded));
         g.drawLine (cx, cy - 7.2f, cx, cy - 0.4f, 1.4f);
 
-        g.setFont (font (11.5f, Weight::semibold));
+        g.setFont (font (11.5f, Weight::medium));
         g.setColour (hdrText());
         g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedLeft (28).reduced (4, 0),
                           juce::Justification::centredLeft, 1, 1.0f);
@@ -268,7 +268,7 @@ void ConsoleLook::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bo
         g.fillEllipse (lamp);
     }
 
-    g.setFont (font (11.0f, Weight::semibold));
+    g.setFont (font (11.0f, Weight::medium));
     g.setColour (text());
     g.drawFittedText (b.getButtonText(),
                       b.getLocalBounds().withTrimmedLeft (28).withTrimmedRight (8),

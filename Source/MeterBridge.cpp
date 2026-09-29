@@ -157,7 +157,7 @@ void MeterBridge::paint (juce::Graphics& g)
         // Left-middle of the name, 9 px to the right of this ring's −60 dB end.
         const auto anchor = polar (r, aStart) + juce::Point<float> (kRingW * 0.9f, 1.0f);
         g.setColour (mLabel());
-        g.setFont (font (10.0f, Weight::bold).withExtraKerningFactor (0.06f));
+        g.setFont (font (10.0f, Weight::extra).withExtraKerningFactor (0.06f));
         g.drawText (kNames[i], juce::Rectangle<float> (anchor.x, anchor.y - 5.5f, 36.0f, 11.0f),
                     juce::Justification::centredLeft, false);
 
@@ -187,7 +187,7 @@ void MeterBridge::paint (juce::Graphics& g)
         }
 
         g.setColour (text2());
-        g.setFont (font (10.0f, Weight::bold));
+        g.setFont (font (10.0f, Weight::extra));
         g.drawText (kNames[i], badge.withTrimmedLeft (22).withTrimmedRight (70),
                     juce::Justification::centredLeft, false);
         g.setColour (text());

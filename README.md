@@ -346,3 +346,5 @@ Tests/IsmSanityCheck.cpp     Allen–Berkley + FDN / β / air / handoff / E2 / E
 
 Plugin sources: **MIT** (see `LICENSE`).  
 JUCE is **not** MIT; using `FULLREFLECTION_BUILD_PLUGIN=ON` downloads JUCE under its own GPL/commercial terms.
+
+The console embeds **Comfortaa** (display) and **Figtree** (text), both SIL Open Font License 1.1. Licenses: `Fonts/comfortaa/OFL.txt`, `Fonts/figtree/OFL.txt`. How the static weights were exported, including Figtree tabular figures, is in `Fonts/NOTICE.txt`.
