@@ -9,26 +9,26 @@ using namespace fr::ui;
 namespace
 {
     // Design units (100 %). Everything below is scaled by one transform.
-    constexpr int kHeaderRule = 64;
-    constexpr int kHeroTop    = 68;
-    constexpr int kHeroBot    = 292;
-    constexpr int kTabY       = 300;
+    // Header is only the plug-in name. The old subtitle and the per-tab caption
+    // are gone, so the hero row and the pages move up into that space.
+    constexpr int kHeaderRule = 52;
+    constexpr int kHeroTop    = 56;
+    constexpr int kHeroBot    = 280;
+    constexpr int kTabY       = 288;
     constexpr int kTabH       = 28;
-    constexpr int kNoteY      = 336;
-    constexpr int kNoteH      = 18;
     constexpr int kPageX      = 24;
-    constexpr int kPageY      = 358;
+    constexpr int kPageY      = 322;
     constexpr int kPageW      = 1052;
-    constexpr int kPageH      = 224;
-    constexpr int kFooterY    = 586;
-    constexpr int kFooterH    = 54;
+    constexpr int kPageH      = 262;
+    constexpr int kFooterY    = 588;
+    constexpr int kFooterH    = 52;
 
     const juce::Rectangle<int> kFooter { 0, kFooterY, kDesignW, kFooterH };
 
     constexpr int kTabCount = 4;
     const char* const kTabNames[] = { "Master", "Character", "Advanced", "Reflections" };
 
-    // One honest caption per page. T60 band notes live on Master (the Low tab is gone).
+    // Honest page notes are hover text on the tab, not a printed caption.
     const char* const kTabNotes[] = {
         "Tail shaping, decay bands and output. T60 Low/High multiply RT60 below and above about 4 kHz. No separate Late level or bass EQ.",
         "Room width, height and depth in metres, and ceiling behaviour. Size loads room, positions and Wall Beta; it never writes RT60.",
@@ -59,9 +59,9 @@ namespace
         const int kh = knobH();
         Bands b;
         b.head1 = 0;
-        b.row1 = 16;
+        b.row1 = 15;
         b.head2 = b.row1 + kh + 2;
-        b.row2 = b.head2 + 16;
+        b.row2 = b.head2 + 15;
         return b;
     }
 
@@ -132,7 +132,7 @@ namespace
     struct CharG
     {
         int head1, row1, head2, row2, geoW, ceilW, ruleX;
-        int labX, labW, boxX, boxW, boxH, boxDy, hintY;
+        int labX, labW, boxX, boxW, boxH, boxDy;
     };
     CharG charGeom()
     {
@@ -149,9 +149,8 @@ namespace
         c.labW = 72;
         c.boxX = c.labX + c.labW;
         c.boxW = kPageW - c.boxX;
-        c.boxH = 24;
-        c.boxDy = 26;
-        c.hintY = c.row2 + c.boxDy * 3;
+        c.boxH = 26;
+        c.boxDy = 34;
         return c;
     }
 
@@ -194,9 +193,9 @@ namespace
         r.faceX = 200;
         r.faceW = (kPageW - r.faceX) / 6;
         r.row1 = 16;
-        r.row2 = r.row1 + kh + 6;
+        r.row2 = r.row1 + kh + 8;
         r.matH = 28;
-        r.matY = r.row2 + 22;
+        r.matY = r.row2 + (kh - r.matH) / 2;
         return r;
     }
 }
@@ -431,12 +430,12 @@ void FullReflectionReverbEditor::setupPages()
     {
         const auto m = masterGeom();
         sectionHeading (g, { 0, m.head1, kPageW, 14 }, "TAIL");
-        sectionHeading (g, { 0, m.head2, m.ruleX - 10, 14 }, "DECAY BANDS");
+        sectionHeading (g, { 0, m.head2, m.ruleX - 10, 14 }, "DECAY");
         sectionHeading (g, { m.outX, m.head2, m.outW, 14 }, "OUTPUT");
         vRule (g, (float) m.ruleX, (float) m.row2 + 6.0f, (float) (m.row2 + knobH() - 8));
     };
 
-    character.painter = [this] (juce::Graphics& g)
+    character.painter = [] (juce::Graphics& g)
     {
         const auto c = charGeom();
         sectionHeading (g, { 0, c.head1, kPageW, 14 }, "GEOMETRY");
@@ -448,10 +447,6 @@ void FullReflectionReverbEditor::setupPages()
         for (int i = 0; i < 3; ++i)
             g.drawText (labels[i], c.labX, c.row2 + i * c.boxDy, c.labW, c.boxH,
                         juce::Justification::centredLeft);
-        g.setFont (font (11.0f, Weight::regular));
-        g.setColour (text3());
-        g.drawFittedText (sizeHint(), { c.labX, c.hintY, kPageW - c.labX, 16 },
-                          juce::Justification::centredLeft, 1, 1.0f);
     };
 
     adv.painter = [] (juce::Graphics& g)
@@ -468,7 +463,7 @@ void FullReflectionReverbEditor::setupPages()
         const auto r = reflGeom();
         sectionHeading (g, { 0, 0, r.wallW - 8, 14 }, "WALL");
         sectionHeading (g, { r.faceX, 0, kPageW - r.faceX, 14 }, "FACE TRIMS");
-        sectionHeading (g, { r.faceX, r.row2 - 2, kPageW - r.faceX, 14 }, "FACE MATERIAL");
+        sectionHeading (g, { r.faceX, r.matY - 16, kPageW - r.faceX, 14 }, "FACE MATERIAL");
         vRule (g, (float) r.rule, 8.0f, (float) kPageH - 12.0f);
     };
 }
@@ -484,22 +479,6 @@ void FullReflectionReverbEditor::applySizeMenu (int comboId)
         proc_.applyRoomSizePreset (comboId - 1);
     else
         proc_.applyFanWrapPreset (comboId - fr::kNumRoomSizePresets - 1);
-    sizeChoice_ = comboId;
-    pages_[1].repaint();
-}
-
-juce::String FullReflectionReverbEditor::sizeHint() const
-{
-    float suggested = -1.0f;
-    if (sizeChoice_ >= 1 && sizeChoice_ <= fr::kNumRoomSizePresets)
-        suggested = fr::kRoomSizePresets[sizeChoice_ - 1].rt60;
-    else if (sizeChoice_ > fr::kNumRoomSizePresets
-             && sizeChoice_ <= fr::kNumRoomSizePresets + fr::kNumFanWrapPresets)
-        suggested = fr::kFanWrapPresets[sizeChoice_ - fr::kNumRoomSizePresets - 1].rt60;
-
-    if (suggested < 0.0f)
-        return "Size never writes RT60.";
-    return u8 ("Row suggests RT60 ") + juce::String (suggested, 2) + u8 (" s \xe2\x80\x94 not applied.");
 }
 
 void FullReflectionReverbEditor::showTab (int index)
@@ -701,7 +680,7 @@ void FullReflectionReverbEditor::paintConsole (juce::Graphics& g)
     {
         // Header band only. The clip stops short of the meter block (y >= kHeroTop).
         g.saveState();
-        g.reduceClipRegion (juce::Rectangle<int> (330, 8, 490, 52));
+        g.reduceClipRegion (juce::Rectangle<int> (330, 4, 500, kHeaderRule - 6));
         g.setColour (rayColour());
         const juce::PathStrokeType stroke (1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
         auto ray = [&] (std::initializer_list<juce::Point<float>> pts)
@@ -715,66 +694,30 @@ void FullReflectionReverbEditor::paintConsole (juce::Graphics& g)
             }
             g.strokePath (p, stroke);
         };
-        ray ({ { 348.0f, 48.0f }, { 490.0f, 16.0f }, { 640.0f, 50.0f }, { 790.0f, 18.0f } });
-        ray ({ { 390.0f, 54.0f }, { 560.0f, 22.0f }, { 730.0f, 46.0f } });
-        g.fillEllipse (544.0f, 31.0f, 3.6f, 3.6f);
+        ray ({ { 348.0f, 40.0f }, { 490.0f, 8.0f }, { 640.0f, 42.0f }, { 790.0f, 10.0f } });
+        ray ({ { 390.0f, 44.0f }, { 560.0f, 14.0f }, { 730.0f, 36.0f } });
+        g.fillEllipse (544.0f, 22.0f, 3.6f, 3.6f);
         g.restoreState();
     }
 
     g.setColour (text());
     g.setFont (font (20.0f, Weight::semibold));
-    g.drawText ("Full Reflection Reverb", 28, 12, 460, 26, juce::Justification::centredLeft);
-    g.setColour (text2());
-    g.setFont (font (11.5f, Weight::medium));
-    g.drawText (u8 ("ISM Early \xc2\xb7 Jot FDN Late"), 28, 38, 460, 16, juce::Justification::centredLeft);
+    g.drawText ("Full Reflection Reverb", 28, 12, 520, 28, juce::Justification::centredLeft);
 
     dimensionRule (g, 28.0f, (float) kDesignW - 28.0f, (float) kHeaderRule);
     dimensionRule (g, 28.0f, (float) kDesignW - 28.0f, (float) (kTabY + kTabH));
     dimensionRule (g, 28.0f, (float) kDesignW - 28.0f, (float) kFooterY);
-
-    g.setFont (font (11.5f, Weight::regular));
-    g.setColour (text2());
-    g.drawFittedText (kTabNotes[tab_], { 28, kNoteY, kDesignW - 56, kNoteH },
-                      juce::Justification::centredLeft, 1, 1.0f);
 
     paintFooter (g, kFooter);
 }
 
 void FullReflectionReverbEditor::paintFooter (juce::Graphics& g, juce::Rectangle<int> r)
 {
-    const auto label = u8 ("FULL REFLECTION REVERB  |  SHEET 01  \xc2\xb7  ISM/FDN");
-    auto sheetFont = font (10.0f, Weight::semibold).withExtraKerningFactor (0.04f);
-    const float tw = textWidth (sheetFont, label);
-    const float bw = tw + 18.0f;
-    const float bh = 22.0f;
-    auto box = juce::Rectangle<float> ((float) r.getRight() - 22.0f - bw,
-                                       (float) r.getCentreY() - bh * 0.5f,
-                                       bw, bh);
-    g.setColour (sheetLine());
-    g.drawRect (box, 1.0f);
-    g.setFont (sheetFont);
-    g.setColour (decoText());
-    g.drawText (label, box, juce::Justification::centred, false);
-
-    auto left = r.reduced (28, 6);
-    left.removeFromRight ((int) bw + 36);
-
     const auto* h = shownHelp_;
     if (h == nullptr)
-    {
-        auto row = left;
-        const int lineH = row.getHeight() / 2;
-        g.setFont (font (11.0f, Weight::regular));
-        g.setColour (text2());
-        g.drawFittedText ("Hover a control for its value and what it does.",
-                          row.removeFromTop (lineH), juce::Justification::centredLeft, 1, 1.0f);
-        g.setColour (text3());
-        g.drawFittedText (u8 ("Drag vertically \xc2\xb7 Shift-drag fine \xc2\xb7 Mouse wheel \xc2\xb7 Double-click resets to default."),
-                          row, juce::Justification::centredLeft, 1, 1.0f);
         return;
-    }
 
-    auto row = left;
+    auto row = r.reduced (28, 6);
     const int lineH = juce::jmax (16, row.getHeight() / 2);
     auto top = row.removeFromTop (lineH);
 

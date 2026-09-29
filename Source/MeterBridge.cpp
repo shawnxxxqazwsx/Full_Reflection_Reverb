@@ -75,9 +75,12 @@ void MeterBridge::paint (juce::Graphics& g)
     g.drawLine (rule.getX(), y, rule.getX() - 4.0f, y - 4.0f, 1.0f);
     g.drawLine (rule.getRight(), y, rule.getRight() + 4.0f, y - 4.0f, 1.0f);
 
-    g.setFont (font (11.0f, Weight::medium));
-    g.setColour (bypassed_ ? accent() : text3());
-    g.drawText (bypassed_ ? "BYPASSED" : "peak dBFS", head, juce::Justification::centredRight);
+    if (bypassed_)
+    {
+        g.setFont (font (11.0f, Weight::medium));
+        g.setColour (accent());
+        g.drawText ("BYPASSED", head, juce::Justification::centredRight);
+    }
 
     const auto area = barArea();
     const float colW = area.getWidth() / (float) numChannels;
