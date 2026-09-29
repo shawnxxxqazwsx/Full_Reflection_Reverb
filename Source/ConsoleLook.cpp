@@ -1,6 +1,8 @@
 #include "ConsoleLook.h"
 
+#include <cmath>
 #include <map>
+#include <vector>
 
 namespace fr::ui
 {
@@ -55,8 +57,9 @@ namespace
         return cache.emplace (key, std::move (img)).first->second;
     }
 
-    // Regular grid of identical round dots on the near-black knob face.
-    // Cached per face radius. Drawn only inside the disc, never on the rim.
+    // Reference black face, radius 261.5 px: square lattice pitch 21 px, soft dots
+    // (gaussian sigma 1.95 px, peak grey 69). Brightness holds near the middle,
+    // then falls off and is gone at the rim. Same ratios on every knob.
     const juce::Image& knobDiscTexture (float faceRadius)
     {
         const int key = juce::roundToInt (faceRadius * 4.0f);
@@ -65,24 +68,45 @@ namespace
             return found->second;
 
         const float face = (float) key / 4.0f;
-        constexpr int scale = 4;
-        // Even pitch in screen pixels, same dot size on every face.
-        constexpr float pitchPx = 3.6f;
-        constexpr float dotRPx = 0.72f;
-        const int dim = juce::jmax (1, (int) std::ceil (face * 2.0f * (float) scale));
-        juce::Image img (juce::Image::ARGB, dim, dim, true);
+        const int lowDim = juce::jmax (1, juce::roundToInt (face * 2.0f));
+        juce::Image img (juce::Image::ARGB, lowDim, lowDim, true);
+        if (face < 2.0f)
+            return cache.emplace (key, std::move (img)).first->second;
 
-        const float cx = (float) dim * 0.5f;
-        const float cy = (float) dim * 0.5f;
-        const float faceS = face * (float) scale;
-        const float pitch = pitchPx * (float) scale;
-        const float dotR = dotRPx * (float) scale;
-        // Keep each dot fully inside the black face so it cannot touch the rim.
-        const float limit = juce::jmax (0.0f, faceS - dotR - 0.5f * (float) scale);
-        const float limitSq = limit * limit;
+        constexpr int scale = 8;
+        constexpr float kRefFace = 261.5f;
+        constexpr float kPitch = 21.0f / kRefFace;
+        constexpr float kSigma = 1.95f / kRefFace;
+        const int highDim = lowDim * scale;
+        const float cx = (float) highDim * 0.5f;
+        const float cy = (float) highDim * 0.5f;
+        const float faceS = (float) highDim * 0.5f;
+        const float pitch = faceS * kPitch;
+        const float sigma = faceS * kSigma;
+        const float inv2s2 = 1.0f / (2.0f * sigma * sigma);
+        const float reach = 4.5f * sigma;
+        const float reach2 = reach * reach;
 
-        juce::Graphics ig (img);
-        ig.setColour (juce::Colour (0xff4A4C54));
+        auto fade = [] (float rNorm) noexcept
+        {
+            constexpr float rs[] = { 0.00f, 0.20f, 0.35f, 0.50f, 0.60f, 0.70f, 0.80f, 0.88f, 0.94f, 0.97f, 1.00f };
+            constexpr float as[] = { 1.00f, 0.96f, 0.90f, 0.80f, 0.70f, 0.58f, 0.42f, 0.30f, 0.22f, 0.16f, 0.00f };
+            if (rNorm <= 0.0f)
+                return 1.0f;
+            if (rNorm >= 1.0f)
+                return 0.0f;
+            for (int i = 1; i < (int) (sizeof (rs) / sizeof (rs[0])); ++i)
+            {
+                if (rNorm <= rs[i])
+                {
+                    const float t = (rNorm - rs[i - 1]) / (rs[i] - rs[i - 1]);
+                    return as[i - 1] + t * (as[i] - as[i - 1]);
+                }
+            }
+            return 0.0f;
+        };
+
+        std::vector<float> hi ((size_t) highDim * (size_t) highDim, 0.0f);
         const int n = (int) std::ceil (faceS / pitch) + 1;
         for (int iy = -n; iy <= n; ++iy)
         {
@@ -90,9 +114,55 @@ namespace
             for (int ix = -n; ix <= n; ++ix)
             {
                 const float gx = (float) ix * pitch;
-                if (gx * gx + gy * gy > limitSq)
+                if (std::sqrt (gx * gx + gy * gy) > faceS + reach)
                     continue;
-                ig.fillEllipse (cx + gx - dotR, cy + gy - dotR, dotR * 2.0f, dotR * 2.0f);
+                const float dotX = cx + gx;
+                const float dotY = cy + gy;
+                const int x0 = juce::jlimit (0, highDim - 1, (int) std::floor (dotX - reach));
+                const int x1 = juce::jlimit (0, highDim - 1, (int) std::ceil (dotX + reach));
+                const int y0 = juce::jlimit (0, highDim - 1, (int) std::floor (dotY - reach));
+                const int y1 = juce::jlimit (0, highDim - 1, (int) std::ceil (dotY + reach));
+                for (int y = y0; y <= y1; ++y)
+                {
+                    const float py = ((float) y + 0.5f) - dotY;
+                    const float pry = ((float) y + 0.5f) - cy;
+                    for (int x = x0; x <= x1; ++x)
+                    {
+                        const float px = ((float) x + 0.5f) - dotX;
+                        const float d2 = px * px + py * py;
+                        if (d2 > reach2)
+                            continue;
+                        const float prx = ((float) x + 0.5f) - cx;
+                        const float rNorm = std::sqrt (prx * prx + pry * pry) / faceS;
+                        const float env = fade (rNorm);
+                        if (env <= 0.0f)
+                            continue;
+                        hi[(size_t) y * (size_t) highDim + (size_t) x] += std::exp (-d2 * inv2s2) * env;
+                    }
+                }
+            }
+        }
+
+        juce::Image::BitmapData data (img, juce::Image::BitmapData::writeOnly);
+        const float norm = 1.0f / (float) (scale * scale);
+        const auto ink = juce::Colour (0xff454545);
+        for (int y = 0; y < lowDim; ++y)
+        {
+            for (int x = 0; x < lowDim; ++x)
+            {
+                float sum = 0.0f;
+                const int hy0 = y * scale;
+                const int hx0 = x * scale;
+                for (int ky = 0; ky < scale; ++ky)
+                {
+                    const float* row = hi.data() + (size_t) (hy0 + ky) * (size_t) highDim + (size_t) hx0;
+                    for (int kx = 0; kx < scale; ++kx)
+                        sum += row[kx];
+                }
+                const float a = juce::jlimit (0.0f, 1.0f, sum * norm);
+                if (a < 1.0f / 255.0f)
+                    continue;
+                data.setPixelColour (x, y, ink.withAlpha (a));
             }
         }
 
@@ -190,9 +260,12 @@ void ConsoleLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int 
         const float rimThickness = (R >= 120.0f) ? 12.0f : juce::jlimit (3.4f, 13.0f, R * 0.145f);
         const float face = juce::jmax (1.0f, R - rimThickness);
         const auto& tex = knobDiscTexture (face);
-        g.drawImage (tex,
-                     c.x - face, c.y - face, face * 2.0f, face * 2.0f,
-                     0, 0, tex.getWidth(), tex.getHeight());
+        const float d = (float) tex.getWidth();
+        juce::Graphics::ScopedSaveState clip (g);
+        juce::Path disc;
+        disc.addEllipse (c.x - face, c.y - face, face * 2.0f, face * 2.0f);
+        g.reduceClipRegion (disc);
+        g.drawImage (tex, juce::Rectangle<float> (c.x - d * 0.5f, c.y - d * 0.5f, d, d));
     }
 
     auto angleOf = [&] (float v)
