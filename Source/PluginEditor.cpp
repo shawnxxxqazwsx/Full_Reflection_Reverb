@@ -314,7 +314,7 @@ void FullReflectionReverbEditor::setupPages()
 
     master.painter = [] (juce::Graphics& g)
     {
-        groupRule (g, 36.0f, 352.0f, 280.0f, "TAIL");
+        groupRule (g, 36.0f, 352.0f, 382.0f, "TAIL");
         groupRule (g, 404.0f, 696.0f, 402.0f, "T60");
     };
     character.painter = [] (juce::Graphics& g)
@@ -466,10 +466,10 @@ void FullReflectionReverbEditor::layoutConsole()
         pages_[i].setBounds (0, 0, kDesignW, kDesignH);
     }
 
-    preDelay_.place (194, 176, 234);
-    hfDamp_.place (118, 350);
-    modulation_.place (270, 350);
-    stereoWidth_.place (194, 496);
+    preDelay_.place (264, 204);
+    hfDamp_.place (92, 464);
+    modulation_.place (194, 464);
+    stereoWidth_.place (296, 464);
     t60Lo_.place (482, 488);
     t60Hi_.place (618, 488);
 
@@ -511,8 +511,8 @@ void FullReflectionReverbEditor::placeSharedKnobs()
     scatter_.setVisible (! advanced);
     if (tab_ == 0)
     {
-        earlyLate_.place (84, 176, 234);
-        scatter_.place (304, 176, 234);
+        scatter_.place (114, 150);
+        earlyLate_.place (114, 258);
     }
     else
     {
