@@ -28,8 +28,5 @@ namespace fr::ui
         juce::Font getPopupMenuFont() override;
 
         juce::Font getLabelFont (juce::Label&) override;
-
-    private:
-        static void drawHeroTicks (juce::Graphics&, juce::Point<float> c, float r, float a0, float a1);
     };
 }

@@ -10,7 +10,7 @@ namespace fr::ui
     enum class Tier   { hero, heroSmall, primary, compact };
     enum class Accent { gold, teal, split };
 
-    juce::Colour accentColour (Accent a);
+    juce::Colour accentColour (Accent a) noexcept;
 
     /** Rotary with incremental vertical drag, so Shift (fine) can be pressed or
         released mid-drag without the value jumping. Wheel, arrow keys, and

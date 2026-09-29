@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.12 — v2-4 console restyle (UI only)
+
+UI only. No DSP file, parameter ID, range, default or APVTS layout changed; stereo and immersive paths untouched. Size still does not write RT60.
+
+- **Art direction:** concept v2-4 replaces the retired `#121820` / gold / teal HD Cart palette. One theme, no switcher. Background `#F2F4F4`, single accent `#C8177A` on value arcs, the selected tab underline and meter fills. Flat white disc, 1 px edge, soft shadow (black 8 %, blur 5, offset +2 y), thin track, dot pointer at 64 % of the disc radius. All colours live in `Source/UiTokens.h`.
+- **Type:** OFL Inter (Regular / Medium / SemiBold) embedded via `BinaryData`. Design sizes are at least 10 px at 100 % scale (static SemiBold stands in for the concept's 650 title weight).
+- **Heroes, unchanged in order:** RT60 · Early/Late · meter bridge · Scatter · Dry/Wet. RT60 and Dry/Wet are Ø112, Early/Late and Scatter Ø95 (1.18×). Page knobs are Ø44. Early/Late still reads `E 30 · 70 L`.
+- **Meters:** IN / OUT / ER / LATE, solid accent bars, scale −60…+6 dBFS, same ballistics (instant attack, 35 dB/s release, 1.5 s peak hold). `BYPASSED` while bypassed. Decorative sound-rays stay in the header band and do not cross the meter block.
+- **Decoration (static, not hit-tested):** fine/major grid behind the hero row only, two header sound-rays, corner registration ticks, 45° end ticks on rules, footer sheet mark `FULL REFLECTION REVERB | SHEET 01 · ISM/FDN`. No format names on the sheet mark. Floating material words are not drawn; face materials still come from the Reflections menus.
+- **Pages:** five tabs kept (Master, Character, Low, Advanced, Reflections), each with small-caps group rules. Advanced is ENGINE / SOURCE / LISTENER. `Binaural (unused)` sits at the bottom of Advanced as a small dimmed checkbox; it is still stored and still unread by the audio path. Reflections is WALL / FACE TRIMS / FACE MATERIAL.
+- **Interaction unchanged from 1.2.11:** vertical drag, Shift (or Ctrl/Cmd) fine-drag, mouse wheel, double-click reset, hover footer help, focus ring, accessibility title and value, 75/100/125/150 % scaling.
+
 ## 1.2.11 — Knobs console polish (UI only)
 
 UI only. No DSP file, parameter ID, range, default or APVTS layout changed; stereo and immersive paths untouched. Size still does not write RT60.
