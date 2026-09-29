@@ -289,6 +289,7 @@ No version bump. Parameter IDs and ranges are unchanged. The one default change 
 
 UI only. No DSP file, parameter ID, range, default or APVTS layout changed; stereo and immersive paths untouched. Size still does not write RT60. Dry/Wet stays at its current default (38 %); the 100 % wet default belongs to the DSP change in PR #11.
 
+- **Knob disc fine-grain texture:** Added Baby Audio style fine-grain texture (matte injection-molded speckle) to the near-black center disc of every rotary knob on Master and Advanced (as well as Character and Reflections). Rendered deterministically under the colored track arc, pointer dot, and inner bevel so those remain crisp. The raised rim, meter bridge, panel, and buttons remain completely un-grained.
 - **Product name:** the user-visible name is **Lumora Veil** (ASCII). That is `getName()`, the centre-header title, the DAW plugin list, and the Standalone window title. Manufacturer code `FlRf`, plugin code `FrRv`, bundle id `com.fullreflection.reverb`, and every parameter ID are unchanged, so an existing session still finds and restores this plugin.
 - **Bundle filename:** `PRODUCT_NAME` renames the built bundles to `Lumora Veil.vst3`, `Lumora Veil.component`, and the Standalone app `Lumora Veil`. The CMake artefact folder stays `FullReflectionReverb_artefacts`. Remove a previously installed `Full Reflection Reverb.vst3`, `.component`, or Standalone app, or a host can show two entries for the same plugin code.
 
