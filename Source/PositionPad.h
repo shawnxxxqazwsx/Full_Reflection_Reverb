@@ -16,6 +16,8 @@ public:
     ~PositionPad() override;
 
     void paint (juce::Graphics&) override;
+    /** Clamped marker centre in this component, for tests and hit checks. */
+    juce::Point<float> markerPosition (bool source) const;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
