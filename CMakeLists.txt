@@ -37,6 +37,14 @@ if(FULLREFLECTION_BUILD_TESTS)
 
     enable_testing()
     add_test(NAME IsmSanityCheck COMMAND IsmSanityCheck)
+
+    add_executable(LoopShelfCheck
+        Tests/LoopShelf.cpp
+        Source/FdnReverb.cpp
+    )
+    target_include_directories(LoopShelfCheck PRIVATE Source)
+    target_compile_features(LoopShelfCheck PRIVATE cxx_std_17)
+    add_test(NAME LoopShelfCheck COMMAND LoopShelfCheck)
 endif()
 
 # ---------------------------------------------------------------------------

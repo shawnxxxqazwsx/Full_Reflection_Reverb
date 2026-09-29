@@ -280,7 +280,8 @@ void FdnReverb::reset() noexcept
     {
         std::fill (lines_[(size_t) i].begin(), lines_[(size_t) i].end(), 0.0f);
         write_[(size_t) i] = 0;
-        lpState_[(size_t) i] = 0.0f;
+        shelfZ_[(size_t) i] = 0.0f;
+        hfZ_[(size_t) i] = 0.0f;
         modPhase_[(size_t) i] = kModPhase0[i];
         modSin_[(size_t) i] = std::sin (kModPhase0[i]);
         modCos_[(size_t) i] = std::cos (kModPhase0[i]);
@@ -460,7 +461,9 @@ void FdnReverb::tickSmoothers() noexcept
         {
             gain_[i] += a * (gainTarget_[i] - gain_[i]);
             gainHi_[i] += a * (gainHiTarget_[i] - gainHi_[i]);
+            gainHf_[i] += a * (gainHfTarget_[i] - gainHf_[i]);
         }
+        rebuildLoopShelves();
         const float dw = cfg_.lateWidth - widthSm_;
         if (dw > widthStep_)
             widthSm_ += widthStep_;
@@ -760,9 +763,13 @@ float FdnReverb::bridgeDrive (const float* pred, int pw, float predDelaySamples,
             s = i;
         }
     }
-    // absorb() on the first arrival: low = (1-p) s, y = gLo*low + gHi*(s-low).
-    const float p = dampPole_;
-    const float gLoop = (1.0f - p) * gain_[(size_t) s] + p * gainHi_[(size_t) s];
+    // The velvet bridge is the early→late join, not the decay curve.
+    // It keeps the previous first-arrival weight: the one-pole blend of
+    // the low-band gain and the HF-damped air-band gain. The shelf
+    // replaces that blend inside the loop only. Trim and timing stay.
+    const float p = bridgeBlend_;
+    const float gAir = gainHi_[(size_t) s] * gainHf_[(size_t) s];
+    const float gLoop = (1.0f - p) * gain_[(size_t) s] + p * gAir;
     // The bridge is only the shortest line. On the default room the tank's
     // first 20 ms is several lines, so one line sits under that body.
     // 1.35 keeps the worst wet bin about 12 dB under the early peak.
@@ -796,12 +803,12 @@ float FdnReverb::diffuseLong (int i, float x) noexcept
 
 float FdnReverb::absorb (int i, float s) noexcept
 {
-    // Complementary split around ~4 kHz. DC gain of this split = gLo
-    // (RT60 × T60 Low). The air band follows gHi.
-    const float p = dampPole_;
-    const float low = p * lpState_[i] + (1.0f - p) * s;
-    lpState_[i] = low;
-    const float y = gain_[i] * low + gainHi_[i] * (s - low);
+    // Low shelf: DC is T60 Low, Nyquist is the T60 High knob.
+    // HF shelf: DC is 1, Nyquist is the extra air-band shortening
+    // (HF damping, room keep, ceilingColor). Unity when that is off,
+    // so it is not folded into the T60 shelf.
+    float y = processFdnShelf (s, t60Shelf_[(size_t) i], shelfZ_[(size_t) i]);
+    y = processFdnShelf (y, hfShelf_[(size_t) i], hfZ_[(size_t) i]);
     // 8 Hz one-pole high-pass inside the loop. The all-ones mode would
     // otherwise circulate at gLo. Magnitude is ~1 above a few hundred hertz.
     const float R = dcBlockR_;
@@ -813,33 +820,70 @@ float FdnReverb::absorb (int i, float s) noexcept
     return hp;
 }
 
+void FdnReverb::rebuildLoopShelves() noexcept
+{
+    const float fs = std::max (1.0f, cfg_.sampleRate);
+    for (int i = 0; i < kLines; ++i)
+    {
+        t60Shelf_[(size_t) i] = fdnLowShelf (gain_[(size_t) i], gainHi_[(size_t) i],
+                                             kFdnBandSplitHz, fs);
+        hfShelf_[(size_t) i] = fdnLowShelf (1.0f, gainHf_[(size_t) i], kFdnBandSplitHz, fs);
+        if (hfShelf_[(size_t) i].b1 == 0.0f && hfShelf_[(size_t) i].a1 == 0.0f
+            && std::abs (hfShelf_[(size_t) i].b0 - 1.0f) <= 1.0e-6f)
+            hfZ_[(size_t) i] = 0.0f;
+    }
+}
+
+FdnReverb::LineAttenuation FdnReverb::lineAttenuation (int line) const noexcept
+{
+    LineAttenuation a;
+    if (line < 0 || line >= kLines)
+        return a;
+    a.t60 = t60Shelf_[(size_t) line];
+    a.hf = hfShelf_[(size_t) line];
+    return a;
+}
+
 void FdnReverb::updateGains() noexcept
 {
     const float fs = std::max (1.0f, cfg_.sampleRate);
-    float tLo = 0.0f, tHi = 0.0f;
+    float tLo = 0.0f, tHiFull = 0.0f;
     lateT60Bands (cfg_.rt60, cfg_.t60LoRatio, cfg_.t60HiRatio, cfg_.hfDamping,
-                  cfg_.roomMean, cfg_.ceilingColor, tLo, tHi);
-    // ~4 kHz split: body follows T60 Low, air follows T60 High.
-    dampPole_ = std::exp (-kTwoPi * 4000.0f / fs);
+                  cfg_.roomMean, cfg_.ceilingColor, tLo, tHiFull);
+    // Shelf ends are the two knobs. HF damping stays on its own shelf.
+    const float tHiKnob = lateT60KnobBand (cfg_.rt60, cfg_.t60HiRatio);
+    bridgeBlend_ = std::exp (-kTwoPi * kFdnBandSplitHz / fs);
     dcBlockR_ = std::exp (-kTwoPi * 8.0f / fs);
     gainSmoothCoeff_ = 1.0f - std::exp (-1.0f / (fs * 0.020f));
     widthStep_ = 1.0f / (fs * 0.020f);
-    const float pole = dampPole_;
 
     for (int i = 0; i < kLines; ++i)
     {
         // Gains follow the destination length so T60 tracks the knob while
-        // the read is still crossfading.
+        // the read is still crossfading. A new length is the old gains
+        // raised to m2/m1; fdnLoopGain is that power, not a new design.
         const float m = delayTarget_[i] > 1.0f ? delayTarget_[i]
                                                 : (delayNow_[i] > 1.0f ? delayNow_[i]
                                                                         : (float) std::max (1, length_[i]));
-        gainTarget_[(size_t) i] = clampf (std::pow (10.0f, -3.0f * m / (tLo * fs)), 0.0f, 0.999f);
-        gainHiTarget_[(size_t) i] = clampf (std::pow (10.0f, -3.0f * m / (tHi * fs)), 0.0f, 0.999f);
-        lp_[(size_t) i] = pole;
+        gainTarget_[(size_t) i] = fdnLoopGain (m, tLo, fs);
+        gainHiTarget_[(size_t) i] = fdnLoopGain (m, tHiKnob, fs);
+        const float gFull = fdnLoopGain (m, tHiFull, fs);
+        const float gKnob = gainHiTarget_[(size_t) i];
+        float gHf = 1.0f;
+        if (gKnob > 1.0e-8f)
+            gHf = gFull / gKnob;
+        // Keeps and HF damping only shorten the air band, so this Nyquist
+        // gain stays at or below 1. A hair over 1 is float noise.
+        if (! std::isfinite (gHf) || gHf > 1.0f)
+            gHf = 1.0f;
+        if (gHf < 0.0f)
+            gHf = 0.0f;
+        gainHfTarget_[(size_t) i] = gHf;
         if (! heardAudio_)
         {
             gain_[(size_t) i] = gainTarget_[(size_t) i];
             gainHi_[(size_t) i] = gainHiTarget_[(size_t) i];
+            gainHf_[(size_t) i] = gainHfTarget_[(size_t) i];
         }
     }
 
@@ -851,6 +895,7 @@ void FdnReverb::updateGains() noexcept
         inputScale_ = inputScaleTarget_;
         widthSm_ = cfg_.lateWidth;
     }
+    rebuildLoopShelves();
 }
 
 float FdnReverb::tunedDelaySeconds() const noexcept

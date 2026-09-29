@@ -1039,21 +1039,31 @@ inline float lateTailLift (float rt60) noexcept
     return 1.0f + 0.45f * u;
 }
 
+/** One T60 knob times RT60. No HF damping, room keep, or ceilingColor.
+    Shared by the low shelf's two ends so T60 Low and T60 High stay the
+    same map. */
+inline float lateT60KnobBand (float rt60, float ratio) noexcept
+{
+    const float t60 = clampf (rt60, 0.15f, 12.0f);
+    const float r = clampf (ratio, 0.25f, 2.25f);
+    return clampf (t60 * r, 0.12f, 14.0f);
+}
+
 /** Honest late T60 split. t60Lo = RT60 × T60 Low (1 = identity).
     t60Hi = RT60 × T60 High × HF damping × room/ceiling keep.
     At HF damping 0, roomKeep and ceilKeep are 1: no extra air-band
     shortening from room size or ceilingColor. Those keeps fade toward
     the pre-batch (a915317) formulas and match them exactly once HF
     damping is at or above the default 0.28. HF damping shortens the
-    air band only — it does not freeze that band near 1 s. */
+    air band only — it does not freeze that band near 1 s. The shelf
+    that connects the two knobs does not include this shortening. */
 inline void lateT60Bands (float rt60, float t60LoRatio, float t60HiRatio,
                           float hfDamping, float roomMean, float ceilingColor,
                           float& t60Lo, float& t60Hi) noexcept
 {
     const float t60 = clampf (rt60, 0.15f, 12.0f);
-    const float loR = clampf (t60LoRatio, 0.25f, 2.25f);
     const float hiR = clampf (t60HiRatio, 0.25f, 2.25f);
-    t60Lo = clampf (t60 * loR, 0.12f, 14.0f);
+    t60Lo = lateT60KnobBand (rt60, t60LoRatio);
     const float hf = clampf (hfDamping, 0.0f, 1.0f);
     const float hfKeep = 1.0f / (1.0f + 2.6f * hf); // 0 → 1, 0.28 → ~0.58, 1 → ~0.28
     const float room = std::max (roomMean, 1.5f);
@@ -1074,6 +1084,113 @@ inline void lateT60Bands (float rt60, float t60LoRatio, float t60HiRatio,
         ceilKeep = ceilKeepFix * (1.0f - k) + ceilKeepOld * k;
     }
     t60Hi = clampf (t60 * hiR * hfKeep * roomKeep * ceilKeep, 0.08f, 14.0f);
+}
+
+/** Low/high boundary of the FDN loop attenuation. The one-pole split
+    used this frequency. The low shelf keeps it. Not the 300 Hz example
+    in Välimäki, Prawda, and Schlecht, IEEE SPL 31, 2024. */
+inline constexpr float kFdnBandSplitHz = 4000.0f;
+
+/** Per-loop gain for a delay of `delaySamples` and a target T60.
+    Same ceiling as the old constant loop gains (strictly below 1). */
+inline float fdnLoopGain (float delaySamples, float t60Seconds, float sampleRate) noexcept
+{
+    const float fs = std::max (1.0f, sampleRate);
+    const float t60 = std::max (t60Seconds, 1.0e-3f);
+    const float m = std::max (delaySamples, 1.0f);
+    return clampf (std::pow (10.0f, -3.0f * m / (t60 * fs)), 0.0f, 0.999f);
+}
+
+/** First-order low-shelf attenuation. Direct form, a0 = 1.
+    DC gain is gDc, Nyquist gain is gNyquist.
+    Välimäki, Prawda, Schlecht, "Two-Stage Attenuation Filter for
+    Artificial Reverberation", IEEE Signal Processing Letters 31, 2024,
+    eq. (6): the first stage only. G = gDc/gNyquist, u = tan(ωc/2),
+    H(z) = gNyquist · (G u + √G + (G u − √G) z⁻¹) / (u + √G + (u − √G) z⁻¹).
+    A longer delay does not redesign this filter: raise both gains to
+    m2/m1 and run the same formula at the same crossover. */
+struct FdnShelfCoeffs
+{
+    float b0 = 1.0f;
+    float b1 = 0.0f;
+    float a1 = 0.0f;
+};
+
+inline FdnShelfCoeffs fdnLowShelf (float gDc, float gNyquist, float crossoverHz,
+                                   float sampleRate) noexcept
+{
+    FdnShelfCoeffs s;
+    const float fs = std::max (1.0f, sampleRate);
+    float gL = gDc;
+    float gH = gNyquist;
+    if (! std::isfinite (gL) || ! (gL > 1.0e-8f))
+        gL = 1.0e-8f;
+    if (! std::isfinite (gH) || ! (gH > 1.0e-8f))
+        gH = 1.0e-8f;
+
+    if (std::abs (gL - gH) <= 1.0e-6f * std::max (gL, gH))
+    {
+        s.b0 = gL;
+        s.b1 = 0.0f;
+        s.a1 = 0.0f;
+        return s;
+    }
+
+    float fc = crossoverHz;
+    if (! std::isfinite (fc) || ! (fc > 1.0f))
+        fc = kFdnBandSplitHz;
+    const float nyquist = 0.5f * fs;
+    fc = std::min (fc, nyquist * 0.98f);
+    const float u = std::tan (kPi * fc / fs);
+    const float G = gL / gH;
+    const float sqrtG = std::sqrt (G);
+    const float den = u + sqrtG;
+    const float inv = 1.0f / den;
+    const float Gu = G * u;
+    s.b0 = gH * (Gu + sqrtG) * inv;
+    s.b1 = gH * (Gu - sqrtG) * inv;
+    s.a1 = (u - sqrtG) * inv;
+    return s;
+}
+
+/** |H| of one shelf. freqHz ≤ 0 is DC. freqHz ≥ Nyquist is Nyquist. */
+inline float fdnShelfMagnitude (const FdnShelfCoeffs& c, float freqHz, float sampleRate) noexcept
+{
+    const float fs = std::max (1.0f, sampleRate);
+    if (! (freqHz > 0.0f))
+    {
+        const float den = 1.0f + c.a1;
+        return std::abs (den) > 1.0e-20f ? std::abs (c.b0 + c.b1) / std::abs (den) : 0.0f;
+    }
+    if (freqHz >= 0.5f * fs)
+    {
+        const float den = 1.0f - c.a1;
+        return std::abs (den) > 1.0e-20f ? std::abs (c.b0 - c.b1) / std::abs (den) : 0.0f;
+    }
+    const float w = kTwoPi * freqHz / fs;
+    const float cw = std::cos (w);
+    const float sw = std::sin (w);
+    const float nr = c.b0 + c.b1 * cw;
+    const float ni = -c.b1 * sw;
+    const float dr = 1.0f + c.a1 * cw;
+    const float di = -c.a1 * sw;
+    const float dm = std::sqrt (dr * dr + di * di);
+    if (! (dm > 1.0e-20f))
+        return 0.0f;
+    return std::sqrt (nr * nr + ni * ni) / dm;
+}
+
+/** One sample of the shelf. Transposed direct form II. */
+inline float processFdnShelf (float x, const FdnShelfCoeffs& c, float& z) noexcept
+{
+    const float y = c.b0 * x + z;
+    float nz = c.b1 * x - c.a1 * y;
+    if (! std::isfinite (nz) || std::abs (nz) < 1.0e-20f)
+        nz = 0.0f;
+    z = nz;
+    if (! std::isfinite (y))
+        return 0.0f;
+    return y;
 }
 
 /** Fraction of last-order IS energy treated as leftover that would have

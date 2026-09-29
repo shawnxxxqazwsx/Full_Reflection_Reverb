@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased: DSP batch 5
+
+No version bump. Parameter IDs and ranges are unchanged. No new parameter. No third-octave GEQ. No limiter. UI, manufacturer, and bundle id are unchanged. Modulation, velvet noise, air absorption, `wetSettingGain`, and the early-to-late handoff gain are unchanged. This branch stacks on DSP batch 4 (`78be57a`).
+
+- **FDN loop attenuation.** Each delay line used two constant gains blended by a one-pole at 4 kHz. That blend is the low-band gain at DC and does not reach the high-band gain at Nyquist, so T60 Low and T60 High were not the two ends of one curve. The blend inside the loop is now the first-order low shelf of Välimäki, Prawda, and Schlecht (IEEE SPL 31, 2024, eq. 6), the pre-filter only. Crossover stays at 4 kHz. The paper’s 300 Hz example is not used.
+
+  The shelf endpoints are the two existing knobs. DC gain is \(10^{-3 m / (T_{60,\mathrm{lo}} f_s)}\) with \(T_{60,\mathrm{lo}} = \mathrm{RT60}\times\texttt{t60Lo}\). Nyquist gain is the same formula with \(T_{60,\mathrm{hi,knob}} = \mathrm{RT60}\times\texttt{t60Hi}\). HF damping, room keep, and `ceilingColor` stay on a second shelf cascaded after it: DC gain 1, Nyquist gain \(g(T_{60,\mathrm{hi}})/g(T_{60,\mathrm{hi,knob}})\), same crossover. At HF damping 0 with those keeps at 1 the second shelf is unity, so the shortening is not inside the T60 shelf. \(T_{60,\mathrm{hi}}\) is still \(\mathrm{RT60}\times\texttt{t60Hi}\times\) HF damping × the keeps. A longer delay raises both endpoint gains to \(m_2/m_1\) and reuses the same crossover. `LoopShelfCheck` locks DC, Nyquist, the 4 kHz geometric mean, and that length scaling.
+
+- **T60, remeasured.** HF 0 and both T60 knobs at 1 collapse the shelf to the old constant gain. Schroeder T30 (HF 0, knob 3.20 s) is unchanged: broadband **3.317 / 3.289 / 3.290 s** and 6–10 kHz **3.326 / 3.296 / 3.301 s** at modulation 0 / 30% / 100%. With HF damping on, 6–10 kHz moves toward the air-band target because Nyquist is actually \(g(T_{60,\mathrm{hi}})\):
+
+  | Case | Before | After | Air-band target |
+  | --- | ---: | ---: | ---: |
+  | Factory broadband, HF 0.28, mod 30%, room 4.333 m | 2.571 s | **2.509 s** | body 3.20 / air 1.852 |
+  | Factory 6–10 kHz, same point | 2.295 s | **2.073 s** | 1.852 s |
+  | Dome broadband, HF 0.28, mod 0, room 15.333 m | 2.478 s | **2.480 s** | |
+  | Dome 6–10 kHz, same point | 1.945 s | **1.679 s** | 1.408 s |
+
+  `IsmSanityCheck` still requires factory broadband inside **2.50–2.72 s**, HF 0 within 10% of 3.20 s, and the dome air band shorter at HF 0.28 than at HF 0. The 8 Hz loop high-pass is still a separate stage after the shelves.
+
+- **Join level.** The velvet bridge still uses the old one-pole first-arrival weight, trim 1.35, and the same timing. `handoffGainFromEdr` is untouched. One pass of the shelf is darker than the old blend, so a broadband impulse’s late onset is quieter. Studio Live, RT60 0.35 s, HF 0.35: join/pre **0.0848 → 0.0749**. The assert is now 0.070 (was 0.080). The 4 ms handoff bins: peak still **28 ms at −20.71 dB**; deepest later bin **52 ms at −32.68 dB** (**11.97 dB** down; previous tree **11.85 dB**; assert remains 13.5 dB). After the fade, FDN is **−19.06 dB** (was **−18.88 dB**).
+- **Sub-40 Hz and the processor.** On `FdnReverb::process` at RT60 8 s, HF 0.28, the 7–8 s / 4–5 s sub-40 Hz ratio stays **0.720** and the late low-passed energy stays **4.22e-5**. Its share of broadband moves **0.0194 → 0.0216** because the air band is shorter (`eAll/n` 2.173e-3 → 1.950e-3), not because the sub is growing. `FrrDspBatch2` allows that share up to 0.030 (was 0.020). Constant-input tail mean is **−3.90e-5**. Through `processBlock` at the shipped defaults: 125–250 Hz **3.306 s**, 500 Hz–1 kHz **3.117 s** (previous tree documented 3.146 s; still inside ±10% of 3.20 s), 6–10 kHz **2.072 s**, broadband reference **2.496 s**. Unmodulated L/R correlation stays **0.570**, modulated **0.512**. The 2×2×2 HOA3 peak cell stays **+9.02 / +21.02 dBFS**. `FrrDspBatch1` still passes. The five K-weight trims were not refit. Gated loudness versus encoded dry moved because the air band is shorter: stereo **−1.05 → −1.24 LU** (38% mix −0.31), 9.1.6 **−0.81 → −0.98**, ITU **−0.70 → −0.87**, Auro **−1.35 → −1.52**, FOA **−0.68 → −0.73** (W-only −0.35), HOA2 **−0.68 → −0.72** (W-only −0.04), HOA3 **−0.66 → −0.69** (W-only +0.11). Grid spreads: stereo **−2.86…−0.61**, 9.1.6 **−1.31…−0.39**, HOA3 **−1.87…−0.57**, ITU **−1.14…−0.24**, Auro **−1.78…−0.99**, FOA **−1.82…−0.60**, HOA2 **−1.89…−0.59**. Stereo level-linearity stays **−1.24 LU**. Transient **−0.74 LU**. Air knob 0 / 0.02 on the default room is **−1.13 / −1.48 LU**; the cathedral early corner stays **−0.12 / −2.59**. 44.1 kHz **−1.17 LU**, T30 **3.117 s**; 96 kHz **−1.26 LU**, T30 **3.173 s**. The window stays **−4.50…+2.15 LU**. HOA W-only stays **−3…+0.25 LU**.
+
 ## Unreleased: DSP batch 4
 
 No version bump. Parameter IDs and ranges are unchanged. `dryWet` stays default 1.0. Size still does not write RT60. The five K-weight trims and the bus ratios \(R\) are not refit. There is no limiter and no soft clip. This branch stacks on the squash of batches 1–3 (`5a7cdf7`). The loudness window stays **−4.50…+2.15 LU**. HOA W-only stays **−3…+0.25 LU**. It was not widened.
