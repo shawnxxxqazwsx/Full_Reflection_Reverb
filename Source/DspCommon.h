@@ -149,23 +149,81 @@ inline float iso9613AlphaDbPerM (float freqHz) noexcept
     return 8.686f * f * f * (classical + (termO + termN) / relax);
 }
 
+/** High-shelf coefficients, normalized a0 = 1.
+    Identity (b0 = 1, rest 0) is a bypass. */
+struct AirShelfCoeffs
+{
+    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+};
+
 struct AirFilter
 {
     float pole = 0.0f; // one-pole g; 0 = bypass
     float gain = 1.0f; // broadband multiplier on the Habets amplitude
+    AirShelfCoeffs shelf {};
 };
 
-/** Distance law for the existing `airAbsorption` knob (0…0.02, default 0.0012).
-    The knob stays a 1/m scale. It is not α in dB/m.
-    0 bypasses (Habets exact). 0.0012 means 1× the ISO coefficient below.
-    Matched frequencies are 1 kHz and 8 kHz only:
-      |H(f)| · gain = 10^(−α_iso(f) · r · (airAbsorption/0.0012) / 20)
-    The one-pole is that ratio, not α(f) at any other frequency.
-    Below 1 kHz the level stays at the 1 kHz loss (a little too much bass absorption).
-    A one-pole can give at most ~18 dB more loss at 8 kHz than at 1 kHz; longer
-    paths at a high knob saturate there. The 1 kHz term does not saturate.
-    `process` still skips poles ≤ 1e-6 (they are already transparent). */
-inline AirFilter airFilterFromDistance (float distanceM, float sampleRate, float airAbsorption) noexcept
+inline bool airShelfIsIdentity (const AirShelfCoeffs& s) noexcept
+{
+    return std::abs (s.b0 - 1.0f) <= 1.0e-6f
+        && std::abs (s.b1) <= 1.0e-6f
+        && std::abs (s.b2) <= 1.0e-6f
+        && std::abs (s.a1) <= 1.0e-6f
+        && std::abs (s.a2) <= 1.0e-6f;
+}
+
+/** RBJ high shelf. db = 0 is unity. Negative db cuts above f0; the lows stay at 0 dB. */
+inline AirShelfCoeffs airHighShelf (float f0Hz, float db, float Q, float sampleRate) noexcept
+{
+    AirShelfCoeffs s;
+    if (db > -0.05f)
+        return s;
+    const float fs = std::max (1000.0f, sampleRate);
+    const float A = std::pow (10.0f, db * 0.025f); // 10^(dB/40)
+    const float f0 = clampf (f0Hz, 100.0f, fs * 0.45f);
+    const float w0 = kTwoPi * f0 / fs;
+    const float cw = std::cos (w0);
+    const float sw = std::sin (w0);
+    const float alpha = sw / (2.0f * std::max (Q, 0.25f));
+    const float sA = std::sqrt (std::max (A, 1.0e-10f));
+    const float b0 = A * ((A + 1.0f) + (A - 1.0f) * cw + 2.0f * sA * alpha);
+    const float b1 = -2.0f * A * ((A - 1.0f) + (A + 1.0f) * cw);
+    const float b2 = A * ((A + 1.0f) + (A - 1.0f) * cw - 2.0f * sA * alpha);
+    const float a0 = (A + 1.0f) - (A - 1.0f) * cw + 2.0f * sA * alpha;
+    const float a1 = 2.0f * ((A - 1.0f) - (A + 1.0f) * cw);
+    const float a2 = (A + 1.0f) - (A - 1.0f) * cw - 2.0f * sA * alpha;
+    const float inv = 1.0f / std::max (std::abs (a0), 1.0e-12f);
+    s.b0 = b0 * inv;
+    s.b1 = b1 * inv;
+    s.b2 = b2 * inv;
+    s.a1 = a1 * inv;
+    s.a2 = a2 * inv;
+    return s;
+}
+
+inline float airShelfMag (const AirShelfCoeffs& s, float freqHz, float sampleRate) noexcept
+{
+    if (airShelfIsIdentity (s))
+        return 1.0f;
+    const float fs = std::max (1.0f, sampleRate);
+    const float w = kTwoPi * std::max (1.0f, freqHz) / fs;
+    const float c1 = std::cos (w);
+    const float s1 = std::sin (w);
+    const float c2 = std::cos (2.0f * w);
+    const float s2 = std::sin (2.0f * w);
+    const float reB = s.b0 + s.b1 * c1 + s.b2 * c2;
+    const float imB = -(s.b1 * s1 + s.b2 * s2);
+    const float reA = 1.0f + s.a1 * c1 + s.a2 * c2;
+    const float imA = -(s.a1 * s1 + s.a2 * s2);
+    const float num = std::sqrt (reB * reB + imB * imB);
+    const float den = std::sqrt (std::max (reA * reA + imA * imA, 1.0e-20f));
+    return num / den;
+}
+
+/** One-pole matched only at 1 kHz and 8 kHz. Batch 3 model, kept so the
+    shelf fit can see what that stage did below 8 kHz, and so tests can
+    print the old error next to the new one. Not what `process` runs. */
+inline AirFilter airOnePoleOnlyFromDistance (float distanceM, float sampleRate, float airAbsorption) noexcept
 {
     AirFilter out;
     if (airAbsorption <= 1.0e-8f)
@@ -188,9 +246,6 @@ inline AirFilter airFilterFromDistance (float distanceM, float sampleRate, float
         return std::sqrt (num / std::max (den, 1.0e-12f));
     };
 
-    // Digital one-pole, not the analog 1/sqrt(1+(f/fc)^2) curve. Binary search
-    // g so |H(8 kHz)| / |H(1 kHz)| equals the ISO tilt. A one-pole bottoms out
-    // near g→1; if the tilt is steeper than that, keep g at the 180 Hz floor.
     float g = 0.0f;
     if (tilt > 0.02f)
     {
@@ -213,10 +268,362 @@ inline AirFilter airFilterFromDistance (float distanceM, float sampleRate, float
             g = floorG;
     }
     out.pole = g;
-
     const float target1k = std::pow (10.0f, -a1 * 0.05f);
     out.gain = target1k / std::max (mag (g, 1000.0f), 1.0e-4f);
     return out;
+}
+
+namespace detail
+{
+
+inline float airPoleMagCos (float g, float cosine) noexcept
+{
+    if (g <= 1.0e-10f)
+        return 1.0f;
+    const float den = 1.0f - 2.0f * g * cosine + g * g;
+    return (1.0f - g) / std::sqrt (std::max (den, 1.0e-18f));
+}
+
+inline float airShelfMagCS (const AirShelfCoeffs& s, float c1, float s1, float c2, float s2) noexcept
+{
+    if (airShelfIsIdentity (s))
+        return 1.0f;
+    const float reB = s.b0 + s.b1 * c1 + s.b2 * c2;
+    const float imB = -(s.b1 * s1 + s.b2 * s2);
+    const float reA = 1.0f + s.a1 * c1 + s.a2 * c2;
+    const float imA = -(s.a1 * s1 + s.a2 * s2);
+    return std::sqrt (reB * reB + imB * imB) / std::sqrt (std::max (reA * reA + imA * imA, 1.0e-20f));
+}
+
+struct AirTrig
+{
+    float c1 = 1.0f, s1 = 0.0f, c2 = 1.0f, s2 = 0.0f, cosine = 1.0f;
+    float hz = 0.0f;
+    bool live = false;
+};
+
+inline AirTrig airTrigAt (float hz, float fs) noexcept
+{
+    AirTrig t;
+    t.hz = hz;
+    t.live = hz > 0.0f && hz < fs * 0.49f;
+    if (! t.live)
+        return t;
+    const float w = kTwoPi * hz / fs;
+    t.c1 = std::cos (w);
+    t.s1 = std::sin (w);
+    t.c2 = std::cos (2.0f * w);
+    t.s2 = std::sin (2.0f * w);
+    t.cosine = t.c1;
+    return t;
+}
+
+/** One-pole plus a high shelf. `xMeters` is distance × (airAbsorption/0.0012).
+    The one-pole is solved so 1 kHz and 8 kHz stay on the ISO magnitude after
+    the shelf, unless that pole would make 200 Hz more than 1 dB hotter than
+    1 kHz. Shelf Q and depth are a short grid chosen so 16 kHz follows
+    ISO 9613-1. A shelf whose skirt already lifts 200 Hz is rejected, so the
+    200 m design clamp leaves the highs short rather than boosting the lows.
+    Paths are quantised to 0.25 m. */
+inline AirFilter designAirFilter (float xMeters, float sampleRate) noexcept
+{
+    AirFilter out;
+    const float fs = std::max (1000.0f, sampleRate);
+    const float x = clampf (xMeters, 0.0f, 200.0f);
+    if (x <= 1.0e-4f)
+        return out;
+
+    const float a1 = iso9613AlphaDbPerM (1000.0f) * x;
+    const float a8 = iso9613AlphaDbPerM (8000.0f) * x;
+    const float tilt = a8 - a1;
+    if (tilt <= 0.02f)
+    {
+        const float target1k = std::pow (10.0f, -a1 * 0.05f);
+        out.gain = target1k;
+        return out;
+    }
+
+    const AirTrig t1 = airTrigAt (1000.0f, fs);
+    const AirTrig tLo = airTrigAt (200.0f, fs);
+    const AirTrig t2 = airTrigAt (2000.0f, fs);
+    const AirTrig t4 = airTrigAt (4000.0f, fs);
+    const AirTrig t8 = airTrigAt (8000.0f, fs);
+    const AirTrig t10 = airTrigAt (10000.0f, fs);
+    const AirTrig t12 = airTrigAt (12000.0f, fs);
+    const AirTrig t16 = airTrigAt (16000.0f, fs);
+    const AirTrig t18 = airTrigAt (18000.0f, fs);
+    const AirTrig t20 = airTrigAt (20000.0f, fs);
+    const float fShelf = std::min (15200.0f, fs * 0.45f);
+    const float cosShelf = std::cos (kTwoPi * fShelf / fs);
+    const float sinShelf = std::sin (kTwoPi * fShelf / fs);
+
+    const float target1 = std::pow (10.0f, -a1 * 0.05f);
+    const float want81 = std::pow (10.0f, -tilt * 0.05f);
+    // Same 180 Hz floor as the one-pole stage. A darker pole restores 1 kHz
+    // with a broadband gain and leaves the lows hot.
+    const float floorG = std::exp (-kTwoPi * 180.0f / fs);
+
+    const AirFilter legacy = airOnePoleOnlyFromDistance (x, fs, 0.0012f);
+    auto legacyErr = [&] (const AirTrig& tr) noexcept
+    {
+        if (! tr.live)
+            return 0.0f;
+        const float m = legacy.gain * airPoleMagCos (legacy.pole, tr.cosine);
+        const float iso = std::pow (10.0f, -iso9613AlphaDbPerM (tr.hz) * x * 0.05f);
+        return 20.0f * std::log10 (std::max (m, 1.0e-12f) / std::max (iso, 1.0e-12f));
+    };
+    const float leg2 = legacyErr (t2);
+    const float leg4 = legacyErr (t4);
+
+    float bestScore = 1.0e30f;
+    float bestQ = 0.5f;
+    float bestDb = 0.0f;
+
+    auto consider = [&] (float Q, float db) noexcept
+    {
+        Q = clampf (Q, 0.35f, 2.80f);
+        db = std::min (0.0f, std::max (-48.0f, db));
+        // Shelf built with the precomputed w0 so the grid does not repeat the trig.
+        AirShelfCoeffs shelf;
+        if (db <= -0.05f)
+        {
+            const float A = std::pow (10.0f, db * 0.025f);
+            const float alpha = sinShelf / (2.0f * std::max (Q, 0.25f));
+            const float sA = std::sqrt (std::max (A, 1.0e-10f));
+            const float b0 = A * ((A + 1.0f) + (A - 1.0f) * cosShelf + 2.0f * sA * alpha);
+            const float b1 = -2.0f * A * ((A - 1.0f) + (A + 1.0f) * cosShelf);
+            const float b2 = A * ((A + 1.0f) + (A - 1.0f) * cosShelf - 2.0f * sA * alpha);
+            const float a0 = (A + 1.0f) - (A - 1.0f) * cosShelf + 2.0f * sA * alpha;
+            const float a1 = 2.0f * ((A - 1.0f) - (A + 1.0f) * cosShelf);
+            const float a2 = (A + 1.0f) - (A - 1.0f) * cosShelf - 2.0f * sA * alpha;
+            const float inv = 1.0f / std::max (std::abs (a0), 1.0e-12f);
+            shelf.b0 = b0 * inv;
+            shelf.b1 = b1 * inv;
+            shelf.b2 = b2 * inv;
+            shelf.a1 = a1 * inv;
+            shelf.a2 = a2 * inv;
+            if (std::abs (shelf.a2) >= 0.999f || std::abs (shelf.a1) >= 1.0f + shelf.a2 - 1.0e-4f)
+                return;
+        }
+        const float s1 = airShelfMagCS (shelf, t1.c1, t1.s1, t1.c2, t1.s2);
+        const float s8 = airShelfMagCS (shelf, t8.c1, t8.s1, t8.c2, t8.s2);
+        const float target = want81 / std::max (s8 / std::max (s1, 1.0e-9f), 1.0e-9f);
+        auto bassDb = [&] (float pole) noexcept
+        {
+            if (! tLo.live)
+                return 0.0f;
+            const float mLo = airPoleMagCos (pole, tLo.cosine)
+                            * airShelfMagCS (shelf, tLo.c1, tLo.s1, tLo.c2, tLo.s2);
+            const float m1 = airPoleMagCos (pole, t1.cosine) * s1;
+            return 20.0f * std::log10 (std::max (mLo, 1.0e-12f) / std::max (m1, 1.0e-12f));
+        };
+        // A shelf that is already hotter at 200 Hz than at 1 kHz cannot be
+        // gain-matched at 1 kHz without lifting the lows.
+        if (bassDb (0.0f) > 1.0f)
+            return;
+        float gHi = floorG;
+        if (bassDb (floorG) > 1.0f)
+        {
+            float loB = 0.0f, hiB = floorG;
+            for (int n = 0; n < 16; ++n)
+            {
+                const float mid = 0.5f * (loB + hiB);
+                if (bassDb (mid) > 1.0f)
+                    hiB = mid;
+                else
+                    loB = mid;
+            }
+            gHi = loB;
+        }
+        auto pr = [&] (float g) noexcept
+        {
+            return airPoleMagCos (g, t8.cosine) / std::max (airPoleMagCos (g, t1.cosine), 1.0e-9f);
+        };
+        float g = 0.0f;
+        if (target >= pr (0.0f))
+            g = 0.0f;
+        else if (target <= pr (gHi))
+            g = gHi;
+        else
+        {
+            float lo = 0.0f, hi = gHi;
+            for (int n = 0; n < 16; ++n)
+            {
+                const float mid = 0.5f * (lo + hi);
+                if (pr (mid) > target)
+                    lo = mid;
+                else
+                    hi = mid;
+            }
+            g = 0.5f * (lo + hi);
+        }
+        const float gain = target1 / std::max (airPoleMagCos (g, t1.cosine) * s1, 1.0e-9f);
+        auto errOf = [&] (const AirTrig& tr) noexcept
+        {
+            if (! tr.live)
+                return 0.0f;
+            const float m = gain * airPoleMagCos (g, tr.cosine)
+                          * airShelfMagCS (shelf, tr.c1, tr.s1, tr.c2, tr.s2);
+            const float iso = std::pow (10.0f, -iso9613AlphaDbPerM (tr.hz) * x * 0.05f);
+            return 20.0f * std::log10 (std::max (m, 1.0e-12f) / std::max (iso, 1.0e-12f));
+        };
+        const float e8 = errOf (t8);
+        const float e16 = t16.live ? errOf (t16) : 0.0f;
+        float score = e8 * e8 * 800.0f + e16 * e16 * 400.0f;
+        auto add = [&] (const AirTrig& tr, float w) noexcept
+        {
+            if (! tr.live)
+                return;
+            const float e = errOf (tr);
+            score += w * e * e;
+            if (tr.hz < 7500.0f)
+            {
+                const float leg = (tr.hz < 3000.0f) ? leg2 : leg4;
+                const float over = std::abs (e) - (std::abs (leg) + 0.35f);
+                if (over > 0.0f)
+                    score += 80.0f * over * over;
+            }
+        };
+        add (t10, 10.0f);
+        add (t12, 12.0f);
+        add (t18, 5.0f);
+        add (t20, 6.0f);
+        add (t4, 4.0f);
+        add (t2, 2.0f);
+        if (score < bestScore)
+        {
+            bestScore = score;
+            bestQ = Q;
+            bestDb = db;
+        }
+    };
+
+    for (int iq = 0; iq < 18; ++iq)
+    {
+        const float Q = 0.45f + (float) iq * 0.12f;
+        for (int id = 0; id < 34; ++id)
+            consider (Q, (float) id * -1.25f);
+    }
+    const float q0 = bestQ;
+    const float db0 = bestDb;
+    for (int iq = -5; iq <= 5; ++iq)
+        for (int id = -6; id <= 6; ++id)
+            consider (q0 + (float) iq * 0.03f, db0 + (float) id * 0.20f);
+
+    // Rebuild the winner once (the grid only stored Q and depth).
+    out.shelf = airHighShelf (fShelf, bestDb, bestQ, fs);
+    const float s1 = airShelfMagCS (out.shelf, t1.c1, t1.s1, t1.c2, t1.s2);
+    const float s8 = airShelfMagCS (out.shelf, t8.c1, t8.s1, t8.c2, t8.s2);
+    const float target = want81 / std::max (s8 / std::max (s1, 1.0e-9f), 1.0e-9f);
+    auto bassDb = [&] (float pole) noexcept
+    {
+        if (! tLo.live)
+            return 0.0f;
+        const float mLo = airPoleMagCos (pole, tLo.cosine)
+                        * airShelfMagCS (out.shelf, tLo.c1, tLo.s1, tLo.c2, tLo.s2);
+        const float m1 = airPoleMagCos (pole, t1.cosine) * s1;
+        return 20.0f * std::log10 (std::max (mLo, 1.0e-12f) / std::max (m1, 1.0e-12f));
+    };
+    float gHi = floorG;
+    if (bassDb (0.0f) > 1.0f)
+        gHi = 0.0f;
+    else if (bassDb (floorG) > 1.0f)
+    {
+        float loB = 0.0f, hiB = floorG;
+        for (int n = 0; n < 18; ++n)
+        {
+            const float mid = 0.5f * (loB + hiB);
+            if (bassDb (mid) > 1.0f)
+                hiB = mid;
+            else
+                loB = mid;
+        }
+        gHi = loB;
+    }
+    auto pr = [&] (float pole) noexcept
+    {
+        return airPoleMagCos (pole, t8.cosine) / std::max (airPoleMagCos (pole, t1.cosine), 1.0e-9f);
+    };
+    float g = 0.0f;
+    if (target < pr (0.0f) && target > pr (gHi))
+    {
+        float lo = 0.0f, hi = gHi;
+        for (int n = 0; n < 22; ++n)
+        {
+            const float mid = 0.5f * (lo + hi);
+            if (pr (mid) > target)
+                lo = mid;
+            else
+                hi = mid;
+        }
+        g = 0.5f * (lo + hi);
+    }
+    else if (target <= pr (gHi))
+        g = gHi;
+    out.pole = g;
+    out.gain = target1 / std::max (airPoleMagCos (g, t1.cosine) * s1, 1.0e-9f);
+    return out;
+}
+
+} // namespace detail
+
+/** Distance law for the existing `airAbsorption` knob (0…0.02, default 0.0012).
+    The knob stays a 1/m scale. It is not α in dB/m.
+    0 bypasses (Habets exact). 0.0012 means 1× ISO.
+    A one-pole plus a high shelf, with a broadband gain:
+      |H(f)| · gain = 10^(−α_iso(f) · r · (airAbsorption/0.0012) / 20)
+    locked at 1 kHz and 8 kHz while the shelf can still reach 16 kHz without
+    lifting the lows. Air stays on the early taps only; it is not inside the
+    FDN loop.
+    Below 1 kHz the level stays at the 1 kHz loss. The fit rejects a shelf
+    or a pole that would leave 200 Hz more than 1 dB hotter than 1 kHz,
+    because restoring 1 kHz with a broadband gain would then boost the bass.
+    On the default knob, 10 / 40 / 80 m stay on ISO at 16 kHz (within 0.05 dB)
+    and at 12 kHz (within 0.3 dB). When r · (airAbsorption/0.0012) hits the
+    200 m design clamp, that bass limit leaves the highs short: at 48 kHz,
+    knob 0.02 on a 12 m path, 8 kHz is about +4.6 dB and 16 kHz about +33 dB
+    versus ISO, while 1 kHz stays on the target and 100 Hz is about +1 dB
+    versus 1 kHz. The 1 kHz term does not saturate.
+    `process` skips a pole ≤ 1e-6 and an identity shelf. */
+inline AirFilter airFilterFromDistance (float distanceM, float sampleRate, float airAbsorption) noexcept
+{
+    AirFilter out;
+    if (airAbsorption <= 1.0e-8f)
+        return out;
+
+    const float fs = std::max (1000.0f, sampleRate);
+    const float x = std::max (0.0f, distanceM) * (airAbsorption / 0.0012f);
+    // 0.25 m buckets. 10 / 40 / 80 m land on a bucket centre.
+    constexpr int kBuckets = 801; // 0 … 200 m
+    int bucket = (int) std::lround (x / 0.25f);
+    if (bucket < 0)
+        bucket = 0;
+    if (bucket >= kBuckets)
+        bucket = kBuckets - 1;
+
+    struct Cache
+    {
+        float fs = -1.0f;
+        unsigned stamp = 1;
+        unsigned seen[kBuckets] {};
+        AirFilter tab[kBuckets] {};
+    };
+    static thread_local Cache cache;
+    if (cache.fs != fs)
+    {
+        cache.fs = fs;
+        if (++cache.stamp == 0u)
+        {
+            std::memset (cache.seen, 0, sizeof (cache.seen));
+            cache.stamp = 1;
+        }
+    }
+    if (cache.seen[bucket] != cache.stamp)
+    {
+        cache.tab[bucket] = detail::designAirFilter ((float) bucket * 0.25f, fs);
+        cache.seen[bucket] = cache.stamp;
+    }
+    return cache.tab[bucket];
 }
 
 inline float airOnePoleMag (float pole, float freqHz, float sampleRate) noexcept
@@ -228,6 +635,33 @@ inline float airOnePoleMag (float pole, float freqHz, float sampleRate) noexcept
     const float den = 1.0f - 2.0f * pole * std::cos (w) + pole * pole;
     const float num = (1.0f - pole) * (1.0f - pole);
     return std::sqrt (num / std::max (den, 1.0e-12f));
+}
+
+/** |gain · one-pole · shelf| at `freqHz`. */
+inline float airFilterMag (const AirFilter& filt, float freqHz, float sampleRate) noexcept
+{
+    return filt.gain * airOnePoleMag (filt.pole, freqHz, sampleRate)
+         * airShelfMag (filt.shelf, freqHz, sampleRate);
+}
+
+/** One early-tap sample. Pole state and shelf states are per tap, allocated
+    with the engine (not on the audio thread). An identity shelf is skipped. */
+inline float applyAirSample (float x, float pole, const AirShelfCoeffs& shelf,
+                             float& poleState, float& z1, float& z2) noexcept
+{
+    if (pole > 1.0e-6f)
+    {
+        poleState += (1.0f - pole) * (x - poleState);
+        x = poleState;
+    }
+    if (! airShelfIsIdentity (shelf))
+    {
+        const float y = shelf.b0 * x + z1;
+        z1 = shelf.b1 * x - shelf.a1 * y + z2;
+        z2 = shelf.b2 * x - shelf.a2 * y;
+        x = y;
+    }
+    return x;
 }
 
 /** Pole only. Prefer airFilterFromDistance when the broadband gain is needed. */
@@ -362,6 +796,15 @@ inline float wetEarlySizeAtBooth (WetTrimBus bus) noexcept
     }
 }
 
+/** Cathedral-ish early power. 0.041 left every bus but stereo near −1 LU
+    on the full-early corner. Stereo measured +1.93 LU there; 0.080 is
+    0.041 × 10^((1.93+1)/10), which is about −1 LU, and it barely moves
+    the default-mix hall cell because that cell is late-dominated. */
+inline float wetEarlySizeAtHall (WetTrimBus bus) noexcept
+{
+    return bus == WetTrimBus::stereo ? 0.080f : 0.041f;
+}
+
 namespace detail
 {
     inline bool nearKnob (float a, float b) noexcept
@@ -419,6 +862,14 @@ namespace detail
     and HF damping. Short RT60 raises the Size exponent (1 at 3.2 s,
     2.26 at 0.5 s) because a cathedral late bus at 0.5 s measured about
     3.6 dB quieter than the product of the one-knob curves.
+    Stacking the loud-late one-knob curves (RT60 8 s, Scatter 0, HF 0)
+    over-predicted power and left that corner about 3.4 LU too quiet.
+    The late stack divisor is 1 unless all three of those factors are
+    above their defaults, so a single knob still uses its own anchor.
+    Air absorption is not a factor. At the default knob the grid stays
+    inside the same window. Knob 0 and 0.02, measured on the stereo
+    default and on the cathedral early corner, also stay inside
+    −4.50…+2.15 LU, so there is no air term.
     Size anchors are the factory presets, so they include that preset's
     wall β and source/listener positions. Wall Beta or a position moved
     on its own is not a separate term. Room mean below Vocal Booth or
@@ -453,7 +904,7 @@ inline float wetSettingGain (WetTrimBus bus, float rt60, float earlyLateMix,
     const float hfY[] = { 1.25f, 1.0f, 0.755f };
     const float roomX[] = { kBoothRoomMean, kDefaultRoomMean, kHallRoomMean };
     const float lRoomY[] = { 1.06f, 1.0f, 0.55f };
-    const float eRoomY[] = { wetEarlySizeAtBooth (bus), 1.0f, 0.041f };
+    const float eRoomY[] = { wetEarlySizeAtBooth (bus), 1.0f, wetEarlySizeAtHall (bus) };
 
     const float eSize = clampf (detail::interpLog (roomMean, roomX, eRoomY, 3, true), 0.02f, 8.0f);
     const float eSc = clampf (detail::interpLog (scatter, scX, eScY, 3, false), 0.05f, 4.0f);
@@ -464,7 +915,13 @@ inline float wetSettingGain (WetTrimBus bus, float rt60, float earlyLateMix,
     const float lSc = clampf (detail::interpLog (scatter, scX, lScY, 3, false), 0.25f, 3.0f);
     const float lHf = clampf (detail::interpLog (hfDamping, hfX, hfY, 3, false), 0.30f, 3.0f);
     const float alpha = 1.0f + 1.26f * clampf ((kDefaultRt60 - rt60) / 2.7f, 0.0f, 1.0f);
-    const float l = lRt * std::pow (lSize, alpha) * lSc * lHf;
+    const float lRaw = lRt * std::pow (lSize, alpha) * lSc * lHf;
+    // 3.98 brings the measured full-late booth corner (RT60 8, scatter 0,
+    // HF 0) up by 3.38 dB. Zero when any of those three sits on its default.
+    const float lateExcess = std::max (0.0f, lRt - 1.0f)
+                           * std::max (0.0f, lSc - 1.0f)
+                           * std::max (0.0f, lHf - 1.0f);
+    const float l = lRaw / (1.0f + 3.98f * lateExcess);
 
     const float R = wetEarlyLatePowerRatio (bus);
     const float m = earlyLateMix;

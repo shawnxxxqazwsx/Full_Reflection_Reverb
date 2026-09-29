@@ -1386,6 +1386,7 @@ int main()
                 float rt, mix, sc, hf;
                 int preset;
                 bool spot;
+                float air = -1.0f; // <0 keeps the shipped 0.0012 knob
             };
             const GJob jobs[] = {
                 { "rt", 0.50f, 0.70f, 0.30f, 0.28f, -1, true },
@@ -1421,6 +1422,8 @@ int main()
                 setParam (*p, IDs::hfDamping, job.hf);
                 if (job.preset >= 0)
                     p->applyRoomSizePreset (job.preset);
+                if (job.air >= 0.0f)
+                    setParam (*p, IDs::airAbsorption, job.air);
                 p->prepareToPlay (fs, 256);
                 const int n = (int) inL.size();
                 const int nOut = p->getTotalNumOutputChannels();
@@ -1458,10 +1461,9 @@ int main()
                 { "HOA2", juce::AudioChannelSet::ambisonic (2), false },
             };
             const GJob defJob { "def", 3.20f, 0.70f, 0.30f, 0.28f, -1, true };
-            // Batch 3 did not refit the K-weight trims. Velvet on the late
-            // inject and the ISO air law moved the edges: full-late corners
-            // reach −4.38 LU (Auro) and the stereo cathedral early corner
-            // reaches +2.01 LU. The asserted window is that measurement.
+            // Batch 4 refit the late-stack divisor and the stereo hall early
+            // anchor. The grid now sits near −1 LU. The window stays the
+            // batch 3 measurement (−4.50…+2.15); it is not widened.
             std::printf ("  setting-grid gated LU versus encoded dry (window -4.50..+2.15)\n");
             double stereoDef = -100.0;
             for (const auto& lay : grids)
@@ -1495,6 +1497,29 @@ int main()
                     }
                 }
                 std::printf ("  grid %-8s spread %+.2f .. %+.2f LU\n", lay.name, lo, hi);
+            }
+
+            // Air is not inside wetSettingGain. These four stereo cells are
+            // the ones a 1/m scale can move (default room, and the cathedral
+            // early corner). They have to stay inside the same window.
+            {
+                const auto dry = renderTuned (juce::AudioChannelSet::stereo(), 0.0f, defJob, 1.0f, pinkL, pinkR);
+                const double luDry = lufsOf (dry, juce::AudioChannelSet::stereo(), kMeasA, kPinkN);
+                const GJob airJobs[] = {
+                    { "air0", 3.20f, 0.70f, 0.30f, 0.28f, -1, true, 0.0f },
+                    { "airMax", 3.20f, 0.70f, 0.30f, 0.28f, -1, true, 0.02f },
+                    { "air0q", 0.50f, 0.0f, 1.0f, 1.0f, iHall, true, 0.0f },
+                    { "airMaxq", 0.50f, 0.0f, 1.0f, 1.0f, iHall, true, 0.02f },
+                };
+                for (const auto& job : airJobs)
+                {
+                    const auto wet = renderTuned (juce::AudioChannelSet::stereo(), 1.0f, job, 1.0f, pinkL, pinkR);
+                    const double delta = lufsOf (wet, juce::AudioChannelSet::stereo(), kMeasA, kPinkN) - luDry;
+                    std::printf ("  air-knob %-8s absorption %.4f  %+.2f LU\n", job.tag, job.air, delta);
+                    std::snprintf (msg, sizeof msg,
+                                   "air knob %s stays inside -4.50..+2.15 LU (%.2f)", job.tag, delta);
+                    expectTrue (delta >= -4.50 && delta <= 2.15, msg);
+                }
             }
 
             std::printf ("  level-linearity stereo default (wet-dry must not follow input level)\n");
