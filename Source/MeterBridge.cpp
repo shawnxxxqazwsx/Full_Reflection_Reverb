@@ -4,24 +4,9 @@ namespace fr::ui
 {
 namespace
 {
-    constexpr float kSegDb = 2.0f;
-    constexpr int kSegments = (int) ((MeterBridge::kCeilDb - MeterBridge::kFloorDb) / kSegDb);   // 33
     constexpr float kScaleMarks[] = { 6.0f, 0.0f, -12.0f, -24.0f, -36.0f, -48.0f, -60.0f };
 
     const char* const kNames[] = { "IN", "OUT", "ER", "LATE" };
-
-    juce::Colour channelColour (int i)
-    {
-        switch (i)
-        {
-            case MeterBridge::in:   return muted();
-            case MeterBridge::out:  return teal();
-            case MeterBridge::er:   return gold();
-            case MeterBridge::late: return teal();
-            default:                break;
-        }
-        return muted();
-    }
 }
 
 MeterBridge::MeterBridge()
@@ -57,9 +42,9 @@ void MeterBridge::tick (const std::array<float, numChannels>& linearPeaks, bool 
 
 juce::Rectangle<float> MeterBridge::barArea() const
 {
-    // Header 26, labels + numbers 36 below the bars.
-    return getLocalBounds().toFloat().withTrimmedTop (30.0f).withTrimmedBottom (42.0f)
-                                     .withTrimmedLeft (44.0f).withTrimmedRight (18.0f);
+    // Room above for the +6 label, room below for the channel name and hold readout.
+    return getLocalBounds().toFloat().withTrimmedTop (28.0f).withTrimmedBottom (40.0f)
+                                     .withTrimmedLeft (40.0f).withTrimmedRight (12.0f);
 }
 
 float MeterBridge::yForDb (float db, juce::Rectangle<float> bar) const noexcept
@@ -71,68 +56,82 @@ float MeterBridge::yForDb (float db, juce::Rectangle<float> bar) const noexcept
 void MeterBridge::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
-    g.setColour (panel());
+    g.setColour (bg());
     g.fillRect (r);
-    g.setColour (hair());
-    g.drawRect (r, 1.0f);
 
-    auto head = r.reduced (12.0f, 0.0f).removeFromTop (26.0f).withTrimmedTop (4.0f);
-    g.setFont (font (11.0f, true));
-    g.setColour (gold());
-    g.drawText ("METERS", head, juce::Justification::centredLeft);
-    g.setFont (font (11.0f));
-    g.setColour (muted());
+    auto head = r.removeFromTop (20.0f).reduced (4.0f, 0.0f);
+    const auto titleFont = font (11.5f, Weight::semibold);
+    g.setFont (titleFont);
+    g.setColour (text2());
+    const juce::String title ("Meters");
+    const float tw = juce::GlyphArrangement::getStringWidth (titleFont, title);
+    g.drawText (title, head.removeFromLeft (tw + 2.0f), juce::Justification::centredLeft);
+
+    auto rule = head.removeFromLeft (juce::jmin (72.0f, head.getWidth() * 0.45f)).reduced (6.0f, 0.0f);
+    const float y = rule.getCentreY();
+    g.setColour (line());
+    g.drawLine (rule.getX(), y, rule.getRight(), y, 1.0f);
+    g.setColour (tickMark());
+    g.drawLine (rule.getX(), y, rule.getX() - 4.0f, y - 4.0f, 1.0f);
+    g.drawLine (rule.getRight(), y, rule.getRight() + 4.0f, y - 4.0f, 1.0f);
+
+    g.setFont (font (11.0f, Weight::medium));
+    g.setColour (bypassed_ ? accent() : text3());
     g.drawText (bypassed_ ? "BYPASSED" : "peak dBFS", head, juce::Justification::centredRight);
 
     const auto area = barArea();
     const float colW = area.getWidth() / (float) numChannels;
-    const float barW = juce::jmin (26.0f, colW - 14.0f);
+    constexpr float barW = 6.0f;
 
-    // Scale column.
-    g.setFont (font (10.5f));
+    g.setFont (font (10.0f, Weight::regular));
     for (float mark : kScaleMarks)
     {
-        const float y = yForDb (mark, area);
-        g.setColour (mark == 0.0f ? muted() : hair());
-        g.fillRect (area.getX() - 6.0f, y - 0.5f, 4.0f, 1.0f);
-        g.setColour (muted());
+        const float my = yForDb (mark, area);
+        g.setColour (mark == 0.0f ? text2() : text3());
+        g.fillRect (area.getX() - 8.0f, my - 0.5f, 5.0f, 1.0f);
         const auto label = mark > 0.0f ? "+" + juce::String ((int) mark) : juce::String ((int) mark);
-        g.drawText (label, juce::Rectangle<float> (r.getX() + 4.0f, y - 7.0f, area.getX() - r.getX() - 12.0f, 14.0f),
+        g.drawText (label, juce::Rectangle<float> (r.getX(), my - 7.0f, area.getX() - r.getX() - 10.0f, 14.0f),
                     juce::Justification::centredRight);
     }
 
-    const float segH = area.getHeight() / (float) kSegments;
+    {
+        const float y0 = yForDb (0.0f, area);
+        g.setColour (line());
+        g.drawLine (area.getX(), y0, area.getRight(), y0, 1.0f);
+    }
+
     for (int i = 0; i < numChannels; ++i)
     {
-        const auto col = channelColour (i);
         const auto& b = ch_[(size_t) i];
         const float cx = area.getX() + colW * ((float) i + 0.5f);
-        auto well = juce::Rectangle<float> (cx - barW * 0.5f - 2.0f, area.getY() - 2.0f,
-                                            barW + 4.0f, area.getHeight() + 4.0f);
-        g.setColour (fr::ui::well());
-        g.fillRect (well);
+        auto slot = juce::Rectangle<float> (cx - barW * 0.5f, area.getY(), barW, area.getHeight());
 
-        for (int s = 0; s < kSegments; ++s)
+        g.setColour (track());
+        g.fillRoundedRectangle (slot, 3.0f);
+
+        const float levelY = yForDb (b.levelDb, area);
+        if (levelY < area.getBottom() - 0.5f)
         {
-            const float lo = kFloorDb + kSegDb * (float) s;
-            const bool lit = b.levelDb > lo;
-            const bool overZero = lo >= 0.0f;
-            const float y1 = area.getBottom() - segH * (float) (s + 1);
-            juce::Colour c = lit ? (overZero ? over (col) : col) : unlit (col);
-            g.setColour (c);
-            g.fillRect (cx - barW * 0.5f, y1 + 0.5f, barW, segH - 1.5f);
+            g.saveState();
+            juce::Path clip;
+            clip.addRoundedRectangle (slot, 3.0f);
+            g.reduceClipRegion (clip);
+            g.setColour (accent());
+            g.fillRect (slot.getX(), levelY, slot.getWidth(), area.getBottom() - levelY);
+            g.restoreState();
         }
 
         if (b.holdDb > kFloorDb)
         {
+            const float hy = yForDb (b.holdDb, area);
             g.setColour (text());
-            g.fillRect (cx - barW * 0.5f, yForDb (b.holdDb, area) - 1.0f, barW, 2.0f);
+            g.fillRect (cx - 6.0f, hy - 0.75f, 12.0f, 1.5f);
         }
 
         const float labelY = area.getBottom() + 6.0f;
-        g.setFont (font (11.0f, true));
-        g.setColour (col);
-        g.drawText (kNames[i], juce::Rectangle<float> (cx - colW * 0.5f, labelY, colW, 15.0f),
+        g.setFont (font (10.0f, Weight::semibold));
+        g.setColour (text2());
+        g.drawText (kNames[i], juce::Rectangle<float> (cx - colW * 0.5f, labelY, colW, 14.0f),
                     juce::Justification::centred);
 
         juce::String v = juce::String::fromUTF8 ("\xe2\x80\x94");
@@ -140,9 +139,9 @@ void MeterBridge::paint (juce::Graphics& g)
             v = "OVER";
         else if (b.holdDb > kFloorDb)
             v = juce::String (b.holdDb, 1);
-        g.setFont (font (11.0f, b.holdDb > 0.0f));
-        g.setColour (b.holdDb > kFloorDb ? text() : muted());
-        g.drawText (v, juce::Rectangle<float> (cx - colW * 0.5f, labelY + 15.0f, colW, 15.0f),
+        g.setFont (font (11.5f, b.holdDb > 0.0f ? Weight::semibold : Weight::medium));
+        g.setColour (b.holdDb > kFloorDb ? text() : text3());
+        g.drawText (v, juce::Rectangle<float> (cx - colW * 0.5f, labelY + 14.0f, colW, 16.0f),
                     juce::Justification::centred);
     }
 }

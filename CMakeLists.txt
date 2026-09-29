@@ -5,7 +5,7 @@ if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
 endif()
 
-project(FullReflectionReverb VERSION 1.2.11 LANGUAGES C CXX)
+project(FullReflectionReverb VERSION 1.2.12 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -58,6 +58,16 @@ if(FULLREFLECTION_BUILD_PLUGIN)
         GIT_SHALLOW    TRUE
     )
     FetchContent_MakeAvailable(JUCE)
+
+    # OFL Inter, static cuts. Embedded so the console does not depend on the host font set.
+    juce_add_binary_data(FrrUiFonts
+        NAMESPACE FrrFonts
+        HEADER_NAME FrrFonts.h
+        SOURCES
+            Fonts/Inter-Regular.ttf
+            Fonts/Inter-Medium.ttf
+            Fonts/Inter-SemiBold.ttf
+    )
 
     if(APPLE)
         set(FR_FORMATS VST3 AU Standalone)
@@ -147,6 +157,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
 
     target_link_libraries(FullReflectionReverb
         PRIVATE
+            FrrUiFonts
             juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_recommended_config_flags
@@ -215,6 +226,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
         )
         target_link_libraries(FrrUiSnapshot
             PRIVATE
+                FrrUiFonts
                 juce::juce_audio_utils
                 juce::juce_dsp
                 juce::juce_recommended_config_flags

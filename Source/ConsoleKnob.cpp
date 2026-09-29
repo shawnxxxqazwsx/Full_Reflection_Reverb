@@ -2,15 +2,11 @@
 
 namespace fr::ui
 {
-juce::Colour accentColour (Accent a)
+juce::Colour accentColour (Accent) noexcept
 {
-    switch (a)
-    {
-        case Accent::gold:  return gold();
-        case Accent::teal:  return teal();
-        case Accent::split: break;
-    }
-    return text();
+    // One accent for the whole console. The Accent enum stays so existing
+    // call sites compile; Early/Late is no longer a gold/teal split.
+    return accent();
 }
 
 // ---------------------------------------------------------------------------
@@ -125,30 +121,33 @@ ConsoleKnob::Metrics ConsoleKnob::metrics (Tier t) noexcept
     switch (t)
     {
         case Tier::hero:
-        case Tier::heroSmall: return { 15.0f, 16.0f, 20, 24, 124, 6 };
-        case Tier::primary:   return { 12.5f, 12.5f, 18, 20, 96, 4 };
-        case Tier::compact:   return { 11.5f, 11.5f, 16, 18, 82, 3 };
+        case Tier::heroSmall: return { 12.5f, 17.0f, 18, 24, 156, 4 };
+        case Tier::primary:
+        case Tier::compact:   return { 10.5f, 11.5f, 14, 16, 112, 2 };
     }
-    return { 12.5f, 12.5f, 18, 20, 96, 4 };
+    return { 10.5f, 11.5f, 14, 16, 112, 2 };
 }
 
 int ConsoleKnob::dialSize (Tier t) noexcept
 {
     switch (t)
     {
-        case Tier::hero:      return 152;
-        case Tier::heroSmall: return 132;   // 152 / 1.15
-        case Tier::primary:   return 76;
+        case Tier::hero:      return 112;
+        case Tier::heroSmall: return 95;    // 112 / 1.18
+        case Tier::primary:
         case Tier::compact:   return 44;
     }
-    return 68;
+    return 44;
 }
 
-// Dial bounds carry a 4-unit margin on every side for the focus ring.
+// Dial bounds carry a margin for the focus ring. Hero tiers share one cell
+// height so titles and readouts line up; the smaller dial is centred in it.
 int ConsoleKnob::cellHeight (Tier t) noexcept
 {
+    if (t == Tier::heroSmall)
+        t = Tier::hero;
     const auto m = metrics (t);
-    const int dial = dialSize (t == Tier::heroSmall ? Tier::hero : t) + 8;
+    const int dial = dialSize (t) + 6;
     return m.titleH + m.gap + dial + m.gap + m.readoutH;
 }
 
@@ -175,31 +174,27 @@ void ConsoleKnob::resized()
     auto r = getLocalBounds();
     r.removeFromTop (m.titleH + m.gap);
     r.removeFromBottom (m.readoutH + m.gap);
-    const int d = dialSize (dial_.tier) + 8;
-    dial_.setBounds (r.withSizeKeepingCentre (d, d));
+    const bool hero = dial_.tier == Tier::hero || dial_.tier == Tier::heroSmall;
+    const int pad = 6;
+    const int box = dialSize (dial_.tier) + pad;
+    const int slot = (hero ? dialSize (Tier::hero) : dialSize (dial_.tier)) + pad;
+    auto area = r.withSizeKeepingCentre (juce::jmin (slot, r.getWidth()),
+                                         juce::jmin (slot, r.getHeight()));
+    dial_.setBounds (area.withSizeKeepingCentre (box, box));
 }
 
 void ConsoleKnob::paint (juce::Graphics& g)
 {
     const auto m = metrics (dial_.tier);
-    const bool hero = dial_.tier == Tier::hero || dial_.tier == Tier::heroSmall;
     const bool hot = dial_.isMouseOverOrDragging() || isMouseOver (true);
-    const auto accent = accentColour (dial_.accent);
 
-    g.setFont (font (m.titlePx, true));
-    g.setColour (hero ? accent : (hot ? text() : muted()));
-    g.drawFittedText (title_, titleBox(), juce::Justification::centred, 1, 0.8f);
-
-    const auto cell = readoutBox().toFloat();
-    g.setColour (well());
-    g.fillRoundedRectangle (cell, 3.0f);
-    g.setColour (hot ? trackHover (accent) : hair());
-    g.drawRoundedRectangle (cell.reduced (0.5f), 3.0f, 1.0f);
+    g.setFont (font (m.titlePx, Weight::medium));
+    g.setColour (hot ? text() : text2());
+    g.drawFittedText (title_, titleBox(), juce::Justification::centred, 1, 1.0f);
 
     g.setColour (text());
-    g.setFont (font (m.readoutPx, hero));
-    g.drawFittedText (valueText(), cell.toNearestInt().reduced (4, 0),
-                      juce::Justification::centred, 1, 0.8f);
+    g.setFont (font (m.readoutPx, Weight::semibold));
+    g.drawFittedText (valueText(), readoutBox(), juce::Justification::centred, 1, 1.0f);
 }
 
 // ---------------------------------------------------------------------------

@@ -284,6 +284,17 @@ No version bump. Parameter IDs and ranges are unchanged. The one default change 
   | Quiet corner | −16.14 | +1.57 | −17.06 | −1.02 | −12.31 | −1.16 |
 
   Spot-check spreads on this branch: ITU **−3.14…+0.40 LU**, Auro **−3.76…−0.01 LU** (own \(R = 2.310\); the Vocal Booth / RT60 8 s / full-late / Scatter 0 / HF 0 corner is −3.76 LU; it was −4.01 LU while Auro borrowed the 9.1.6 ratio), FOA **−3.55…−0.98 LU**, HOA2 **−3.52…−0.99 LU**. On batch 1 alone (no 8 Hz blocker) those spreads were stereo −3.38…+1.57, 9.1.6 −3.26…−0.08, HOA3 −3.46…−0.92, ITU −3.21…+0.38, Auro −3.83…−0.03, FOA −3.52…−1.00, HOA2 −3.49…−1.00. Every edge moved by less than 0.1 LU, inside 0.5 LU, so the anchors were not refit. `FrrDspBatch1` requires every layout on the grid inside **−4…+2 LU**. Defaults stay inside the existing −3…+0.15 LU check.
+## 1.2.12 — v2-4 console restyle (UI only)
+
+UI only. No DSP file, parameter ID, range, default or APVTS layout changed; stereo and immersive paths untouched. Size still does not write RT60.
+
+- **Art direction:** concept v2-4 replaces the retired `#121820` / gold / teal HD Cart palette. One theme, no switcher. Background `#F2F4F4`, single accent `#C8177A` on value arcs, the selected tab underline and meter fills. Flat white disc, 1 px edge, soft shadow (black 8 %, blur 5, offset +2 y), thin track, dot pointer at 64 % of the disc radius. All colours live in `Source/UiTokens.h`.
+- **Type:** OFL Inter (Regular / Medium / SemiBold) embedded via `BinaryData`. Design sizes are at least 10 px at 100 % scale (static SemiBold stands in for the concept's 650 title weight).
+- **Heroes, unchanged in order:** RT60 · Early/Late · meter bridge · Scatter · Dry/Wet. RT60 and Dry/Wet are Ø112, Early/Late and Scatter Ø95 (1.18×). Page knobs are Ø44. Early/Late still reads `E 30 · 70 L`.
+- **Meters:** IN / OUT / ER / LATE, solid accent bars, scale −60…+6 dBFS, same ballistics (instant attack, 35 dB/s release, 1.5 s peak hold). `BYPASSED` while bypassed. Decorative sound-rays stay in the header band and do not cross the meter block.
+- **Decoration (static, not hit-tested):** fine/major grid behind the hero row only, two header sound-rays, corner registration ticks, 45° end ticks on rules, footer sheet mark `FULL REFLECTION REVERB | SHEET 01 · ISM/FDN`. No format names on the sheet mark. Floating material words are not drawn; face materials still come from the Reflections menus.
+- **Pages:** five tabs kept (Master, Character, Low, Advanced, Reflections), each with small-caps group rules. Advanced is ENGINE / SOURCE / LISTENER. `Binaural (unused)` sits at the bottom of Advanced as a small dimmed checkbox; it is still stored and still unread by the audio path. Reflections is WALL / FACE TRIMS / FACE MATERIAL.
+- **Interaction unchanged from 1.2.11:** vertical drag, Shift (or Ctrl/Cmd) fine-drag, mouse wheel, double-click reset, hover footer help, focus ring, accessibility title and value, 75/100/125/150 % scaling.
 
 ## 1.2.11 — Knobs console polish (UI only)
 
