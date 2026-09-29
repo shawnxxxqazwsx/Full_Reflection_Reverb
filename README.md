@@ -301,13 +301,13 @@ Host-automatable IDs: `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallB
 
 ### Product vs debug controls (H)
 
-Official ship (`FRR_LISTENING_DEBUG_UI` default **ON**, `FRR_DEV_DEBUG_UI=OFF`) shows the knobs console (`PluginEditor.*`): a top row of four hero rotaries, left to right RT60 · Early/Late · IN/OUT/ER/LATE meter bridge · Scatter · Dry/Wet, then five tabs (Master, Character, Low, Advanced, Reflections) and a hover help strip. Design size 1100×640, scaled in fixed steps (75/100/125/150 %, header `UI` button). Colours live only in `Source/UiTokens.h`. Plan / Elevation (`PlanEditor.*`) stays compiled and returns with `-DFRR_LISTENING_DEBUG_UI=OFF`.
+Official ship (`FRR_LISTENING_DEBUG_UI` default **ON**, `FRR_DEV_DEBUG_UI=OFF`) shows the knobs console (`PluginEditor.*`): a top row of four hero rotaries, left to right RT60 · Early/Late · IN/OUT/ER/LATE meter bridge · Scatter · Dry/Wet, then four tabs (Master, Character, Advanced, Reflections) and a hover help strip. Design size 1100×640, scaled in fixed steps (75/100/125/150 %, header `UI` button). Colours live only in `Source/UiTokens.h`. Plan / Elevation (`PlanEditor.*`) stays compiled and returns with `-DFRR_LISTENING_DEBUG_UI=OFF`.
 
 Editor screenshots in `docs/ui/` come from a headless tool: configure with `-DFRR_BUILD_UI_SNAPSHOT=ON`, build `FrrUiSnapshot`, then run `FrrUiSnapshot out.png [--scale 75] [--tab Reflections] [--signal] [--hover Scatter] [--selftest]` under an X display (Xvfb works; `--hover`/`--selftest` need a window manager). `--selftest` drives drag, Shift fine-drag, wheel and double-click reset on RT60 and checks the APVTS value. Dev debug (image counts, EDC dump, Focus metadata) is a compile flag or host automation — **not** default product chrome. Catalog: `Source/UiCatalog.h`.
 
 | Surface | IDs (stable — do not rename) | Default UI |
 |---------|------------------------------|------------|
-| Knobs console | `rt60`, `dryWet`, `earlyLateMix`, `scatter`, plus the five tabs | **ON** |
+| Knobs console | `rt60`, `dryWet`, `earlyLateMix`, `scatter`, plus the four tabs | **ON** |
 | Plan / Elevation | `planShape`, `ceilingType`, `wallBetaL…Ceil` | OFF (`-DFRR_LISTENING_DEBUG_UI=OFF` brings it back) |
 | Dev / host-only | `ceilingFocus`, `ceilingAim`, `fdnInject`, `binauralMonitor`, materials, `airAbsorption` | OFF |
 | EDC dump | `EdcExport.h` / tests | never a product control |
