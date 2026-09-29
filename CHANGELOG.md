@@ -284,17 +284,18 @@ No version bump. Parameter IDs and ranges are unchanged. The one default change 
   | Quiet corner | −16.14 | +1.57 | −17.06 | −1.02 | −12.31 | −1.16 |
 
   Spot-check spreads on this branch: ITU **−3.14…+0.40 LU**, Auro **−3.76…−0.01 LU** (own \(R = 2.310\); the Vocal Booth / RT60 8 s / full-late / Scatter 0 / HF 0 corner is −3.76 LU; it was −4.01 LU while Auro borrowed the 9.1.6 ratio), FOA **−3.55…−0.98 LU**, HOA2 **−3.52…−0.99 LU**. On batch 1 alone (no 8 Hz blocker) those spreads were stereo −3.38…+1.57, 9.1.6 −3.26…−0.08, HOA3 −3.46…−0.92, ITU −3.21…+0.38, Auro −3.83…−0.03, FOA −3.52…−1.00, HOA2 −3.49…−1.00. Every edge moved by less than 0.1 LU, inside 0.5 LU, so the anchors were not refit. `FrrDspBatch1` requires every layout on the grid inside **−4…+2 LU**. Defaults stay inside the existing −3…+0.15 LU check.
-## 1.2.12 — v2-4 console restyle (UI only)
 
-UI only. No DSP file, parameter ID, range, default or APVTS layout changed; stereo and immersive paths untouched. Size still does not write RT60.
+## 1.2.12 — v4-2 D-Y1 console (UI only)
 
-- **Art direction:** concept v2-4 replaces the retired `#121820` / gold / teal HD Cart palette. One theme, no switcher. Background `#F2F4F4`, single accent `#C8177A` on value arcs, the selected tab underline and meter fills. Flat white disc, 1 px edge, soft shadow (black 8 %, blur 5, offset +2 y), thin track, dot pointer at 64 % of the disc radius. All colours live in `Source/UiTokens.h`.
-- **Type:** OFL Inter (Regular / Medium / SemiBold) embedded via `BinaryData`. Design sizes are at least 10 px at 100 % scale (static SemiBold stands in for the concept's 650 title weight).
-- **Heroes, unchanged in order:** RT60 · Early/Late · meter bridge · Scatter · Dry/Wet. RT60 and Dry/Wet are Ø112, Early/Late and Scatter Ø95 (1.18×). Page knobs are Ø76. Early/Late still reads `E 30 · 70 L`.
-- **Meters:** IN / OUT / ER / LATE, solid accent bars, scale −60…+6 dBFS, same ballistics (instant attack, 35 dB/s release, 1.5 s peak hold). `BYPASSED` while bypassed. No standing “peak dBFS” label. Decorative sound-rays stay in the header band and do not cross the meter block.
-- **Decoration (static, not hit-tested):** fine/major grid behind the hero row only, two header sound-rays, corner registration ticks, 45° end ticks on rules. No sheet-mark text and no subtitle. Floating material words are not drawn; face materials still come from the Reflections menus.
-- **Pages:** four tabs (Master, Character, Advanced, Reflections), even tab spacing, short group headings. Master is TAIL / DECAY / OUTPUT. Character is GEOMETRY / CEILING. Advanced is ENGINE / SOURCE / LISTENER. Reflections is WALL / FACE TRIMS / FACE MATERIAL. No per-tab caption and no printed “Size never writes RT60” note. `Binaural (unused)` stays at the bottom-right of Advanced as a small dimmed checkbox; it is still stored and still unread by the audio path. The ~4 kHz T60 split and the “no bass EQ” note are hover text only.
-- **Interaction unchanged from 1.2.11:** vertical drag, Shift (or Ctrl/Cmd) fine-drag, mouse wheel, double-click reset, focus ring, accessibility title and value, 75/100/125/150 % scaling. The footer is blank until a control is hovered; then it shows that control’s name, value and one sentence.
+UI only. No DSP file, parameter ID, range, default or APVTS layout changed; stereo and immersive paths untouched. Size still does not write RT60. Dry/Wet stays at its current default (38 %); the 100 % wet default belongs to the DSP change in PR #11.
+
+- **Art direction:** v4-2 D-Y1, three raised panels on `#DCDDE1`. Magenta `#C8177A` is only the logo, LED tabs, active-tab names, focus ring, toggle LEDs and the Bypass icon. Dropdown arrows are neutral grey. Knob value arcs use four groups: decay lemon `#FFE40D`, space `#47C8FF`, tone `#C95CFF`, mix `#00C24A`. All colours live in `Source/UiTokens.h`.
+- **Type:** OFL Inter Regular / Medium / SemiBold / Bold, embedded. Design sizes stay at least 10 px. Bold stands in for the spec's 750/780 weights (no ExtraBold file on this system).
+- **Fixed zones, identical on every tab:** header, LED tabs, Early/Late and Scatter (Ø64), centre RT60 (Ø168), concentric meter, peak badges, Mix with Dry/Wet and Output (Ø64). Only the lower-left and lower-centre change with the tab.
+- **Knobs:** continuous thin value arc, round caps, no LED dots. Bipolar knobs (T60 Low, T60 High, Output) fill from the APVTS default and draw the default tick plus a zero-length dot. Output's 0 dB tick is at +45° on the real −24…+12 dB range.
+- **Meter:** four continuous concentric arcs (IN, OUT, ER, LATE), flat caps, −60…+6 dBFS over 270°. The part above 0 dB is `#FF4D6D`. Peak-hold dots and 3 dB ticks. UI ballistics: attack 5 ms, release 300 ms, hold 1.5 s, fall 20 dB/s, 30 Hz. Levels are the existing `peakIn` / `peakOut` / `peakEr` / `peakLate` atomics. Silence reads `-inf dB`.
+- **Pages:** Master is TAIL + T60. Character is ROOM + CEILING + MODEL. Advanced is SOURCE + LISTENER + ENGINE (`Randomize ISM` kept; it is a real parameter). Reflections is FACES + WALL. `Binaural (unused)` is omitted from the UI; `binauralMonitor` is still stored and still unread. Hover help only while a control is hovered.
+- **Interaction:** vertical drag (RT60 travel 320 px), Shift/Ctrl/Cmd fine-drag at 1/5, wheel, double-click back to the APVTS default, focus ring, accessibility title and value. UI scale steps 75 / 100 / 125 / 150 / 200 %.
 
 ## 1.2.11 — Knobs console polish (UI only)
 

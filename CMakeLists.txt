@@ -67,6 +67,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
             Fonts/Inter-Regular.ttf
             Fonts/Inter-Medium.ttf
             Fonts/Inter-SemiBold.ttf
+            Fonts/Inter-Bold.ttf
     )
 
     if(APPLE)
