@@ -89,9 +89,10 @@ private:
     juce::TextButton tabs_[4];
     int tab_ = 0;
 
-    // Master — Scatter + Early/Late stacked on the left; Pre-Delay on the right; TAIL is the three knobs below.
+    // Master — Top: Scatter + Early/Late stacked (left), Pre-Delay (right).
+    //          Lower: HF Damping (left), Modulation + Stereo Width stacked (right).
     Knob preDelay_    { "Pre-Delay",    80, fr::ui::Group::decay, false, fr::ui::LabelStyle::page };
-    Knob hfDamp_      { "HF Damping",   64, fr::ui::Group::tone,  false, fr::ui::LabelStyle::page };
+    Knob hfDamp_      { "HF Damping",   80, fr::ui::Group::tone,  false, fr::ui::LabelStyle::page };
     Knob modulation_  { "Modulation",   64, fr::ui::Group::tone,  false, fr::ui::LabelStyle::page };
     Knob stereoWidth_ { "Stereo Width", 64, fr::ui::Group::tone,  false, fr::ui::LabelStyle::page };
     Knob t60Lo_       { "T60 Low",      64, fr::ui::Group::decay, true,  fr::ui::LabelStyle::page };
