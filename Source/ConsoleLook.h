@@ -6,6 +6,13 @@ namespace fr::ui
 {
     /** Flat silk-screen console. Buttons read their role from the "role"
         property: "tab", "toggle", "header" (default). */
+    // Fixed shoulder thickness in pixels for raised rim.
+    inline constexpr float kRaisedShoulderPx = 5.0f;
+
+    /** Raised rim wrapping full circle and soft contact shadow.
+        Outer radius R, black face inset by rim thickness. */
+    void paintRaisedBevel (juce::Graphics& g, juce::Point<float> centre, float outerR);
+
     class ConsoleLook final : public juce::LookAndFeel_V4
     {
     public:
@@ -30,6 +37,6 @@ namespace fr::ui
         juce::Font getLabelFont (juce::Label&) override;
 
     private:
-        static void drawHeroTicks (juce::Graphics&, juce::Point<float> c, float r, float a0, float a1);
+        juce::SharedResourcePointer<FontLibrary> fonts_;
     };
 }

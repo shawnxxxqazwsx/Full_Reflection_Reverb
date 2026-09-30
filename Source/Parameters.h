@@ -30,6 +30,9 @@ namespace IDs
     inline constexpr const char* airAbsorption = "airAbsorption";
     inline constexpr const char* rt60          = "rt60";
     inline constexpr const char* earlyLateMix  = "earlyLateMix";
+    // dB trims on the two buses. The earlyLateMix id stays; these do not replace it.
+    inline constexpr const char* earlyLevel    = "earlyLevel";
+    inline constexpr const char* lateLevel     = "lateLevel";
     inline constexpr const char* dryWet        = "dryWet";
     inline constexpr const char* preDelay      = "preDelay";
     inline constexpr const char* hfDamping     = "hfDamping";
@@ -113,6 +116,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     p.push_back (floatParam (IDs::airAbsorption, "Air Absorption", 0.0f, 0.02f, 0.0012f, "1/m", 0.40f, 4));
     p.push_back (floatParam (IDs::rt60, "RT60", 0.30f, 8.0f, fr::kDefaultRt60, "s", 0.55f, 2));
     p.push_back (floatParam (IDs::earlyLateMix, "Early/Late Mix", 0.0f, 1.0f, fr::kDefaultEarlyLateMix, "", 1.0f, 2));
+    p.push_back (floatParam (IDs::earlyLevel, "Early Level", -60.0f, 12.0f, 0.0f, "dB", 1.0f, 1));
+    p.push_back (floatParam (IDs::lateLevel,  "Late Level",  -60.0f, 12.0f, 0.0f, "dB", 1.0f, 1));
     p.push_back (floatParam (IDs::dryWet, "Dry/Wet", 0.0f, 1.0f, fr::kDefaultDryWet, "", 1.0f, 2));
     p.push_back (floatParam (IDs::preDelay, "Pre-Delay", 0.0f, 100.0f, 8.0f, "ms", 1.0f, 1));
     p.push_back (floatParam (IDs::hfDamping, "HF Damping", 0.0f, 1.0f, fr::kDefaultHfDamping, "", 1.0f, 2));

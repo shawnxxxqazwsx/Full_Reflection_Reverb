@@ -28,16 +28,16 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "Full Reflection Reverb"; }
+    const juce::String getName() const override { return "Lumora Veil"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override;
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
+    int getNumPrograms() override;
+    int getCurrentProgram() override;
+    void setCurrentProgram (int index) override;
+    const juce::String getProgramName (int index) override;
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock& destData) override;
@@ -49,6 +49,10 @@ public:
     void applyRoomSizePreset (int index);
     /** Fan / Wrap Size row → same float IDs plus planShape / ceilingType (both geometry-dirty). */
     void applyFanWrapPreset (int index);
+    /** Header factory preset. Writes existing parameters only. */
+    void applyFactoryPreset (int index);
+    /** One action: every face material becomes `materialIndex`. Per-face controls stay. */
+    void setAllFaceMaterials (int materialIndex);
 
 private:
     void parameterChanged (const juce::String& parameterID, float newValue) override;
@@ -90,6 +94,9 @@ private:
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> dryWetSm_;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mixSm_;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> earlySm_;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> lateSm_;
+    int program_ = 0;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> gainSm_;
     /** Knob-derived wet loudness compensation. 30 ms, same as output gain. */
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> settingSm_;

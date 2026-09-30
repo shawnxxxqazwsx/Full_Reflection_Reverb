@@ -5,7 +5,7 @@ if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
 endif()
 
-project(FullReflectionReverb VERSION 1.2.11 LANGUAGES C CXX)
+project(FullReflectionReverb VERSION 1.2.12 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -59,6 +59,22 @@ if(FULLREFLECTION_BUILD_PLUGIN)
     )
     FetchContent_MakeAvailable(JUCE)
 
+    # Comfortaa official statics (display) and Figtree static instances (text).
+    # See Fonts/NOTICE.txt. Licenses are copied next to the built bundles below.
+    juce_add_binary_data(FrrUiFonts
+        NAMESPACE FrrFonts
+        HEADER_NAME FrrFonts.h
+        SOURCES
+            Fonts/comfortaa/Comfortaa-Light.ttf
+            Fonts/comfortaa/Comfortaa-SemiBold.ttf
+            Fonts/comfortaa/Comfortaa-Bold.ttf
+            Fonts/figtree/Figtree-600.ttf
+            Fonts/figtree/Figtree-650.ttf
+            Fonts/figtree/Figtree-700.ttf
+            Fonts/figtree/Figtree-750.ttf
+            Fonts/figtree/Figtree-800.ttf
+    )
+
     if(APPLE)
         set(FR_FORMATS VST3 AU Standalone)
         set(FR_COPY_AFTER_BUILD TRUE)
@@ -73,7 +89,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
         PLUGIN_MANUFACTURER_CODE FlRf
         PLUGIN_CODE FrRv
         FORMATS ${FR_FORMATS}
-        PRODUCT_NAME "Full Reflection Reverb"
+        PRODUCT_NAME "Lumora Veil"
         VERSION ${PROJECT_VERSION}
         IS_SYNTH FALSE
         NEEDS_MIDI_INPUT FALSE
@@ -96,6 +112,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
         Source/ConsoleLook.cpp
         Source/ConsoleKnob.cpp
         Source/MeterBridge.cpp
+        Source/PositionPad.cpp
         Source/RoomPlanComponent.cpp
         Source/ElevationComponent.cpp
         Source/RoomPlanPanel.cpp
@@ -130,6 +147,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
             Source/ConsoleLook.h
             Source/ConsoleKnob.h
             Source/MeterBridge.h
+            Source/PositionPad.h
     )
 
     target_include_directories(FullReflectionReverb PRIVATE Source)
@@ -147,6 +165,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
 
     target_link_libraries(FullReflectionReverb
         PRIVATE
+            FrrUiFonts
             juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_recommended_config_flags
@@ -215,9 +234,43 @@ if(FULLREFLECTION_BUILD_PLUGIN)
         )
         target_link_libraries(FrrUiSnapshot
             PRIVATE
+                FrrUiFonts
                 juce::juce_audio_utils
                 juce::juce_dsp
                 juce::juce_recommended_config_flags
         )
     endif()
+
+    # OFL requires the license to travel with the fonts. Copy NOTICE + both
+    # OFL.txt files into each bundle, and install the same trio.
+    function(frr_copy_font_licenses target dest)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                    "${dest}/comfortaa" "${dest}/figtree"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${CMAKE_SOURCE_DIR}/Fonts/NOTICE.txt" "${dest}/NOTICE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${CMAKE_SOURCE_DIR}/Fonts/comfortaa/OFL.txt" "${dest}/comfortaa/OFL.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${CMAKE_SOURCE_DIR}/Fonts/figtree/OFL.txt" "${dest}/figtree/OFL.txt"
+            VERBATIM)
+    endfunction()
+
+    if(APPLE)
+        frr_copy_font_licenses(FullReflectionReverb_VST3
+            "$<TARGET_FILE_DIR:FullReflectionReverb_VST3>/../Resources/Licenses")
+        frr_copy_font_licenses(FullReflectionReverb_AU
+            "$<TARGET_FILE_DIR:FullReflectionReverb_AU>/../Resources/Licenses")
+        frr_copy_font_licenses(FullReflectionReverb_Standalone
+            "$<TARGET_FILE_DIR:FullReflectionReverb_Standalone>/../Resources/Licenses")
+    else()
+        frr_copy_font_licenses(FullReflectionReverb_VST3
+            "$<TARGET_FILE_DIR:FullReflectionReverb_VST3>/../Resources/Licenses")
+        frr_copy_font_licenses(FullReflectionReverb_Standalone
+            "$<TARGET_FILE_DIR:FullReflectionReverb_Standalone>/Licenses")
+    endif()
+
+    install(FILES "${CMAKE_SOURCE_DIR}/Fonts/NOTICE.txt" DESTINATION Licenses)
+    install(FILES "${CMAKE_SOURCE_DIR}/Fonts/comfortaa/OFL.txt" DESTINATION Licenses/comfortaa)
+    install(FILES "${CMAKE_SOURCE_DIR}/Fonts/figtree/OFL.txt" DESTINATION Licenses/figtree)
 endif()

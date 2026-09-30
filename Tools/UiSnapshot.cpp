@@ -1,5 +1,6 @@
 // Headless editor snapshot: instantiates processor + editor and writes a PNG.
 //   FrrUiSnapshot <out.png> [--scale <percent>] [--tab <name>] [--signal]
+//   --tab is Master, Character, Advanced or Reflections (exact button text).
 //                 [--hover <control title>] [--selftest]
 // --hover puts the editor on the (Xvfb) desktop and warps the real pointer
 // onto the control, so the footer help strip is driven by the normal path.
@@ -8,6 +9,7 @@
 
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
+#include "PositionPad.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <type_traits>
@@ -135,6 +137,67 @@ int runSelfTest (juce::Component& ed, FullReflectionReverbProcessor& proc)
            "double-click resets RT60 to the APVTS default (" + juce::String (param(), 2) + " s, was "
                + juce::String (def, 2) + ")");
 
+    if (auto* advanced = findButton (ed, "Advanced"))
+    {
+        advanced->setToggleState (true, juce::dontSendNotification);
+        if (advanced->onClick)
+            advanced->onClick();
+    }
+    check (findTitled (ed, "Early") == nullptr, "Advanced hides Early");
+    check (findTitled (ed, "Late") == nullptr, "Advanced hides Late");
+    check (findTitled (ed, "Src Height") != nullptr, "Src Z is labelled Src Height");
+    check (findTitled (ed, "Binaural (unused)") == nullptr, "no Binaural control");
+
+    auto* pad = dynamic_cast<PositionPad*> (findTitled (ed, "Plan"));
+    check (pad != nullptr, "Advanced plan is visible");
+    if (pad != nullptr)
+    {
+        auto load = [&proc] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
+        const auto src0 = load (IDs::srcX);
+        const auto lis0 = load (IDs::lisX);
+        const auto origin = pad->markerPosition (true);
+        auto pev = [&] (juce::Point<float> pos, juce::ModifierKeys mods, int clicks)
+        {
+            t = t + juce::RelativeTime::milliseconds (40);
+            return juce::MouseEvent (src, pos, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, pad, pad, t,
+                                     pos, t, clicks, false);
+        };
+        pad->mouseDown (pev ({ 8.0f, 8.0f }, lmb, 1));
+        pad->mouseUp (pev ({ 8.0f, 8.0f }, {}, 1));
+        check (std::abs (load (IDs::srcX) - src0) < 1.0e-4f, "plan misses do not move the source");
+
+        pad->mouseDown (pev (origin, lmb, 1));
+        pad->mouseDrag (pev (origin.translated (50.0f, 0.0f), lmb, 1));
+        pad->mouseUp (pev (origin.translated (50.0f, 0.0f), {}, 1));
+        const float coarseX = load (IDs::srcX) - src0;
+        check (coarseX > 0.7f && coarseX < 1.3f,
+               "plan drag 50 px moves Src X by " + juce::String (coarseX, 3) + " m");
+        check (std::abs (load (IDs::lisX) - lis0) < 1.0e-4f, "source drag leaves Lis X alone");
+
+        const float mid = load (IDs::srcX);
+        const auto midPt = pad->markerPosition (true);
+        pad->mouseDown (pev (midPt, lmbShift, 1));
+        pad->mouseDrag (pev (midPt.translated (50.0f, 0.0f), lmbShift, 1));
+        pad->mouseUp (pev (midPt.translated (50.0f, 0.0f), {}, 1));
+        const float fineX = load (IDs::srcX) - mid;
+        check (fineX > 0.0f && std::abs (fineX * 5.0f - coarseX) < 0.08f,
+               "Shift-drag on the plan is 1/5 (" + juce::String (fineX, 3) + " m)");
+
+        pad->grabKeyboardFocus();
+        pad->keyPressed (juce::KeyPress (juce::KeyPress::upKey));
+        const float yAfter = load (IDs::srcY);
+        check (std::abs (yAfter - 1.55f) < 1.0e-3f, "up arrow adds 0.05 m to Src Y (" + juce::String (yAfter, 2) + ")");
+        pad->keyPressed (juce::KeyPress (juce::KeyPress::rightKey, juce::ModifierKeys::shiftModifier, 0));
+        check (std::abs (load (IDs::srcX) - (mid + fineX + 0.01f)) < 1.0e-3f, "shift-right nudges Src X by 0.01 m");
+
+        pad->mouseDown (pev (pad->markerPosition (true), lmb, 2));
+        check (std::abs (load (IDs::srcX) - 2.00f) < 1.0e-3f
+                   && std::abs (load (IDs::srcY) - 1.50f) < 1.0e-3f
+                   && std::abs (load (IDs::srcZ) - 1.60f) < 1.0e-3f,
+               "double-click resets source X/Y/Z");
+        check (std::abs (load (IDs::lisX) - lis0) < 1.0e-4f, "source reset leaves the listener");
+    }
+
     check (dial->getTextFromValue (dial->getValue()).endsWith (" s"), "RT60 readout carries unit 's'");
     auto* acc = dial->getAccessibilityHandler();
     check (acc != nullptr, "RT60 exposes an accessibility handler");
@@ -191,7 +254,11 @@ int main (int argc, char** argv)
                 b->onClick();
         }
         else
-            std::fprintf (stderr, "tab '%s' not found\n", tab.toRawUTF8());
+        {
+            std::fprintf (stderr, "tab '%s' not found (Master, Character, Advanced, Reflections)\n",
+                          tab.toRawUTF8());
+            return 2;
+        }
     }
 
     juce::AudioBuffer<float> buf (2, block);

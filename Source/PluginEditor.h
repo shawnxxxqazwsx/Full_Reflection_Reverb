@@ -4,16 +4,18 @@
 #include "ConsoleLook.h"
 #include "MeterBridge.h"
 #include "PluginProcessor.h"
+#include "PositionPad.h"
 
 #include <functional>
 #include <vector>
 
-/** Knobs-only console (FRR_LISTENING_DEBUG_UI ON). Top row, left to right:
-    RT60 · Early/Late · meter bridge · Scatter · Dry/Wet. Five tabs below.
-    Laid out once at 1100 × 640 design units; the whole console is scaled by
-    a single transform in fixed steps (75 / 100 / 125 / 150 %). */
+/** v4-2 D-Y1 knobs console on one faceplate. Header, RT60, meter and Mix stay
+    put. Early, Late and Scatter sit on Master, Character and Reflections;
+    Advanced replaces that column with the plan. Laid out at 1100 × 640 and
+    scaled by one transform (75 / 100 / 125 / 150 / 200 %). */
 class FullReflectionReverbEditor final : public juce::AudioProcessorEditor,
-                                         private juce::Timer
+                                         private juce::Timer,
+                                         private juce::KeyListener
 {
 public:
     explicit FullReflectionReverbEditor (FullReflectionReverbProcessor&);
@@ -28,8 +30,6 @@ public:
 
 private:
     using Knob = fr::ui::ConsoleKnob;
-    using Tier = fr::ui::Tier;
-    using Accent = fr::ui::Accent;
 
     struct Console final : juce::Component
     {
@@ -50,93 +50,89 @@ private:
         juce::String name;
         juce::String sentence;
         std::function<juce::String()> value;
-        juce::Colour colour;
     };
 
     void timerCallback() override;
+    bool keyPressed (const juce::KeyPress&, juce::Component*) override;
     void paintConsole (juce::Graphics&);
     void paintFooter (juce::Graphics&, juce::Rectangle<int>);
 
     void setupHeader();
-    void setupHeroes();
+    void setupFixed();
     void setupPages();
-    void setupKnob (Knob&, Page&, const char* id, Knob::Readout, const juce::String& help);
-    void setupCombo (juce::ComboBox&, Page&, const char* id, const juce::StringArray& items,
+    void setupKnob (Knob&, juce::Component& parent, const char* id, Knob::Readout, const juce::String& help);
+    void setupCombo (juce::ComboBox&, juce::Component& parent, const char* id, const juce::StringArray& items,
                      std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>&);
     void setupToggle (juce::ToggleButton&, juce::Component& parent, const char* id,
                       std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>&);
     void addHelp (juce::Component&, const juce::String& name, const juce::String& sentence,
-                  std::function<juce::String()> value, juce::Colour);
+                  std::function<juce::String()> value);
     const Help* helpFor (juce::Component*) const;
 
     void layoutConsole();
-    void layoutPages();
+    void placeSharedKnobs();
     void applySizeMenu (int comboId);
-    juce::String sizeHint() const;
     void showScaleMenu();
 
     FullReflectionReverbProcessor& proc_;
     fr::ui::ConsoleLook look_;
     Console console_ { *this };
 
-    // Top row heroes (always visible).
-    Knob rt60_      { "RT60",       Tier::hero,      Accent::teal };
-    Knob earlyLate_ { "Early/Late", Tier::heroSmall, Accent::split };
-    Knob scatter_   { "Scatter",    Tier::heroSmall, Accent::gold };
-    Knob dryWet_    { "Dry/Wet",    Tier::hero,      Accent::teal };
+    Knob rt60_      { "RT60",       168, fr::ui::Group::decay, false, fr::ui::LabelStyle::hero };
+    Knob early_ { "Early", 64, fr::ui::Group::space, true, fr::ui::LabelStyle::page };
+    Knob late_  { "Late",  64, fr::ui::Group::space, true, fr::ui::LabelStyle::page };
+    Knob scatter_   { "Scatter",     64, fr::ui::Group::space, false, fr::ui::LabelStyle::fixed };
+    Knob dryWet_    { "Dry/Wet",     64, fr::ui::Group::mix,   false, fr::ui::LabelStyle::fixed };
+    Knob output_    { "Output",      64, fr::ui::Group::mix,   true,  fr::ui::LabelStyle::fixed };
     fr::ui::MeterBridge meters_;
 
-    Page pages_[5];
-    juce::TextButton tabs_[5];
+    Page pages_[4];
+    juce::TextButton tabs_[4];
     int tab_ = 0;
 
-    // Master
-    Knob preDelay_    { "Pre-Delay",    Tier::primary, Accent::teal };
-    Knob hfDamp_      { "HF Damping",   Tier::primary, Accent::teal };
-    Knob output_      { "Output",       Tier::primary, Accent::teal };
-    Knob modulation_  { "Modulation",   Tier::primary, Accent::teal };
-    Knob stereoWidth_ { "Stereo Width", Tier::primary, Accent::teal };
+    // Master — Scatter (114, 150). Early and Late share the old Early/Late row.
+    //          Pre-Delay (264, 204). Lower group is unchanged.
+    //          Lower: HF Damping (left), Modulation + Stereo Width stacked (right).
+    Knob preDelay_    { "Pre-Delay",    80, fr::ui::Group::decay, false, fr::ui::LabelStyle::page };
+    Knob hfDamp_      { "HF Damping",   80, fr::ui::Group::tone,  false, fr::ui::LabelStyle::page };
+    Knob modulation_  { "Modulation",   64, fr::ui::Group::tone,  false, fr::ui::LabelStyle::page };
+    Knob stereoWidth_ { "Stereo Width", 64, fr::ui::Group::tone,  false, fr::ui::LabelStyle::page };
+    Knob t60Lo_       { "T60 Low",      64, fr::ui::Group::decay, true,  fr::ui::LabelStyle::page };
+    Knob t60Hi_       { "T60 High",     64, fr::ui::Group::decay, true,  fr::ui::LabelStyle::page };
 
-    // Character
-    Knob roomW_ { "Width",         Tier::primary, Accent::gold };
-    Knob roomH_ { "Height",        Tier::primary, Accent::gold };
-    Knob focus_ { "Ceiling Focus", Tier::primary, Accent::gold };
-    Knob aim_   { "Ceiling Aim",   Tier::primary, Accent::gold };
+    // Character — ROOM + CEILING (left), MODEL (centre).
+    Knob roomW_ { "Width",         60, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
+    Knob roomH_ { "Height",        60, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
+    Knob roomD_ { "Depth",         60, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
+    Knob focus_ { "Ceiling Focus", 60, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
+    Knob aim_   { "Ceiling Aim",   60, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
     juce::ComboBox sizeBox_, shapeBox_, ceilBox_;
-    int sizeChoice_ = 0;
 
-    // Low
-    Knob t60Lo_ { "T60 Low",  Tier::primary, Accent::teal };
-    Knob t60Hi_ { "T60 High", Tier::primary, Accent::teal };
-
-    // Advanced
-    Knob order_  { "ISM Order",  Tier::compact, Accent::gold };
-    Knob roomD_  { "Depth",      Tier::compact, Accent::gold };
-    Knob inject_ { "FDN Inject", Tier::compact, Accent::teal };
-    Knob srcX_ { "Src X", Tier::compact, Accent::gold };
-    Knob srcY_ { "Src Y", Tier::compact, Accent::gold };
-    Knob srcZ_ { "Src Z", Tier::compact, Accent::gold };
-    Knob lisX_ { "Lis X", Tier::compact, Accent::gold };
-    Knob lisY_ { "Lis Y", Tier::compact, Accent::gold };
-    Knob lisZ_ { "Lis Z", Tier::compact, Accent::gold };
+    // Advanced — plan (left, X/Y) + height knobs (Src Z / Lis Z) + ENGINE.
+    Knob order_  { "ISM Order",  48, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
+    Knob inject_ { "FDN Inject", 48, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
+    Knob srcZ_ { "Src Height", 64, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
+    Knob lisZ_ { "Lis Height", 64, fr::ui::Group::space, false, fr::ui::LabelStyle::page };
+    PositionPad plan_;
     juce::ToggleButton randomize_ { "Randomize ISM" };
-    juce::ToggleButton binaural_  { "Binaural (unused)" };
 
-    // Reflections
-    Knob wallBeta_ { "Wall Beta",      Tier::compact, Accent::gold };
-    Knob air_      { "Air Absorption", Tier::compact, Accent::gold };
-    Knob wallL_  { "Left",    Tier::compact, Accent::gold };
-    Knob wallR_  { "Right",   Tier::compact, Accent::gold };
-    Knob wallF_  { "Front",   Tier::compact, Accent::gold };
-    Knob wallB_  { "Back",    Tier::compact, Accent::gold };
-    Knob wallFl_ { "Floor",   Tier::compact, Accent::gold };
-    Knob wallC_  { "Ceiling", Tier::compact, Accent::gold };
+    // Reflections — FACES (left) + WALL (centre).
+    Knob wallBeta_ { "Wall Beta",      64, fr::ui::Group::tone, false, fr::ui::LabelStyle::page };
+    Knob air_      { "Air Absorption", 64, fr::ui::Group::tone, false, fr::ui::LabelStyle::page };
+    Knob wallL_  { "Left",    52, fr::ui::Group::tone, false, fr::ui::LabelStyle::page };
+    Knob wallR_  { "Right",   52, fr::ui::Group::tone, false, fr::ui::LabelStyle::page };
+    Knob wallF_  { "Front",   52, fr::ui::Group::tone, false, fr::ui::LabelStyle::page };
+    Knob wallB_  { "Back",    52, fr::ui::Group::tone, false, fr::ui::LabelStyle::page };
+    Knob wallFl_ { "Floor",   52, fr::ui::Group::tone, false, fr::ui::LabelStyle::page };
+    Knob wallC_  { "Ceiling", 52, fr::ui::Group::tone, false, fr::ui::LabelStyle::page };
     juce::ComboBox matL_, matR_, matF_, matB_, matFl_, matC_;
+    juce::ComboBox allWalls_;
+    juce::ComboBox presetBox_;
 
     juce::TextButton scaleBtn_;
     juce::ToggleButton bypass_ { "Bypass" };
 
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> randomizeAt_, binauralAt_, bypassAt_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> randomizeAt_, bypassAt_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAt_, ceilAt_,
         matLAt_, matRAt_, matFAt_, matBAt_, matFlAt_, matCAt_;
 

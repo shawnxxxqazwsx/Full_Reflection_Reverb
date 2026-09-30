@@ -4,12 +4,12 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
-#include <functional>
 
 namespace fr::ui
 {
-    /** IN / OUT / ER / LATE sample-peak bridge, -60…+6 dBFS.
-        Reads plain floats handed in by the editor timer; never touches the audio thread. */
+    /** Four continuous concentric arcs, IN / OUT / ER / LATE, −60…+6 dBFS.
+        Ballistics run on the UI timer. Levels come from the processor's existing
+        peakIn / peakOut / peakEr / peakLate atomics. */
     class MeterBridge final : public juce::Component
     {
     public:
@@ -17,15 +17,9 @@ namespace fr::ui
 
         MeterBridge();
 
-        /** Called at the editor timer rate with linear peaks. */
         void tick (const std::array<float, numChannels>& linearPeaks, bool bypassed, float dtSeconds);
-
         void paint (juce::Graphics&) override;
-
-        static constexpr float kFloorDb = -60.0f;
-        static constexpr float kCeilDb  = 6.0f;
-        static constexpr float kReleaseDbPerSec = 35.0f;   // 60 dB in ~1.7 s
-        static constexpr float kHoldSeconds = 1.5f;
+        void mouseDown (const juce::MouseEvent&) override;
 
     private:
         struct Ballistics
@@ -37,8 +31,8 @@ namespace fr::ui
 
         std::array<Ballistics, numChannels> ch_ {};
         bool bypassed_ = false;
+        std::array<juce::Rectangle<float>, numChannels> badges_ {};
 
-        juce::Rectangle<float> barArea() const;
-        float yForDb (float db, juce::Rectangle<float> bar) const noexcept;
+        static float angleForDb (float db) noexcept;
     };
 }

@@ -40,6 +40,15 @@ No version bump. No new parameter. Parameter IDs and ranges are unchanged. No li
 
   Old sessions keep their parameter values. The listening early timbre is the part that changes: high frequencies of each image are a short cluster instead of one click. Knobs, IDs, and the inject coefficient are the same.
 
+## Unreleased: Early and Late levels, factory presets, all-wall material
+
+No version bump. Manufacturer code `FlRf`, plugin code `FrRv`, and bundle id `com.fullreflection.reverb` are unchanged. Existing APVTS ids are unchanged. Display name stays Lumora Veil. No limiter. The wet crossfade is unchanged at the default trims.
+
+- **Knob faces.** Every rotary black face carries the reference lattice: even spacing, one soft dot size, full through the middle, then a radial gradient that thins the dots out to nothing at the rim. The light rim, meter, panel, and buttons stay clear. The arc and pointer stay above the dots.
+- **Early and Late.** The console Early/Late mix knob is two knobs, Early and Late, both defaulting to 0 dB (`earlyLevel`, `lateLevel`, −60…+12 dB). They trim the early and late buses after the stored `earlyLateMix` crossfade (still default 0.70, still host-automatable, no longer drawn). At 0 dB the wet sum matches the previous tree. Master keeps Scatter at (114, 150), Pre-Delay at (264, 204) Ø80, the TAIL rule at y=348, HF Damping at (114, 450) Ø80, Modulation at (264, 396), Stereo Width at (264, 504), the unlabeled hairline at y=590, and the locked RT60, T60 Low, T60 High, meter, Dry/Wet, and Output positions. Early sits at (56, 258) and Late at (168, 258).
+- **All walls.** Reflections keeps the six face materials and adds one extra combo, Set all walls. Choosing a material writes that choice onto every face.
+- **Factory presets.** The header list has clear English names. None contain Hall or Room. Each preset only writes parameters the engine already has: existing size or fan geometry, RT60, HF damping, scatter, modulation, stereo width, pre-delay, Early/Late trims, and an optional material on all six faces. The Size menu still does not write RT60. Size and fan menu labels drop the star and the old Hall / Room / “-ish” wording; the geometry keys are unchanged.
+
 ## Unreleased: DSP batch 5
 
 No version bump. Parameter IDs and ranges are unchanged. No new parameter. No third-octave GEQ. No limiter. UI, manufacturer, and bundle id are unchanged. Modulation, velvet noise, air absorption, `wetSettingGain`, and the early-to-late handoff gain are unchanged. This branch stacks on DSP batch 4 (`78be57a`).
@@ -284,6 +293,26 @@ No version bump. Parameter IDs and ranges are unchanged. The one default change 
   | Quiet corner | −16.14 | +1.57 | −17.06 | −1.02 | −12.31 | −1.16 |
 
   Spot-check spreads on this branch: ITU **−3.14…+0.40 LU**, Auro **−3.76…−0.01 LU** (own \(R = 2.310\); the Vocal Booth / RT60 8 s / full-late / Scatter 0 / HF 0 corner is −3.76 LU; it was −4.01 LU while Auro borrowed the 9.1.6 ratio), FOA **−3.55…−0.98 LU**, HOA2 **−3.52…−0.99 LU**. On batch 1 alone (no 8 Hz blocker) those spreads were stereo −3.38…+1.57, 9.1.6 −3.26…−0.08, HOA3 −3.46…−0.92, ITU −3.21…+0.38, Auro −3.83…−0.03, FOA −3.52…−1.00, HOA2 −3.49…−1.00. Every edge moved by less than 0.1 LU, inside 0.5 LU, so the anchors were not refit. `FrrDspBatch1` requires every layout on the grid inside **−4…+2 LU**. Defaults stay inside the existing −3…+0.15 LU check.
+
+## 1.2.12 — Lumora Veil, v4-2 D-Y1 console (UI only)
+
+UI only. No DSP file, parameter ID, range, default or APVTS layout changed; stereo and immersive paths untouched. Size still does not write RT60. Dry/Wet stays at its current default (38 %); the 100 % wet default belongs to the DSP change in PR #11.
+
+- **Knob disc fine-grain texture:** Added Baby Audio style fine-grain texture (matte injection-molded speckle) to the near-black center disc of every rotary knob on Master and Advanced (as well as Character and Reflections). Rendered deterministically under the colored track arc, pointer dot, and inner bevel so those remain crisp. The raised rim, meter bridge, panel, and buttons remain completely un-grained.
+- **Product name:** the user-visible name is **Lumora Veil** (ASCII). That is `getName()`, the centre-header title, the DAW plugin list, and the Standalone window title. Manufacturer code `FlRf`, plugin code `FrRv`, bundle id `com.fullreflection.reverb`, and every parameter ID are unchanged, so an existing session still finds and restores this plugin.
+- **Bundle filename:** `PRODUCT_NAME` renames the built bundles to `Lumora Veil.vst3`, `Lumora Veil.component`, and the Standalone app `Lumora Veil`. The CMake artefact folder stays `FullReflectionReverb_artefacts`. Remove a previously installed `Full Reflection Reverb.vst3`, `.component`, or Standalone app, or a host can show two entries for the same plugin code.
+
+- **Art direction:** v4-2 D-Y1, equal-OKLCH-lightness revision. One flat faceplate `#E2E3E6` with hairline dividers at x=378 and x=722 (y=66..612). Magenta `#C8177A` (`accent()`, spec §2.1) is only the logo, LED tabs, active-tab names (`brandInk`), focus ring, toggle LEDs and the Bypass icon. Dropdown arrows are neutral grey. Knob arcs: decay `#F6DC2E`, mix `#0DC79D`, space `#40B5FC`, tone `#C78FEF`. Readout ink: `#725F02`, `#037258`, `#036799`, `#79459B`. Meter IN/OUT `#FEF3E0`, ER `#40B5FC`, LATE `#F6DC2E`, peak hold `#FFFBF4`. All colours live in `Source/UiTokens.h`.
+- **C4h bevel:** every knob, including the Ø48 Engine knobs, and the meter outer ring wear the same light-grey cap (`raisedRimPx`, about 5–10 px). The rim is a full circle, lighter at the upper left (`bezTop`) and slightly darker at the lower right (`bezBot`). One cached contact shadow follows that whole rim (fixed blur 8 px, offset `(2, 3)`), strongest under the bottom and still visible on the sides. It is not a blurred disc and not a bottom-only crescent. The black face stays `#040405`. No recessed wells, no black gaps, no halo around RT60.
+- **Type:** Comfortaa Light 300 / SemiBold 600 / Bold 700 are the unmodified upstream static TTFs (title, inactive LED names, active LED names and group titles). Figtree 600/650/700/750/800 are named static instances with tabular figures frozen in. Both are SIL OFL 1.1. `Fonts/NOTICE.txt` plus both `OFL.txt` files are copied into the built VST3/AU/Standalone bundles and installed by `cmake --install`. Design sizes stay at least 10 px. Typefaces are held with `juce::SharedResourcePointer`, not function-local statics.
+- **Advanced Engine:** ISM Order and FDN Inject centres are (487, 462) and (613, 462), names at y=502. Randomize ISM is (430, 554)–(670, 582). Knob hit radius is R+4.
+- **Master top row:** Early/Late (84, 176) Ø64, Pre-Delay (194, 176) Ø80, Scatter (304, 176) Ø64, names aligned at y=234. TAIL (title y=280) is only HF Damping (118, 350), Modulation (270, 350) and Stereo Width (194, 496). Character and Reflections keep Early/Late (118, 162) and Scatter (270, 162) and do not show Pre-Delay there.
+- **Advanced plan:** the left column is a black plan for Src X/Y and Lis X/Y (screen (30, 124)–(358, 446)). Tiles follow the live room size and the existing plan geometry; 6×4 m is only the default drawing. Origin, 5 cm box margin and polygonal clamp match `ImageSourceEngine`. The source diamond carries an S and the listener circle an L (Figtree 10 px / 800). Coordinate chips read in `#FEF3E0` on `#15171D`. Src Z and Lis Z stay those IDs and are knobs labelled Src Height and Lis Height at (118, 510) and (270, 510). Early/Late and Scatter are hidden on this page only. Drag moves X/Y, Shift is 1:5, double-click resets that point (including Z), arrows nudge, Tab switches source and listener. No elevation strip and no Z sliders.
+- **Fixed on every tab:** header, LED tabs, centre RT60 (Ø168), concentric meter, peak badges, Mix with Dry/Wet and Output (Ø64). Early/Late and Scatter stay put on Master, Character and Reflections.
+- **Knobs:** continuous thin value arc, round caps, no LED dots. Bipolar knobs (T60 Low, T60 High, Output) fill from the APVTS default and draw the default tick plus a zero-length dot. Output's 0 dB tick is at +45° on the real −24…+12 dB range.
+- **Meter:** four continuous concentric arcs (IN, OUT, ER, LATE), flat caps, −60…+6 dBFS over 270°. The part above 0 dB is `#FF4D6D`. Peak-hold dots and 3 dB ticks. UI ballistics: attack 5 ms, release 300 ms, hold 1.5 s, fall 20 dB/s, 30 Hz. Levels are the existing `peakIn` / `peakOut` / `peakEr` / `peakLate` atomics. Silence reads `-inf dB`.
+- **Pages:** Master is the top trio plus TAIL + T60. Character is ROOM + CEILING + MODEL. Advanced is the plan, the two height knobs and ENGINE (`Randomize ISM` kept; it is a real parameter). Reflections is FACES + WALL. No Binaural control is drawn; `binauralMonitor` is still stored and still unread. Hover help only while a control is hovered.
+- **Interaction:** vertical drag (RT60 travel 320 px), Shift/Ctrl/Cmd fine-drag at 1/5, wheel, double-click back to the APVTS default, focus ring, accessibility title and value. UI scale steps 75 / 100 / 125 / 150 / 200 %.
 
 ## 1.2.11 — Knobs console polish (UI only)
 
@@ -565,16 +594,16 @@ These are **link / package / sign** steps, not missing source:
 ```bash
 ./scripts/macos-build.sh
 # produces:
-#   build/FullReflectionReverb_artefacts/Release/VST3/Full Reflection Reverb.vst3
-#   build/FullReflectionReverb_artefacts/Release/AU/Full Reflection Reverb.component
+#   build/FullReflectionReverb_artefacts/Release/VST3/Lumora Veil.vst3
+#   build/FullReflectionReverb_artefacts/Release/AU/Lumora Veil.component
 
 auval -v aufx FrRv FlRf
 
 # optional ad-hoc sign (not Apple notarization):
 codesign --force --deep --sign - \
-  "build/FullReflectionReverb_artefacts/Release/VST3/Full Reflection Reverb.vst3"
+  "build/FullReflectionReverb_artefacts/Release/VST3/Lumora Veil.vst3"
 codesign --force --deep --sign - \
-  "build/FullReflectionReverb_artefacts/Release/AU/Full Reflection Reverb.component"
+  "build/FullReflectionReverb_artefacts/Release/AU/Lumora Veil.component"
 ```
 
 - AU (`.component`) is generated only on Apple (`FORMATS` includes AU only if `APPLE`)

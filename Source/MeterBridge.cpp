@@ -1,149 +1,195 @@
 #include "MeterBridge.h"
+#include "ConsoleLook.h"
+
+#include <cmath>
 
 namespace fr::ui
 {
 namespace
 {
-    constexpr float kSegDb = 2.0f;
-    constexpr int kSegments = (int) ((MeterBridge::kCeilDb - MeterBridge::kFloorDb) / kSegDb);   // 33
-    constexpr float kScaleMarks[] = { 6.0f, 0.0f, -12.0f, -24.0f, -36.0f, -48.0f, -60.0f };
-
+    constexpr float kCx = 170.0f;   // 906 − 736
+    constexpr float kCy = 154.0f;   // 212 − 58
+    constexpr float kRingR[] = { 98.0f, 82.0f, 66.0f, 50.0f };
+    constexpr float kRingW = 10.0f;
     const char* const kNames[] = { "IN", "OUT", "ER", "LATE" };
 
-    juce::Colour channelColour (int i)
+    juce::Colour ringColour (int i)
     {
-        switch (i)
-        {
-            case MeterBridge::in:   return muted();
-            case MeterBridge::out:  return teal();
-            case MeterBridge::er:   return gold();
-            case MeterBridge::late: return teal();
-            default:                break;
-        }
-        return muted();
+        if (i == MeterBridge::er)   return groupOf (Group::space).lit;
+        if (i == MeterBridge::late) return groupOf (Group::decay).lit;
+        return meterIO();
+    }
+
+    juce::String dbText (float db)
+    {
+        if (db < -99.0f)
+            return "-inf dB";
+        return juce::String (db, 1) + " dB";
+    }
+
+    juce::Point<float> polar (float radius, float angle)
+    {
+        return { kCx + std::sin (angle) * radius, kCy - std::cos (angle) * radius };
     }
 }
 
 MeterBridge::MeterBridge()
 {
     setTitle ("Meters");
-    setDescription ("Sample peak meters: input, output, early reflections bus, late reverb bus.");
-    setInterceptsMouseClicks (true, false);
+    setDescription ("Concentric sample-peak meters for input, output, early reflections and late reverb.");
+    badges_[in]   = { 8.0f, 314.0f, 156.0f, 24.0f };
+    badges_[out]  = { 176.0f, 314.0f, 156.0f, 24.0f };
+    badges_[er]   = { 8.0f, 344.0f, 156.0f, 24.0f };
+    badges_[late] = { 176.0f, 344.0f, 156.0f, 24.0f };
+}
+
+float MeterBridge::angleForDb (float db) noexcept
+{
+    db = juce::jlimit (-60.0f, 6.0f, db);
+    return -0.75f * juce::MathConstants<float>::pi
+         + (db + 60.0f) / 66.0f * 1.5f * juce::MathConstants<float>::pi;
 }
 
 void MeterBridge::tick (const std::array<float, numChannels>& linearPeaks, bool bypassed, float dt)
 {
     bypassed_ = bypassed;
+    dt = juce::jlimit (0.0f, 0.1f, dt);
     for (int i = 0; i < numChannels; ++i)
     {
         auto& b = ch_[(size_t) i];
-        const float x = bypassed ? 0.0f : linearPeaks[(size_t) i];
+        const float x = linearPeaks[(size_t) i];
         const float db = x > 1.0e-6f ? 20.0f * std::log10 (x) : -120.0f;
-
-        b.levelDb = db >= b.levelDb ? db : juce::jmax (db, b.levelDb - kReleaseDbPerSec * dt);
+        const float tau = db > b.levelDb ? 0.005f : 0.300f;
+        const float k = 1.0f - std::exp (-dt / tau);
+        b.levelDb += (db - b.levelDb) * k;
 
         if (b.levelDb >= b.holdDb)
         {
             b.holdDb = b.levelDb;
-            b.holdLeft = kHoldSeconds;
+            b.holdLeft = 1.5f;
         }
         else if (b.holdLeft > 0.0f)
             b.holdLeft -= dt;
         else
-            b.holdDb = juce::jmax (b.levelDb, b.holdDb - kReleaseDbPerSec * dt);
+            b.holdDb = juce::jmax (b.levelDb, b.holdDb - 20.0f * dt);
     }
     repaint();
 }
 
-juce::Rectangle<float> MeterBridge::barArea() const
+void MeterBridge::mouseDown (const juce::MouseEvent& e)
 {
-    // Header 26, labels + numbers 36 below the bars.
-    return getLocalBounds().toFloat().withTrimmedTop (30.0f).withTrimmedBottom (42.0f)
-                                     .withTrimmedLeft (44.0f).withTrimmedRight (18.0f);
-}
-
-float MeterBridge::yForDb (float db, juce::Rectangle<float> bar) const noexcept
-{
-    const float t = (juce::jlimit (kFloorDb, kCeilDb, db) - kFloorDb) / (kCeilDb - kFloorDb);
-    return bar.getBottom() - t * bar.getHeight();
+    for (int i = 0; i < numChannels; ++i)
+    {
+        if (badges_[(size_t) i].contains (e.position))
+        {
+            ch_[(size_t) i].holdDb = ch_[(size_t) i].levelDb;
+            ch_[(size_t) i].holdLeft = 0.0f;
+            repaint();
+            return;
+        }
+    }
 }
 
 void MeterBridge::paint (juce::Graphics& g)
 {
-    auto r = getLocalBounds().toFloat();
-    g.setColour (panel());
-    g.fillRect (r);
-    g.setColour (hair());
-    g.drawRect (r, 1.0f);
+    const float aStart = angleForDb (-60.0f);
+    const float aEnd = angleForDb (6.0f);
+    const float aZero = angleForDb (0.0f);
+    const juce::PathStrokeType ringStroke (kRingW, juce::PathStrokeType::curved,
+                                           juce::PathStrokeType::butt);
 
-    auto head = r.reduced (12.0f, 0.0f).removeFromTop (26.0f).withTrimmedTop (4.0f);
-    g.setFont (font (11.0f, true));
-    g.setColour (gold());
-    g.drawText ("METERS", head, juce::Justification::centredLeft);
-    g.setFont (font (11.0f));
-    g.setColour (muted());
-    g.drawText (bypassed_ ? "BYPASSED" : "peak dBFS", head, juce::Justification::centredRight);
-
-    const auto area = barArea();
-    const float colW = area.getWidth() / (float) numChannels;
-    const float barW = juce::jmin (26.0f, colW - 14.0f);
-
-    // Scale column.
-    g.setFont (font (10.5f));
-    for (float mark : kScaleMarks)
     {
-        const float y = yForDb (mark, area);
-        g.setColour (mark == 0.0f ? muted() : hair());
-        g.fillRect (area.getX() - 6.0f, y - 0.5f, 4.0f, 1.0f);
-        g.setColour (muted());
-        const auto label = mark > 0.0f ? "+" + juce::String ((int) mark) : juce::String ((int) mark);
-        g.drawText (label, juce::Rectangle<float> (r.getX() + 4.0f, y - 7.0f, area.getX() - r.getX() - 12.0f, 14.0f),
-                    juce::Justification::centredRight);
+        const float windowR = 136.0f;
+        const float rimW = 12.0f;
+        paintRaisedBevel (g, { kCx, kCy }, windowR + rimW);
     }
 
-    const float segH = area.getHeight() / (float) kSegments;
+    g.setFont (font (10.0f, Weight::semibold));
+    for (int k = 0; k <= 22; ++k)
+    {
+        const float db = -60.0f + 3.0f * (float) k;
+        const float a = angleForDb (db);
+        const bool major = std::abs (std::fmod (db + 60.0f, 12.0f)) < 0.01f || db > 5.9f;
+        const float r0 = 105.5f;
+        const float r1 = major ? 112.0f : 108.0f;
+        g.setColour (mScale().withAlpha (major ? 0.95f : 0.45f));
+        g.drawLine (juce::Line<float> (polar (r0, a), polar (r1, a)), major ? 1.3f : 1.0f);
+        if (major)
+        {
+            const auto p = polar (122.0f, a);
+            const auto label = db > 0.0f ? "+" + juce::String ((int) db) : juce::String ((int) db);
+            g.drawText (label, juce::Rectangle<float> (p.x - 14.0f, p.y - 7.0f, 28.0f, 14.0f),
+                        juce::Justification::centred, false);
+        }
+    }
+
     for (int i = 0; i < numChannels; ++i)
     {
-        const auto col = channelColour (i);
-        const auto& b = ch_[(size_t) i];
-        const float cx = area.getX() + colW * ((float) i + 0.5f);
-        auto well = juce::Rectangle<float> (cx - barW * 0.5f - 2.0f, area.getY() - 2.0f,
-                                            barW + 4.0f, area.getHeight() + 4.0f);
-        g.setColour (fr::ui::well());
-        g.fillRect (well);
+        const float r = kRingR[i];
+        juce::Path track;
+        track.addCentredArc (kCx, kCy, r, r, 0.0f, aStart, aEnd, true);
+        g.setColour (meterTrack());
+        g.strokePath (track, ringStroke);
 
-        for (int s = 0; s < kSegments; ++s)
+        const float level = ch_[(size_t) i].levelDb;
+        const auto col = ringColour (i);
+        if (level > -60.0f)
         {
-            const float lo = kFloorDb + kSegDb * (float) s;
-            const bool lit = b.levelDb > lo;
-            const bool overZero = lo >= 0.0f;
-            const float y1 = area.getBottom() - segH * (float) (s + 1);
-            juce::Colour c = lit ? (overZero ? over (col) : col) : unlit (col);
-            g.setColour (c);
-            g.fillRect (cx - barW * 0.5f, y1 + 0.5f, barW, segH - 1.5f);
+            juce::Path body;
+            body.addCentredArc (kCx, kCy, r, r, 0.0f, aStart, juce::jmin (angleForDb (level), aZero), true);
+            g.setColour (col);
+            g.strokePath (body, ringStroke);
+        }
+        if (level > 0.0f)
+        {
+            juce::Path hot;
+            hot.addCentredArc (kCx, kCy, r, r, 0.0f, aZero, angleForDb (level), true);
+            g.setColour (over());
+            g.strokePath (hot, ringStroke);
         }
 
-        if (b.holdDb > kFloorDb)
+        // Left-middle of the name, 9 px to the right of this ring's −60 dB end.
+        const auto anchor = polar (r, aStart) + juce::Point<float> (kRingW * 0.9f, 1.0f);
+        g.setColour (mLabel());
+        g.setFont (font (10.0f, Weight::extra).withExtraKerningFactor (0.06f));
+        g.drawText (kNames[i], juce::Rectangle<float> (anchor.x, anchor.y - 5.5f, 36.0f, 11.0f),
+                    juce::Justification::centredLeft, false);
+
+        if (ch_[(size_t) i].holdDb > -60.0f)
         {
-            g.setColour (text());
-            g.fillRect (cx - barW * 0.5f, yForDb (b.holdDb, area) - 1.0f, barW, 2.0f);
+            const auto hp = polar (r, angleForDb (ch_[(size_t) i].holdDb));
+            g.setColour (peakHold());
+            g.fillEllipse (juce::Rectangle<float> (11.0f, 11.0f).withCentre (hp));
         }
-
-        const float labelY = area.getBottom() + 6.0f;
-        g.setFont (font (11.0f, true));
-        g.setColour (col);
-        g.drawText (kNames[i], juce::Rectangle<float> (cx - colW * 0.5f, labelY, colW, 15.0f),
-                    juce::Justification::centred);
-
-        juce::String v = juce::String::fromUTF8 ("\xe2\x80\x94");
-        if (b.holdDb > 0.0f)
-            v = "OVER";
-        else if (b.holdDb > kFloorDb)
-            v = juce::String (b.holdDb, 1);
-        g.setFont (font (11.0f, b.holdDb > 0.0f));
-        g.setColour (b.holdDb > kFloorDb ? text() : muted());
-        g.drawText (v, juce::Rectangle<float> (cx - colW * 0.5f, labelY + 15.0f, colW, 15.0f),
-                    juce::Justification::centred);
     }
+
+    for (int i = 0; i < numChannels; ++i)
+    {
+        auto badge = badges_[(size_t) i];
+        g.setColour (chip());
+        g.fillRoundedRectangle (badge, 12.0f);
+        g.setColour (neuDark().withAlpha (0.35f));
+        g.drawRoundedRectangle (badge, 12.0f, 1.0f);
+
+        auto dot = juce::Rectangle<float> (badge.getX() + 10.0f, badge.getCentreY() - 3.0f, 6.0f, 6.0f);
+        g.setColour (ringColour (i));
+        g.fillEllipse (dot);
+        if (i == in || i == out)
+        {
+            g.setColour (meterIOEdge());
+            g.drawEllipse (dot, 0.8f);
+        }
+
+        g.setColour (text2());
+        g.setFont (font (10.0f, Weight::extra));
+        g.drawText (kNames[i], badge.withTrimmedLeft (22).withTrimmedRight (70),
+                    juce::Justification::centredLeft, false);
+        g.setColour (text());
+        g.setFont (font (11.0f, Weight::bold));
+        g.drawText (dbText (ch_[(size_t) i].holdDb), badge.withTrimmedLeft (52).withTrimmedRight (8),
+                    juce::Justification::centredRight, false);
+    }
+
+    juce::ignoreUnused (bypassed_);
 }
 }

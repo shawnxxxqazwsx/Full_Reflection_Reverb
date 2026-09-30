@@ -328,7 +328,7 @@ void PlanEditor::paint (juce::Graphics& g)
 
     g.setColour (kText);
     g.setFont (uiFont (18.0f, true));
-    g.drawFittedText ("Full Reflection Reverb", { 18, 6, 460, 22 }, juce::Justification::centredLeft, 1);
+    g.drawFittedText ("Lumora Veil", { 18, 6, 460, 22 }, juce::Justification::centredLeft, 1);
     g.setColour (kGold);
     g.setFont (uiFont (11.0f));
     g.drawFittedText (juce::String (juce::CharPointer_UTF8 ("ISM Early \xc2\xb7 Jot FDN Late")),

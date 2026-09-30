@@ -1,4 +1,4 @@
-# 全反射混响 / Full Reflection Reverb
+# Lumora Veil
 
 Real-time **VST3 + AU** plugin for macOS. **Early** = Allen–Berkley **ISM**. **Late** = Jot **FDN**. Default bus is **stereo**; hosts may also open 9.1.6 (Atmos + ITU), Auro 13.1, or AmbiX FOA / HOA2 / HOA3 (ACN+SN3D, VST3 ≤ 3OA, Scheme I MIMO).
 
@@ -16,7 +16,7 @@ Default room is a **non-cubic 6 × 4 × 3 m** box (W × D × H) so the image lat
 
 ### 这是什么
 
-「全反射混响」是一个面向 Mac 的效果器（JUCE，VST3 / AU）。**早期**用 **Allen–Berkley 镜像声源法（ISM）** 算几何反射；**后期**用 **Jot 反馈延迟网络（FDN）**。默认总线是**立体声**；宿主也可以开 9.1.6（Atmos / ITU）、Auro 13.1，或 AmbiX FOA / HOA2 / HOA3（ACN+SN3D，Scheme I MIMO，VST3 ≤ 3OA）。墙面默认 β ≈ 0.98（接近全反射，但仍有损耗），**不是**把整段混响都做成超高阶 ISM，也 **不是** 只用无损 FDN 冒充房间。
+**Lumora Veil** 是一个面向 Mac 的效果器（JUCE，VST3 / AU）。**早期**用 **Allen–Berkley 镜像声源法（ISM）** 算几何反射；**后期**用 **Jot 反馈延迟网络（FDN）**。默认总线是**立体声**；宿主也可以开 9.1.6（Atmos / ITU）、Auro 13.1，或 AmbiX FOA / HOA2 / HOA3（ACN+SN3D，Scheme I MIMO，VST3 ≤ 3OA）。墙面默认 β ≈ 0.98（接近全反射，但仍有损耗），**不是**把整段混响都做成超高阶 ISM，也 **不是** 只用无损 FDN 冒充房间。
 
 本版**没有**：Scheme L、衍射 portal、卷积主路径、3OA 以上。出厂界面是旋钮台（RT60、Dry/Wet、Early/Late、Scatter 常驻）。Plan / Elevation 仍编译，默认隐藏（`FRR_LISTENING_DEBUG_UI` 默认 **开**）。
 
@@ -75,9 +75,9 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release \
 cmake --build build --config Release -j$(sysctl -n hw.ncpu)
 
 # 产物（路径随 CMake/JUCE 略有差异）
-# VST3: build/FullReflectionReverb_artefacts/Release/VST3/Full Reflection Reverb.vst3
-# AU:   build/FullReflectionReverb_artefacts/Release/AU/Full Reflection Reverb.component
-# Host display name: Full Reflection Reverb
+# VST3: build/FullReflectionReverb_artefacts/Release/VST3/Lumora Veil.vst3
+# AU:   build/FullReflectionReverb_artefacts/Release/AU/Lumora Veil.component
+# Host display name: Lumora Veil
 ```
 
 安装到系统插件目录（宿主才能扫描到）：
@@ -112,10 +112,10 @@ cmake --build build-tests -j
 
 1. 把 `.vst3` / `.component` 拷到上面的目录。  
 2. 重启 DAW（Logic、Live、Reaper、GarageBand 等）。  
-3. 在效果器列表里找 **Full Reflection Reverb**（分类 Reverb；文档里仍可用中文名「全反射混响」）。  
+3. 在效果器列表里找 **Lumora Veil**（分类 Reverb）。若列表里还留着旧的 **Full Reflection Reverb**，删掉旧的 `.vst3` / `.component` / Standalone，避免同一个插件出现两次。  
 4. 插在立体声轨上。AU 若看不到：`killall -9 AudioComponentRegistrar` 后再开宿主；必要时用 `auval -v aufx FrRv FlRf` 校验。  
 5. 本仓库在 Linux 上可编 VST3 做冒烟；**AU / 通用二进制 / 公证签名只能在 Mac 完成**。可选 ad-hoc：  
-   `codesign --force --deep --sign - ".../Full Reflection Reverb.vst3"`
+   `codesign --force --deep --sign - ".../Lumora Veil.vst3"`
 
 ### 参数（默认）
 
@@ -142,7 +142,7 @@ cmake --build build-tests -j
 
 出厂界面是旋钮台，不是 Plan。Dev（镜像计数、EDC dump、Focus 元数据）默认关闭。EDC dump 不是产品控件。显示或隐藏 UI 不改音频。
 
-宿主自动化列表与插件 GUI 内的控件文字均为 **英文**（Room Width、ISM Order、Dry/Wet…），避免 VST3/AU 及部分 Mac 字体把中文显示成乱码。文档里仍可用中文产品名「全反射混响」。
+宿主自动化列表与插件 GUI 内的控件文字均为 **英文**（Room Width、ISM Order、Dry/Wet…），产品名是 ASCII 的 **Lumora Veil**，避免 VST3/AU 及部分 Mac 字体把非 ASCII 显示成乱码。
 
 **Size 预设**（只改 `roomWidth/Depth/Height`、`src/lis XYZ`、`wallBeta`；**不改 `rt60`**。表内 RT60 是建议值，选 Size 不会把正在听的衰减打回 0.35–4.5 s。鞋盒行另把 Shape 设为 Shoe-box/Corridor、天花 Flat。Fan/Wrap 行再写 `planShape` / `ceilingType`）。**也不改** `ismOrder`、`randomizeIsm`（建议保持 On）、`earlyLateMix`、`dryWet`、`preDelay`、`hfDamping`、`outputGain`、`bypass`。近镜面组标 ★。`planShape` 会脏几何：Fan / Ellipse / Horseshoe / Vineyard / L / Polygon 用折线墙镜像（C1/E3，不是轮廓缩放）；鞋盒/走廊仍是精确格点。凹槽外的声源会钳回折线内，不会静默变回鞋盒。天花曲线进 DSP（E2：有效 Lz + scatter + 轻度 FDN 色，不抬 `airAbsorption`）。
 
@@ -150,29 +150,29 @@ cmake --build build-tests -j
 
 | 菜单 | Shape | Ceiling | W×D×H | β | RT60 建议 |
 |------|-------|---------|-------|---|------|
-| Fan Intimate ★ | Fan Hall | Dome | 9×7×6 | 0.97 | 2.00 |
-| Fan Lyric ★ | Fan Hall | Barrel Vault | 12×9×8 | 0.98 | 2.50 |
-| Symphony Wrap ★ | Vineyard Wrap | Dome | 16×12×10 | 0.96 | 2.80 |
-| Symphony Main ★ | Vineyard Wrap | Wide Barrel | 18×13×11 | 0.97 | 3.20 |
-| Fan Arena ★ | Fan Hall | Dome | 20×14×12 | 0.985 | 4.00 |
+| Fan Intimate | Fan Hall | Dome | 9×7×6 | 0.97 | 2.00 |
+| Fan Lyric | Fan Hall | Barrel Vault | 12×9×8 | 0.98 | 2.50 |
+| Symphony Wrap | Vineyard Wrap | Dome | 16×12×10 | 0.96 | 2.80 |
+| Symphony Main | Vineyard Wrap | Wide Barrel | 18×13×11 | 0.97 | 3.20 |
+| Fan Arena | Fan Hall | Dome | 20×14×12 | 0.985 | 4.00 |
 | Fan Chamber | Fan Hall | Flat | 7×5.5×4.5 | 0.94 | 1.40 |
-| Ellipse Court ★ | Ellipse | Dome | 11×8×7 | 0.975 | 2.30 |
-| Vineyard Studio ★ | Vineyard Wrap | Barrel Vault | 10×8×5.5 | 0.95 | 1.80 |
+| Ellipse Court | Ellipse | Dome | 11×8×7 | 0.975 | 2.30 |
+| Vineyard Studio | Vineyard Wrap | Barrel Vault | 10×8×5.5 | 0.95 | 1.80 |
 
 | 菜单 | W×D×H | β | RT60 建议 |
 |------|-------|---|------|
 | Vocal Booth | 2.4×2.0×2.3 | 0.88 | 0.35 |
 | Iso Booth | 2.6×2.1×2.4 | 0.90 | 0.45 |
-| Control Room | 5.5×4.2×2.8 | 0.92 | 0.55 |
-| Studio Live ★ | 6.0×4.0×3.0 | 0.98 | 2.50 |
-| Tracking Room ★ | 8.0×6.5×3.5 | 0.97 | 1.80 |
-| Scoring Stage ★ | 14.0×11.0×8.0 | 0.96 | 2.20 |
-| Concert Hall ★ | 18.0×12.0×10.0 | 0.95 | 2.80 |
-| Cathedral-ish ★ | 20.0×14.0×12.0 | 0.985 | 4.50 |
+| Control Desk | 5.5×4.2×2.8 | 0.92 | 0.55 |
+| Studio Live | 6.0×4.0×3.0 | 0.98 | 2.50 |
+| Tracking | 8.0×6.5×3.5 | 0.97 | 1.80 |
+| Scoring Stage | 14.0×11.0×8.0 | 0.96 | 2.20 |
+| Concert | 18.0×12.0×10.0 | 0.95 | 2.80 |
+| Cathedral | 20.0×14.0×12.0 | 0.985 | 4.50 |
 | Corridor | 12.0×2.4×2.6 | 0.94 | 1.20 |
-| Bathroom-ish ★ | 3.2×2.2×2.5 | 0.99 | 1.10 |
+| Bath | 3.2×2.2×2.5 | 0.99 | 1.10 |
 | Garage | 7.0×5.0×2.5 | 0.93 | 0.90 |
-| Chamber ★ | 4.5×3.2×3.8 | 0.975 | 1.60 |
+| Chamber | 4.5×3.2×3.8 | 0.975 | 1.60 |
 
 `wallBeta` 仍是编辑器上的总控：每面 \(\beta_i = \texttt{wallBeta}\times(\texttt{wallBetaFace}_i/0.98)\)。六面默认 0.98 时，拉 Wall Beta 等于六面一起变。
 
@@ -186,7 +186,7 @@ cmake --build build-tests -j
 
 ### What it is
 
-**全反射混响 / Full Reflection Reverb** is a Mac-ready effect (JUCE 8, **VST3 + AU**). **Early** field: **Allen–Berkley image sources**. **Late** field: **Jot feedback delay network**. Default I/O is stereo; immersive buses are optional (see below). “Full reflection” means **near-specular walls (β → 1)**, not optical TIR.
+**Lumora Veil** is a Mac-ready effect (JUCE 8, **VST3 + AU**). **Early** field: **Allen–Berkley image sources**. **Late** field: **Jot feedback delay network**. Default I/O is stereo; immersive buses are optional (see below). “Full reflection” means **near-specular walls (β → 1)**, not optical TIR.
 
 The hybrid split is intentional:
 
@@ -273,15 +273,15 @@ Cubic rooms + high β make image arrival times nearly harmonic. Sweeps and noise
 
 ### Mac / Standalone listening checklist
 
-Load **Full Reflection Reverb** (Standalone or VST3/AU). Shipped defaults: Dry/Wet **100%** (saved sessions keep their stored value), Early/Late **0.70**, Scatter **0.30**, RT60 **3.20 s**, Late Width **1.20**, Randomize ISM **On**. A short snare / clap and a pink-noise sweep.
+Load **Lumora Veil** (Standalone or VST3/AU). Shipped defaults: Dry/Wet **100%**, Early/Late **0.70**, Scatter **0.30**, RT60 **3.20 s**, Late Width **1.20**, Randomize ISM **On**. A short snare / clap and a pink-noise sweep.
 
 | Size | Listen for |
 |------|------------|
 | Vocal Booth / Iso Booth | Tight ER cluster, then a short tail — no hole at ~50 ms, no boom |
-| Control Room | Short RT60 still joins; no empty notch after the early hits |
+| Control Desk | Short RT60 still joins; no empty notch after the early hits |
 | Studio Live ★ | Default: even join, Mid-solid late (not Side-only), mild air darkening with distance |
-| Bathroom-ish ★ | High β, small box — Randomize On should kill the sweep; Off to hear the zing |
-| Cathedral-ish ★ | Long tail, no metallic seam at 70–80 ms, not brittle HF |
+| Bath | High β, small box — Randomize On should kill the sweep; Off to hear the zing |
+| Cathedral | Long tail, no metallic seam at 70–80 ms, not brittle HF |
 | Corridor | Flutter risk if Randomize Off; On keeps it usable |
 | Fan Intimate ★ / Ellipse Court ★ / Vineyard Studio ★ | Shape vs Shoe-box: early pattern should move (approx, not optical) |
 
@@ -333,7 +333,7 @@ cmake --build build-tests -j
 
 1. Copy VST3 / AU into `~/Library/Audio/Plug-Ins/VST3` and `.../Components`.  
 2. Restart the DAW; scan plugins if needed.  
-3. Insert **Full Reflection Reverb** on a stereo track (Reverb category).  
+3. Insert **Lumora Veil** on a stereo track (Reverb category). If an older **Full Reflection Reverb** bundle is still installed, remove that `.vst3`, `.component`, or Standalone app so the host does not list the plugin twice.  
 4. AU validation: `auval -v aufx FrRv FlRf`.
 
 ### Parameters
@@ -344,13 +344,13 @@ Host-automatable IDs: `wallBetaL`, `wallBetaR`, `wallBetaF`, `wallBetaB`, `wallB
 
 ### Product vs debug controls (H)
 
-Official ship (`FRR_LISTENING_DEBUG_UI` default **ON**, `FRR_DEV_DEBUG_UI=OFF`) shows the knobs console (`PluginEditor.*`): a top row of four hero rotaries, left to right RT60 · Early/Late · IN/OUT/ER/LATE meter bridge · Scatter · Dry/Wet, then five tabs (Master, Character, Low, Advanced, Reflections) and a hover help strip. Design size 1100×640, scaled in fixed steps (75/100/125/150 %, header `UI` button). Colours live only in `Source/UiTokens.h`. Plan / Elevation (`PlanEditor.*`) stays compiled and returns with `-DFRR_LISTENING_DEBUG_UI=OFF`.
+Official ship (`FRR_LISTENING_DEBUG_UI` default **ON**, `FRR_DEV_DEBUG_UI=OFF`) shows the v4-2 D-Y1 knobs console (`PluginEditor.*`): fixed header, LED tabs, Early/Late, Scatter, centre RT60 (Ø168), a four-ring IN/OUT/ER/LATE meter, and Mix (Dry/Wet + Output). Tabs are Master, Character, Advanced, Reflections; only the lower-left and lower-centre change. Design size 1100×640, scaled in fixed steps (75/100/125/150/200 %, header `UI` button). Colours live only in `Source/UiTokens.h`. `binauralMonitor` is not on the console. Plan / Elevation (`PlanEditor.*`) stays compiled and returns with `-DFRR_LISTENING_DEBUG_UI=OFF`.
 
 Editor screenshots in `docs/ui/` come from a headless tool: configure with `-DFRR_BUILD_UI_SNAPSHOT=ON`, build `FrrUiSnapshot`, then run `FrrUiSnapshot out.png [--scale 75] [--tab Reflections] [--signal] [--hover Scatter] [--selftest]` under an X display (Xvfb works; `--hover`/`--selftest` need a window manager). `--selftest` drives drag, Shift fine-drag, wheel and double-click reset on RT60 and checks the APVTS value. Dev debug (image counts, EDC dump, Focus metadata) is a compile flag or host automation — **not** default product chrome. Catalog: `Source/UiCatalog.h`.
 
 | Surface | IDs (stable — do not rename) | Default UI |
 |---------|------------------------------|------------|
-| Knobs console | `rt60`, `dryWet`, `earlyLateMix`, `scatter`, plus the five tabs | **ON** |
+| Knobs console | `rt60`, `dryWet`, `earlyLateMix`, `scatter`, plus the four tabs | **ON** |
 | Plan / Elevation | `planShape`, `ceilingType`, `wallBetaL…Ceil` | OFF (`-DFRR_LISTENING_DEBUG_UI=OFF` brings it back) |
 | Dev / host-only | `ceilingFocus`, `ceilingAim`, `fdnInject`, `binauralMonitor`, materials, `airAbsorption` | OFF |
 | EDC dump | `EdcExport.h` / tests | never a product control |
@@ -389,3 +389,7 @@ Tests/IsmSanityCheck.cpp     Allen–Berkley + FDN / β / air / handoff / E2 / E
 
 Plugin sources: **MIT** (see `LICENSE`).  
 JUCE is **not** MIT; using `FULLREFLECTION_BUILD_PLUGIN=ON` downloads JUCE under its own GPL/commercial terms.
+
+The console embeds **Comfortaa** (display) and **Figtree** (text), both SIL Open Font License 1.1. Source licenses: `Fonts/comfortaa/OFL.txt`, `Fonts/figtree/OFL.txt`. Derivation and the Reserved Font Name note are in `Fonts/NOTICE.txt`.
+
+Those three files are copied into every built bundle: `Contents/Resources/Licenses/` inside the VST3 and AU, and `Licenses/` beside the Linux standalone binary (inside the macOS app bundle on Apple). `scripts/macos-build.sh` copies them again after the build. `cmake --install <build-dir>` installs the same trio under `Licenses/`.

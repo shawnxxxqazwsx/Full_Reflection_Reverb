@@ -2,6 +2,7 @@
 #include "FdnReverb.h"
 #include "RoomSizePresets.h"
 #include "FanWrapPresets.h"
+#include "FactoryPresets.h"
 #include "SpeakerLayout.h"
 #include "PlanGeometry.h"
 #include "PlanTypes.h"
@@ -300,7 +301,7 @@ namespace
 
 int main()
 {
-    std::printf ("Full Reflection Reverb — ISM / FDN sanity\n");
+    std::printf ("Lumora Veil — ISM / FDN sanity\n");
     std::printf ("Allen–Berkley shoe-box image times (c = 343 m/s)\n\n");
 
     fr::IsmConfig cfg;
@@ -847,6 +848,24 @@ int main()
     // Factory Size presets: 12 non-cubic boxes, writes only the documented IDs.
     {
         expectTrue (fr::kNumRoomSizePresets == 12, "factory table has 12 Size presets");
+        expectTrue (fr::kNumFactoryPresets >= 16, "header factory list has a usable set");
+        auto nameOk = [] (const char* name)
+        {
+            return name != nullptr
+                && std::strstr (name, "Hall") == nullptr
+                && std::strstr (name, "Room") == nullptr;
+        };
+        bool namesOk = true;
+        for (int i = 0; i < fr::kNumFactoryPresets; ++i)
+            if (! nameOk (fr::kFactoryPresets[i].name))
+                namesOk = false;
+        for (int i = 0; i < fr::kNumRoomSizePresets; ++i)
+            if (! nameOk (fr::kRoomSizePresets[i].displayName))
+                namesOk = false;
+        for (int i = 0; i < fr::kNumFanWrapPresets; ++i)
+            if (! nameOk (fr::kFanWrapPresets[i].displayName))
+                namesOk = false;
+        expectTrue (namesOk, "preset names do not contain Hall or Room");
         const int studio = fr::indexOfRoomSizePreset ("studioLive");
         expectTrue (studio >= 0, "studioLive key exists");
         if (studio >= 0)
@@ -2846,10 +2865,12 @@ int main()
                     && fr::isProductControlId ("fdnInject") && fr::isProductControlId ("airAbsorption")
                     && fr::isProductControlId ("binauralMonitor"),
                     "Advanced / Materials IDs are editor-bound");
-        expectTrue (fr::kNumProductControls == 43 && fr::kNumDebugOnlyControls == 0
+        expectTrue (fr::kNumProductControls == 45 && fr::kNumDebugOnlyControls == 0
+                    && fr::isProductControlId ("earlyLevel")
+                    && fr::isProductControlId ("lateLevel")
                     && ! fr::isDebugOnlyControlId ("fdnInject")
                     && ! fr::isDebugOnlyControlId ("airAbsorption"),
-                    "all 43 DSP IDs are product-bound; immersive stays host bus");
+                    "all 45 DSP IDs are product-bound; immersive stays host bus");
         bool overlap = false;
         for (int i = 0; i < fr::kNumDebugOnlyControls; ++i)
             if (fr::isProductControlId (fr::kDebugOnlyControlIds[i]))
