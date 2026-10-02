@@ -198,7 +198,10 @@ int main()
     }
 
     // L/R correlation on the same FDN impulse IsmSanityCheck uses.
-    // Unmodulated ~0.570, modulated (0.22) ~0.512, both above 0.50.
+    // Unmodulated keeps the legacy 0.570 +/- 0.015 fingerprint.
+    // With distributed AP loss the modulated (0.22) fixture is 0.527452.
+    // This is a deterministic model fingerprint, not a perceptual target.
+    // The prior source measured 0.526375, near its old 0.512 +/- 0.015 limit.
     {
         auto pearson = [] (float modulation) -> double
         {
@@ -235,7 +238,7 @@ int main()
         std::printf ("  corr  unmodulated %.3f  modulated %.3f  floor 0.50\n", unmod, mod);
         expectTrue (unmod > 0.50 && mod > 0.50, "L/R correlation stays above 0.50");
         expectTrue (std::abs (unmod - 0.570) < 0.015, "unmodulated L/R correlation is 0.570");
-        expectTrue (std::abs (mod - 0.512) < 0.015, "modulated L/R correlation is 0.512");
+        expectTrue (std::abs (mod - 0.527452) < 0.015, "modulated L/R correlation matches the 0.527452 distributed-loss fingerprint");
     }
 
     // Velvet-noise inject. Abel echo density on the first 30 ms of FDN energy.
@@ -354,8 +357,17 @@ int main()
         setParam (*p, IDs::earlyLateMix, 1.0f);
         setParam (*p, IDs::dryWet, 1.0f);
         setParam (*p, IDs::rt60, 3.2f);
+        p->setNonRealtime (true);
         p->prepareToPlay (48000.0, 256);
-        juce::AudioBuffer<float> buf (2, n);
+        auto control = std::make_unique<FullReflectionReverbProcessor>();
+        setParam (*control, IDs::modulation, 0.0f);
+        setParam (*control, IDs::randomizeIsm, 0.0f);
+        setParam (*control, IDs::earlyLateMix, 1.0f);
+        setParam (*control, IDs::dryWet, 1.0f);
+        setParam (*control, IDs::rt60, 3.2f);
+        control->setNonRealtime (true);
+        control->prepareToPlay (48000.0, 256);
+        juce::AudioBuffer<float> buf (2, n), controlBuf (2, n);
         uint32_t rng = 11u;
         for (int i = 0; i < n; ++i)
         {
@@ -364,8 +376,10 @@ int main()
             buf.setSample (0, i, s);
             buf.setSample (1, i, s);
         }
+        controlBuf.makeCopyOf (buf);
         juce::MidiBuffer midi;
         int done = 0;
+        int jumpAt = -1;
         bool jumped = false;
         while (done < n)
         {
@@ -373,15 +387,23 @@ int main()
             if (! jumped && done + 256 >= 24000)
             {
                 setParam (*p, IDs::rt60, 8.0f);
+                jumpAt = done;
                 jumped = true;
             }
             const int m = std::min (256, n - done);
-            juce::AudioBuffer<float> chunk (2, m);
+            juce::AudioBuffer<float> chunk (2, m), controlChunk (2, m);
             for (int c = 0; c < 2; ++c)
+            {
                 chunk.copyFrom (c, 0, buf, c, done, m);
+                controlChunk.copyFrom (c, 0, controlBuf, c, done, m);
+            }
             p->processBlock (chunk, midi);
+            control->processBlock (controlChunk, midi);
             for (int c = 0; c < 2; ++c)
+            {
                 buf.copyFrom (c, done, chunk, c, 0, m);
+                controlBuf.copyFrom (c, done, controlChunk, c, 0, m);
+            }
             done += m;
         }
         const float steady = maxAdjacent (buf, 8000, 20000);
@@ -392,10 +414,21 @@ int main()
                      steady, jump, ratio, rt);
         expectTrue (steady > 1.0e-5f && jump < steady * 4.0f,
                     "an RT60 jump crossfades the FDN reads");
-        // Batch 2, before the velvet inject, measured 0.90. The 12 ms velvet
-        // smear moves this adjacent-sample ratio to 0.72. Still well under 4×.
-        expectTrue (std::abs (ratio - 0.72f) < 0.05f,
-                    "FDN delay-crossfade ratio stays at the measured 0.72");
+        // A per-channel adjacent-sample fingerprint changes with the output
+        // diffusion basis. Compare the same stimulus with no parameter event
+        // instead, retaining the existing 4x discontinuity safety bound.
+        const float controlJump = maxAdjacent (controlBuf, 24000, 26400);
+        bool preEventIdentical = jumpAt >= 0;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < jumpAt; ++i)
+                preEventIdentical = preEventIdentical
+                    && buf.getSample (c, i) == controlBuf.getSample (c, i);
+        std::printf ("  H3 control adjacent=%.4f event/control=%.2f pre-event identical=%d\n",
+                     controlJump, jump / std::max (1.0e-8f, controlJump), (int) preEventIdentical);
+        expectTrue (preEventIdentical,
+                    "RT60 event and no-change control match exactly before the event");
+        expectTrue (controlJump > 1.0e-5f && jump < controlJump * 4.0f,
+                    "RT60 transition stays within the no-change control safety bound");
         expectTrue (std::abs (rt - 8.0f) < 0.05f,
                     "RT60 8 s is the configured tank length target");
     }

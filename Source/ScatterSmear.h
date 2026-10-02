@@ -26,7 +26,7 @@ public:
             int d = (int) std::lround (kMs[i] * 0.001f * fs);
             delay_[i] = clampi (d, 3, kMaxDelay - 2);
             g_[i] = 0.52f + 0.06f * (float) i;
-            w_[i] = 0;
+            wL_[i] = wR_[i] = 0;
             bufL_[i].fill (0.0f);
             bufR_[i].fill (0.0f);
         }
@@ -39,7 +39,7 @@ public:
         {
             bufL_[i].fill (0.0f);
             bufR_[i].fill (0.0f);
-            w_[i] = 0;
+            wL_[i] = wR_[i] = 0;
         }
         wet_ = 0.0f;
     }
@@ -59,8 +59,8 @@ public:
             wet_ += coeff * (dest - wet_);
             const float xL = L[i];
             const float xR = (R != nullptr) ? R[i] : xL;
-            const float yL = cascade (bufL_, xL);
-            const float yR = cascade (bufR_, xR);
+            const float yL = cascade (bufL_, wL_, xL);
+            const float yR = cascade (bufR_, wR_, xR);
             L[i] = yL * wet_;
             if (R != nullptr)
                 R[i] = yR * wet_;
@@ -68,20 +68,21 @@ public:
     }
 
 private:
-    float cascade (std::array<std::array<float, kMaxDelay>, kStages>& buf, float x) noexcept
+    float cascade (std::array<std::array<float, kMaxDelay>, kStages>& buf,
+                   std::array<int, kStages>& w, float x) noexcept
     {
         for (int s = 0; s < kStages; ++s)
         {
             const int d = delay_[s];
-            const int r = w_[s] - d;
+            const int r = w[s] - d;
             const int ri = r < 0 ? r + kMaxDelay : r;
             const float xd = buf[s][(size_t) ri];
             const float g = g_[s];
             const float y = -g * x + xd;
-            buf[s][(size_t) w_[s]] = x + g * y;
-            w_[s] = w_[s] + 1;
-            if (w_[s] >= kMaxDelay)
-                w_[s] = 0;
+            buf[s][(size_t) w[s]] = x + g * y;
+            w[s] = w[s] + 1;
+            if (w[s] >= kMaxDelay)
+                w[s] = 0;
             x = y;
         }
         return x;
@@ -91,7 +92,8 @@ private:
     std::array<std::array<float, kMaxDelay>, kStages> bufR_ {};
     std::array<int, kStages> delay_ {{ 19, 34, 55, 89 }};
     std::array<float, kStages> g_ {{ 0.52f, 0.58f, 0.64f, 0.70f }};
-    std::array<int, kStages> w_ {};
+    // Each channel owns its delay clock, including when R is absent.
+    std::array<int, kStages> wL_ {}, wR_ {};
     float wet_ = 0.0f;
 };
 
@@ -187,10 +189,10 @@ private:
     float amt_ = 0.0f;
 };
 
-/** Stereo late L/R allpasses. Different lengths so a centred tank
-    does not stay a point image. Mix 0.60 (0.63 sat on the 0.20 floor at
-    correlation 0.202; 0.72 fell to 0.069). Speaker beds use BedLateDiffuser;
-    HOA / FOA do not. */
+/** Stereo late allpasses in the Mid/Side basis. Preserve the tank's
+    Mid/Side energy and Late Width control while diffusing both components.
+    The two buffer banks hold Mid and Side; a centred tank remains centred.
+    Speaker beds use BedLateDiffuser; HOA / FOA do not. */
 class LateChannelDiffuser
 {
 public:
@@ -202,11 +204,13 @@ public:
         const float fs = (float) std::max (22050.0, sampleRate);
         constexpr float kMsL[kStages] = { 7.1f, 13.4f, 23.0f };
         constexpr float kMsR[kStages] = { 9.4f, 17.8f, 29.0f };
+        // Match the Side bank's mean allpass delay to Mid, before sample rounding.
+        constexpr float sideDelayScale = (7.1f + 13.4f + 23.0f) / (9.4f + 17.8f + 29.0f);
         constexpr float kG[kStages] = { 0.48f, 0.58f, 0.68f };
         for (int i = 0; i < kStages; ++i)
         {
             delayL_[(size_t) i] = clampi ((int) std::lround (kMsL[i] * 0.001f * fs), 4, kMaxDelay - 2);
-            delayR_[(size_t) i] = clampi ((int) std::lround (kMsR[i] * 0.001f * fs), 4, kMaxDelay - 2);
+            delayR_[(size_t) i] = clampi ((int) std::lround (sideDelayScale * kMsR[i] * 0.001f * fs), 4, kMaxDelay - 2);
             g_[(size_t) i] = kG[i];
             wL_[(size_t) i] = 0;
             wR_[(size_t) i] = 0;
@@ -230,13 +234,18 @@ public:
     {
         if (L == nullptr || R == nullptr || n <= 0)
             return;
-        constexpr float amt = 0.60f;
+        // The original 0.4*x + 0.6*A(x) had white-noise energy
+        // 0.4^2 + 0.6^2 - 2*0.4*0.6*(0.48*0.58*0.68).
+        // Preserve that fixed energy while removing its parallel-path comb.
+        constexpr float outputGain = 0.655080331f;
         for (int i = 0; i < n; ++i)
         {
-            const float yL = cascade (bufL_, delayL_, wL_, L[i]);
-            const float yR = cascade (bufR_, delayR_, wR_, R[i]);
-            L[i] += amt * (yL - L[i]);
-            R[i] += amt * (yR - R[i]);
+            const float mid = 0.5f * (L[i] + R[i]);
+            const float side = 0.5f * (L[i] - R[i]);
+            const float yMid = cascade (bufL_, delayL_, wL_, mid) * outputGain;
+            const float ySide = cascade (bufR_, delayR_, wR_, side) * outputGain;
+            L[i] = yMid + ySide;
+            R[i] = yMid - ySide;
         }
     }
 
@@ -346,7 +355,7 @@ private:
 /** Wall vs ceiling two-tier s. s=0 stays 0. Ceiling/floor arrivals scatter more. */
 inline float scatterForArrival (float scatter, float dirZ) noexcept
 {
-    if (scatter <= 1.0e-8f)
+    if (scatter <= 0.0f)
         return 0.0f;
     const float sWall = scatterMean (scatter);
     const float sCeil = scatterMean (clampf (scatter * 1.20f, 0.0f, 1.0f));

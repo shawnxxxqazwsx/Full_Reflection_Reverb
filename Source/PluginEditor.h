@@ -129,7 +129,8 @@ private:
     juce::ComboBox allWalls_;
     juce::ComboBox presetBox_;
 
-    juce::TextButton scaleBtn_;
+    juce::TextButton scaleBtn_, sourcesBtn_;
+    std::unique_ptr<juce::DialogWindow> sourcesWindow_;
     juce::ToggleButton bypass_ { "Bypass" };
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> randomizeAt_, bypassAt_;

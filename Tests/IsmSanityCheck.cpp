@@ -532,9 +532,11 @@ int main()
         expectTrue (corr > 0.50 && corr < 0.95, "modulated FDN stays musical, not Side-only");
     }
 
-    // H1: applyRoomScale must not wipe tank energy (Src / Shape / Ceiling path).
+    // H1: a same-room publication must preserve the exact live tank history.
+    // Compare the same time interval with a no-update control, rather than
+    // setting a minimum energy ratio between two naturally decaying windows.
     {
-        fr::FdnReverb fdnKeep;
+        fr::FdnReverb fdnKeep, control;
         fr::FdnConfig kc = fc;
         kc.rt60 = 2.5f;
         kc.hfDamping = 0.35f;
@@ -543,24 +545,34 @@ int main()
         kc.handoffGain = 0.5f;
         kc.roomMean = 4.333f;
         fdnKeep.prepare (48000.0);
+        control.prepare (48000.0);
         fdnKeep.setConfig (kc);
-        constexpr int kNk = 8192;
-        std::vector<float> burst ((size_t) kNk, 0.0f), tL ((size_t) kNk), tR ((size_t) kNk);
-        burst[0] = 1.0f;
-        fdnKeep.process (burst.data(), tL.data(), tR.data(), kNk);
-        std::vector<float> zIn ((size_t) kNk, 0.0f), aL ((size_t) kNk), aR ((size_t) kNk);
-        fdnKeep.process (zIn.data(), aL.data(), aR.data(), kNk);
-        float eBefore = 0.0f;
-        for (int i = 0; i < kNk; ++i)
-            eBefore += aL[(size_t) i] * aL[(size_t) i] + aR[(size_t) i] * aR[(size_t) i];
+        control.setConfig (kc);
         fdnKeep.applyRoomScale (kc);
-        std::vector<float> bL ((size_t) kNk), bR ((size_t) kNk);
-        fdnKeep.process (zIn.data(), bL.data(), bR.data(), kNk);
-        float eAfter = 0.0f;
+        control.applyRoomScale (kc);
+        constexpr int kNk = 8192;
+        std::vector<float> input (kNk, 0.0f), left (kNk), right (kNk);
+        std::vector<float> controlLeft (kNk), controlRight (kNk);
+        input[0] = 1.0f;
+        for (int window = 0; window < 2; ++window)
+        {
+            fdnKeep.process (input.data(), left.data(), right.data(), kNk);
+            control.process (input.data(), controlLeft.data(), controlRight.data(), kNk);
+            input[0] = 0.0f;
+        }
+        fdnKeep.applyRoomScale (kc);
+        fdnKeep.process (input.data(), left.data(), right.data(), kNk);
+        control.process (input.data(), controlLeft.data(), controlRight.data(), kNk);
+        float maxError = 0.0f;
+        double energy = 0.0;
         for (int i = 0; i < kNk; ++i)
-            eAfter += bL[(size_t) i] * bL[(size_t) i] + bR[(size_t) i] * bR[(size_t) i];
-        expectTrue (eBefore > 1.0e-8f && eAfter > eBefore * 0.25f,
-                    "applyRoomScale keeps FDN tail energy (no full-tank reset)");
+        {
+            maxError = std::max (maxError, std::abs (left[i] - controlLeft[i]));
+            maxError = std::max (maxError, std::abs (right[i] - controlRight[i]));
+            energy += (double) left[i] * left[i] + (double) right[i] * right[i];
+        }
+        expectTrue (energy > 1.0e-8 && maxError == 0.0f,
+                    "applyRoomScale preserves the no-update control waveform exactly");
     }
 
     // Real-time-ish process path: prepare engine, publish, render a block.
@@ -3216,9 +3228,30 @@ int main()
             cLR += (double) sL[(size_t) i] * sR[(size_t) i];
         }
         const double corrLate = cLR / std::sqrt (std::max (1.0e-18, cL * cR));
-        std::printf ("  late L/R diffuser corr of a centred burst = %.3f\n", corrLate);
-        expectTrue (corrLate < 0.32 && corrLate > 0.22,
-                    "late L/R allpasses drop correlation of a centred burst");
+        std::printf ("  late M/S diffuser corr of a centred burst = %.3f\n", corrLate);
+        expectTrue (cL > 1.0e-8 && sL == sR,
+                    "late M/S allpasses preserve a pure Mid input without adding Side");
+        lateD.reset();
+        rng = 3u;
+        for (int i = 0; i < kNb; ++i)
+        {
+            rng = rng * 1664525u + 1013904223u;
+            const float nse = ((int) (rng >> 9) % 2000 - 1000) / 1000.0f;
+            sL[(size_t) i] = nse;
+            sR[(size_t) i] = -nse;
+        }
+        lateD.process (sL.data(), sR.data(), kNb);
+        double sideEnergy = 0.0;
+        bool sideOnly = true;
+        for (int i = 0; i < kNb; ++i)
+        {
+            sideOnly = sideOnly && sL[(size_t) i] == -sR[(size_t) i];
+            sideEnergy += (double) sL[(size_t) i] * sL[(size_t) i];
+        }
+        expectTrue (sideOnly && sideEnergy > 1.0e-8,
+                    "late M/S allpasses preserve a pure Side input without adding Mid");
+        // MsLateDiffuserCheck covers flat branch transfer, analytic gain,
+        // width semantics, reset, block partitioning and RT allocation safety.
 
         auto tailWin = [] (float rt60)
         {

@@ -9,7 +9,8 @@
     the width, Y along the depth toward the back, 5 cm box margin, then the
     polygonal clamp used by ImageSourceEngine. */
 class PositionPad final : public juce::Component,
-                          private juce::AudioProcessorValueTreeState::Listener
+                          private juce::AudioProcessorValueTreeState::Listener,
+                          private juce::Timer
 {
 public:
     explicit PositionPad (FullReflectionReverbProcessor&);
@@ -36,6 +37,9 @@ private:
         fr::PlanShape shape = fr::PlanShape::shoeBox;
     };
 
+    void timerCallback() override;
+    juce::Point<float> currentPoint(Who) const;
+    int pickSourceIndex(juce::Point<float>) const;
     void parameterChanged (const juce::String&, float) override;
     float read (const char* id) const;
     Field field() const;
@@ -49,6 +53,9 @@ private:
     void resetPoint (Who);
 
     FullReflectionReverbProcessor& proc_;
+    std::atomic<bool> dirty_ {true};
+    bool lastSourceMode_ = false;
+    int sourceIndex_ = 0;
     Who hot_ = Who::none;
     Who focus_ = Who::source;
     bool dragging_ = false;

@@ -1,0 +1,7 @@
+{
+  "id": "C_pair_stereo",
+  "exit_code": 0,
+  "seconds": 52.332072098000026,
+  "stdout": "C_pair_stereo peak=0.0876188353 rms=0.0109324209 frames=2583544\n",
+  "stderr": ""
+}

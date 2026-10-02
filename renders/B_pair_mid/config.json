@@ -1,0 +1,53 @@
+{
+  "id": "B_pair_mid",
+  "sample_rate": 48000,
+  "block_size": 256,
+  "settle_frames": 48000,
+  "tail_frames": 576544,
+  "input_frames": 2007000,
+  "input_bus_channels": 2,
+  "input_path": "/workspace/scratch/af93e06074ee/nos-input/Nos-stereo.f32",
+  "output_path": "/workspace/shared/reverb-multisource/renders/B_pair_mid/wet.f32",
+  "mono_drive_path": "/workspace/shared/reverb-multisource/renders/B_pair_mid/input-mid-analysis-only.f32",
+  "render_metadata_path": "/workspace/shared/reverb-multisource/renders/B_pair_mid/metadata.json",
+  "source_mode": true,
+  "sources": [
+    {
+      "id": 1,
+      "enabled": true,
+      "x": 2.5,
+      "y": 1.0,
+      "z": 1.6,
+      "gain": 0.5,
+      "routeL": 0.5,
+      "routeR": 0.5
+    },
+    {
+      "id": 2,
+      "enabled": true,
+      "x": 3.5,
+      "y": 1.0,
+      "z": 1.6,
+      "gain": 0.5,
+      "routeL": 0.5,
+      "routeR": 0.5
+    }
+  ],
+  "parameters": {
+    "roomWidth": 6.0,
+    "roomDepth": 4.0,
+    "roomHeight": 3.0,
+    "srcX": 3.0,
+    "srcY": 1.0,
+    "srcZ": 1.6,
+    "lisX": 3.0,
+    "lisY": 3.0,
+    "lisZ": 1.6,
+    "dryWet": 1.0,
+    "modulation": 0.3,
+    "randomizeIsm": 1.0,
+    "earlyLateMix": 0.7
+  },
+  "input_sha256": "97213f28d71982d9aae08c053d1e1be1e65bfd42c352a5aa206952480200068b",
+  "purpose": "B_pair_mid"
+}

@@ -1,0 +1,27 @@
+{
+  "renderer_sha256": "d50e7e2a7fdef398813c2eef798a4e3235bc5a61fb803f2a38bcba868ccf7897",
+  "input_sha256": "97213f28d71982d9aae08c053d1e1be1e65bfd42c352a5aa206952480200068b",
+  "cases": [
+    {
+      "id": "A_center_mid",
+      "exit_code": 0,
+      "seconds": 29.44236411899965,
+      "stdout": "A_center_mid peak=0.093074888 rms=0.0127322498 frames=2583544\n",
+      "stderr": ""
+    },
+    {
+      "id": "B_pair_mid",
+      "exit_code": 0,
+      "seconds": 52.765283447999536,
+      "stdout": "B_pair_mid peak=0.0802815035 rms=0.0105821324 frames=2583544\n",
+      "stderr": ""
+    },
+    {
+      "id": "C_pair_stereo",
+      "exit_code": 0,
+      "seconds": 52.332072098000026,
+      "stdout": "C_pair_stereo peak=0.0876188353 rms=0.0109324209 frames=2583544\n",
+      "stderr": ""
+    }
+  ]
+}

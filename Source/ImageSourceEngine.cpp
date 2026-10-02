@@ -5,7 +5,19 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
+
+// Exact-output coverage currently includes GCC/x86-64 without hardware FMA.
+// Other targets, including Apple Silicon, compile the original scalar process
+// body until their compiler's contraction choices are independently validated.
+#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) \
+    && defined(__SSE2_MATH__) && !defined(__FMA__) && !defined(__FMA4__) \
+    && !defined(__AVX512F__) && !defined(__FAST_MATH__)
+ #define FRR_ISM_TIME_LANES4 1
+#else
+ #define FRR_ISM_TIME_LANES4 0
+#endif
 
 namespace fr {
 
@@ -153,10 +165,44 @@ static_assert (kHfA0 * kHfA0 + (float) kHfN * kHfAs * kHfAs > 0.995f
 constexpr float kHfSplitHz = 2400.0f;
 constexpr float kHfGapSec = 0.00040f;
 
-float hfAirKeep (float pole, const AirShelfCoeffs& shelf, float fs) noexcept
+#if FRR_ISM_TIME_LANES4
+/** Four consecutive times, never four grains: every lane retains the scalar
+    32-term sum order. The usual contiguous read lets the compiler use one
+    vector multiply/add, while the short wrap path reads the same ring cells. */
+void readHfGrains4 (const float* hfBuf, int mask, int writePos,
+                    int delayBase, const int16_t* off,
+                    const float* sgn, float (&grain)[4]) noexcept
 {
-    return airOnePoleMag (pole, 8000.0f, fs) * airShelfMag (shelf, 8000.0f, fs);
+#if defined(__clang__) || defined(__GNUC__)
+    // Compiler vectors use the target's normal floating-point contraction
+    // policy, just like the scalar expression, without a horizontal reduce.
+    using FourSamples = float __attribute__ ((vector_size (16)));
+    FourSamples sum {};
+#else
+    float sum[4] {};
+#endif
+    for (int k = 0; k < kHfN; ++k)
+    {
+        const int d = delayBase + (int) off[k];
+        const int idx = (writePos - d) & mask;
+        const float weight = sgn[k];
+#if defined(__clang__) || defined(__GNUC__)
+        FourSamples samples;
+        if (idx <= mask - 3)
+            std::memcpy (&samples, hfBuf + idx, sizeof (samples));
+        else
+            samples = FourSamples { hfBuf[idx], hfBuf[(idx + 1) & mask],
+                                    hfBuf[(idx + 2) & mask], hfBuf[(idx + 3) & mask] };
+        sum += weight * samples;
+#else
+        for (int lane = 0; lane < 4; ++lane)
+            sum[lane] += weight * hfBuf[(idx + lane) & mask];
+#endif
+    }
+    std::memcpy (grain, &sum, sizeof (sum));
 }
+
+#endif
 
 void flushDenorm (float& s) noexcept
 {
@@ -168,7 +214,13 @@ void flushDenorm (float& s) noexcept
 
 IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
 {
-    IsmBuildResult out;
+    return *buildTapsOnHeap (raw);
+}
+
+std::unique_ptr<IsmBuildResult> ImageSourceEngine::buildTapsOnHeap (const IsmConfig& raw)
+{
+    auto owned = std::make_unique<IsmBuildResult>();
+    auto& out = *owned;
     IsmConfig cfg = raw;
 
     cfg.lx = clampf (cfg.lx, 1.5f, 30.0f);
@@ -221,14 +273,17 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     // De Sena Randomized Image Method: ~8 cm positional jitter (once per geometry).
     const float jitterM = cfg.randomize ? 0.08f : 0.0f;
 
-    std::array<IsmTap, IsmBuildResult::kMaxTaps> scratch {};
+    // Same zero-initialized tap storage and evaluation order. Build directly
+    // into the heap-owned result instead of a second 442 KiB stack array.
+    auto& scratch = out.taps;
     int nTaps = 0;
 
     bool usedPoly = false;
 
     if (tryPoly)
     {
-        planGeo::PlanImage imgs[planGeo::kMaxPlanImages];
+        const auto imageStorage = std::make_unique<planGeo::PlanImage[]> (planGeo::kMaxPlanImages);
+        auto* imgs = imageStorage.get();
         planGeo::CollectStats st;
         int n2d = planGeo::collectPlanImages (cfg.planShape, cfg.lx, cfg.ly,
                                              cfg.src.x, cfg.src.y,
@@ -236,6 +291,10 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
                                              N, imgs, planGeo::kMaxPlanImages, &st);
         out.polyInvalidDropped = st.invalidDropped;
         out.polyOccludedDropped = st.occludedDropped;
+        out.polySearchVisited = st.frontier;
+        out.polyBeamPruned = st.beamPruned;
+        out.polyDeepestOrder = st.deepestOrder;
+        out.polySearchTruncated = st.truncated;
         // Never fall back to the shoe-box lattice for polygonal plans.
         if (n2d <= 0)
         {
@@ -422,15 +481,20 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
         auto& t = scratch[(size_t) i];
         const float e = t.gainL * t.gainL + t.gainR * t.gainR;
         float sTap = scatterForArrival (cfg.scatter, t.dirZ);
-        if (t.order == 1 && cfg.scatter > 1.0e-8f)
+        if (t.order == 1 && cfg.scatter > 0.0f)
         {
             // First-order images own the wet azimuth (precedence). Push more
             // of that energy onto the diffuse bus. Still power-complementary.
-            // s=0 is unchanged (old specular peaks).
-            // 0.48+0.32s, then 0.66+0.24s. Default scatter still landed near 0.79,
-            // under the 0.93 cap, so the first-order image was not gone.
-            // 0.78+0.14s keeps s=0 as the old specular path and stays under the cap.
-            const float push = 0.78f + 0.14f * cfg.scatter;
+            // Fade only this extra push below the selected .30 reference.
+            // Smoothstep has zero endpoint slopes, so the push starts at zero
+            // and meets the unchanged legacy value AND slope at .30.
+            // Keep the original expression at/above .30 for exact compatibility.
+            float push = 0.78f + 0.14f * cfg.scatter;
+            if (cfg.scatter < 0.30f)
+            {
+                const float x = cfg.scatter / 0.30f;
+                push *= x * x * (3.0f - 2.0f * x);
+            }
             sTap = clampf (sTap + push * (1.0f - sTap), 0.0f, 0.93f);
         }
         const float specA = ampFromEnergyFrac (1.0f - sTap);
@@ -445,7 +509,7 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
         t.diffGainR = t.gainR * diffA;
         t.lateGainL = 0.0f;
         t.lateGainR = 0.0f;
-        if (t.order == N && sTap > 1.0e-8f)
+        if (t.order == N && sTap > 0.0f)
         {
             // Last-order is not ER-only: remaining spec splits to FDN.
             t.lateGainL = t.gainL * specA * sTap;
@@ -573,7 +637,6 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     nTaps = kept;
 
     out.count = nTaps;
-    out.taps = scratch;
     out.maxDelaySeconds = tMax;
     out.energy = energy;
     // FDN target onset is fade0; with the default 8 ms predelay this lands near tMix
@@ -593,7 +656,7 @@ IsmBuildResult ImageSourceEngine::buildTaps (const IsmConfig& raw)
     out.lastOrderCount = lastOrderN;
     out.hoaOrder = hoaOrderOf (cfg.immersive);
     fillCeilingMeta (out, scratch.data(), nTaps);
-    return out;
+    return owned;
 }
 
 void ImageSourceEngine::prepare (double sampleRate, float maxDelaySeconds)
@@ -601,32 +664,28 @@ void ImageSourceEngine::prepare (double sampleRate, float maxDelaySeconds)
     sampleRate_ = (float) sampleRate;
     hfG_ = 1.0f - std::exp (-kTwoPi * kHfSplitHz / std::max (1.0f, sampleRate_));
     const int patN = IsmBuildResult::kMaxTaps * kHfN;
-    hfOffL_.assign ((size_t) patN, 0);
-    hfOffR_.assign ((size_t) patN, 0);
-    hfOffFadeL_.assign ((size_t) patN, 0);
-    hfOffFadeR_.assign ((size_t) patN, 0);
-    hfSgnL_.assign ((size_t) patN, 1);
-    hfSgnR_.assign ((size_t) patN, 1);
-    hfSgnFadeL_.assign ((size_t) patN, 1);
-    hfSgnFadeR_.assign ((size_t) patN, 1);
+    for (auto& pattern : hfPatterns_)
+    {
+        pattern.offL.assign ((size_t) patN, 0);
+        pattern.offR.assign ((size_t) patN, 0);
+        pattern.sgnL.assign ((size_t) patN, 1);
+        pattern.sgnR.assign ((size_t) patN, 1);
+    }
     const int need = nextPowerOfTwo ((int) std::ceil (std::max (0.25f, maxDelaySeconds) * sampleRate_) + 8);
     delay_.assign ((size_t) need, 0.0f);
     hfDelay_.assign ((size_t) need, 0.0f);
     delayMask_ = need - 1;
     writePos_ = 0;
     banks_.assign (kBanks, {});
-    banks_[0] = {};
-    banks_[1] = {};
-    banks_[2] = {};
+    for (int i = 0; i < kBanks; ++i)
+        bankFree_[(size_t) i].store (i != 0, std::memory_order_relaxed);
     publishedIndex_.store (0, std::memory_order_relaxed);
     publishedGen_.store (0, std::memory_order_relaxed);
     audioGen_.store (0, std::memory_order_relaxed);
     posted_.store (-1, std::memory_order_relaxed);
-    metaSeq_.store (0, std::memory_order_relaxed);
-    pendSeq_.store (0, std::memory_order_relaxed);
-    pendingFresh_.store (0, std::memory_order_relaxed);
-    meta_ = {};
-    pending_ = std::make_unique<IsmBuildResult>();
+    heardStamp_.store (0.0, std::memory_order_relaxed);
+    metaSequence_.store (0, std::memory_order_relaxed);
+    publishMeta (banks_[0]);
     lastAirGen_ = 0;
     lastAirCount_ = -1;
     airStateL_.fill (0.0f);
@@ -642,10 +701,7 @@ void ImageSourceEngine::prepare (double sampleRate, float maxDelaySeconds)
     airShelfFadeR1_.fill (0.0f);
     airShelfFadeR2_.fill (0.0f);
     clearHfScatter();
-    spare_ = 2;
-    writeSlot_ = 1;
     fadeFrom_ = -1;
-    queued_ = -1;
     fadePos_ = 0;
     primed_ = false;
 }
@@ -667,271 +723,172 @@ void ImageSourceEngine::reset() noexcept
     airShelfFadeR1_.fill (0.0f);
     airShelfFadeR2_.fill (0.0f);
     clearHfScatter();
+    // reset clears DSP history, not the committed geometry or mailbox.
+    // Release only the former fade bank; the current bank remains audio-owned.
+    if (fadeFrom_ >= 0)
+        bankFree_[(size_t) fadeFrom_].store (true, std::memory_order_release);
     fadeFrom_ = -1;
-    queued_ = -1;
     fadePos_ = 0;
-    primed_ = false;
-    spare_ = 2;
-    writeSlot_ = 1;
-    posted_.store (-1, std::memory_order_relaxed);
-    pendingFresh_.store (0, std::memory_order_relaxed);
 }
 
 void ImageSourceEngine::publishMeta (const IsmBuildResult& built) noexcept
 {
-    const uint32_t s = metaSeq_.load (std::memory_order_relaxed);
-    metaSeq_.store (s + 1, std::memory_order_release);
-    meta_.count = built.count;
-    meta_.lateHandoffSeconds = built.lateHandoffSeconds;
-    meta_.lateHandoffGain = built.lateHandoffGain;
-    meta_.handoffBandEnergy = built.handoffBandEnergy;
-    meta_.injectScale = built.injectScale > 1.0e-8f ? built.injectScale : kEarlyFdnInject;
-    meta_.lastOrderEnergy = built.lastOrderEnergy;
-    meta_.scatteredEnergy = built.scatteredEnergy;
-    meta_.injectEnergy = built.injectEnergy;
-    meta_.fadeSeconds = built.fadeSeconds > 1.0e-6f ? built.fadeSeconds : 0.018f;
-    meta_.takeoverSeconds = built.takeoverSeconds;
-    metaSeq_.store (s + 2, std::memory_order_release);
+    metaSequence_.fetch_add (1, std::memory_order_acq_rel);
+    meta_.count.store (built.count, std::memory_order_release);
+    meta_.lateHandoffSeconds.store (built.lateHandoffSeconds, std::memory_order_release);
+    meta_.lateHandoffGain.store (built.lateHandoffGain, std::memory_order_release);
+    meta_.handoffBandEnergy.store (built.handoffBandEnergy, std::memory_order_release);
+    meta_.injectScale.store (built.injectScale > 1.0e-8f ? built.injectScale : kEarlyFdnInject,
+                             std::memory_order_release);
+    meta_.lastOrderEnergy.store (built.lastOrderEnergy, std::memory_order_release);
+    meta_.scatteredEnergy.store (built.scatteredEnergy, std::memory_order_release);
+    meta_.injectEnergy.store (built.injectEnergy, std::memory_order_release);
+    meta_.fadeSeconds.store (built.fadeSeconds > 1.0e-6f ? built.fadeSeconds : 0.018f,
+                             std::memory_order_release);
+    meta_.takeoverSeconds.store (built.takeoverSeconds, std::memory_order_release);
+    metaSequence_.fetch_add (1, std::memory_order_release);
 }
 
-template <typename T>
-T ImageSourceEngine::readMeta (T CommitMeta::* member, T fallback) const noexcept
+bool ImageSourceEngine::readPublishedMetadata (PublishedMetadata& result) const noexcept
 {
-    for (int n = 0; n < 8; ++n)
+    // Unlike a plain-field seqlock, these payload reads are all atomic.
+    // Per-field release/acquire is intentional: seeing any newer payload
+    // establishes happens-before from that writer's initial sequence bump
+    // to our final sequence read, which must then reject the mixed snapshot.
+    for (int attempt = 0; attempt < 8; ++attempt)
     {
-        const uint32_t s1 = metaSeq_.load (std::memory_order_acquire);
-        if ((s1 & 1u) != 0)
+        const uint32_t before = metaSequence_.load (std::memory_order_acquire);
+        if ((before & 1u) != 0)
             continue;
-        const T v = meta_.*member;
-        const uint32_t s2 = metaSeq_.load (std::memory_order_acquire);
-        if (s1 == s2 && (s2 & 1u) == 0)
-            return v;
-    }
-    return fallback;
-}
-
-void ImageSourceEngine::reclaimWriteSlot() noexcept
-{
-    if (writeSlot_ >= 0)
-        return;
-    int v = posted_.load (std::memory_order_acquire);
-    if (v < kSlotReturn || v >= kSlotReturn + kBanks)
-        return;
-    if (posted_.compare_exchange_strong (v, -1, std::memory_order_acq_rel, std::memory_order_acquire))
-        writeSlot_ = v - kSlotReturn;
-}
-
-void ImageSourceEngine::storePending (const IsmBuildResult& built) noexcept
-{
-    if (pending_ == nullptr)
-        return;
-    const uint32_t s = pendSeq_.load (std::memory_order_relaxed);
-    pendSeq_.store (s + 1, std::memory_order_release);
-    *pending_ = built;
-    pendSeq_.store (s + 2, std::memory_order_release);
-    pendingFresh_.store (1, std::memory_order_release);
-}
-
-bool ImageSourceEngine::copyPendingInto (int slot) noexcept
-{
-    if (pending_ == nullptr || slot < 0 || slot >= kBanks)
-        return false;
-    for (int n = 0; n < 8; ++n)
-    {
-        const uint32_t s1 = pendSeq_.load (std::memory_order_acquire);
-        if ((s1 & 1u) != 0)
-            continue;
-        banks_[(size_t) slot] = *pending_;
-        const uint32_t s2 = pendSeq_.load (std::memory_order_acquire);
-        if (s1 == s2 && (s2 & 1u) == 0)
+        PublishedMetadata next;
+        next.count = meta_.count.load (std::memory_order_acquire);
+        next.lateHandoffSeconds = meta_.lateHandoffSeconds.load (std::memory_order_acquire);
+        next.lateHandoffGain = meta_.lateHandoffGain.load (std::memory_order_acquire);
+        next.handoffBandEnergy = meta_.handoffBandEnergy.load (std::memory_order_acquire);
+        next.injectScale = meta_.injectScale.load (std::memory_order_acquire);
+        next.lastOrderEnergy = meta_.lastOrderEnergy.load (std::memory_order_acquire);
+        next.scatteredEnergy = meta_.scatteredEnergy.load (std::memory_order_acquire);
+        next.injectEnergy = meta_.injectEnergy.load (std::memory_order_acquire);
+        next.fadeSeconds = meta_.fadeSeconds.load (std::memory_order_acquire);
+        next.takeoverSeconds = meta_.takeoverSeconds.load (std::memory_order_acquire);
+        if (metaSequence_.load (std::memory_order_acquire) == before)
         {
-            pendingFresh_.store (0, std::memory_order_release);
+            result = next;
             return true;
         }
     }
     return false;
 }
 
-void ImageSourceEngine::giveBackSpare() noexcept
+template <typename T>
+T ImageSourceEngine::readMeta (std::atomic<T> CommitMeta::* member, T) const noexcept
 {
-    if (spare_ < 0 || spare_ >= kBanks)
-        return;
-    int expect = -1;
-    if (posted_.compare_exchange_strong (expect, spare_ + kSlotReturn,
-                                         std::memory_order_release,
-                                         std::memory_order_relaxed))
-        spare_ = -1;
+    return (meta_.*member).load (std::memory_order_acquire);
 }
 
 void ImageSourceEngine::beginFadeAudio (int newIndex) noexcept
 {
-    // Audio thread only. This is the only place that writes fadeFrom_ after prepare.
-    if (newIndex < 0 || newIndex >= kBanks)
-        return;
+    // The mailbox has transferred this bank exclusively to the audio thread.
+    // No adoption occurs while a fade is in progress.
     const int heard = publishedIndex_.load (std::memory_order_relaxed);
-    if (newIndex == heard || newIndex == fadeFrom_)
-        return;
-    if (fadeFrom_ >= 0)
+    const auto& bank = banks_[(size_t) newIndex];
+    double stamp = (double) bank.count * 1.0e6;
+    for (int i = 0; i < std::min (bank.count, 64); ++i)
     {
-        if (queued_ >= 0 && queued_ != newIndex && spare_ < 0)
-            spare_ = queued_;
-        queued_ = newIndex;
-        giveBackSpare();
+        const auto& tap = bank.taps[(size_t) i];
+        stamp += (double) tap.delaySeconds * 1.0e3;
+        stamp += (double) tap.gainL + (double) tap.gainR;
+    }
+    heardStamp_.store (stamp, std::memory_order_release);
+    if (! primed_)
+    {
+        // First geometry starts at full gain, exactly as before. Only the
+        // audio thread primes the engine; publish never modifies live state.
+        publishedIndex_.store (newIndex, std::memory_order_release);
+        bankFree_[(size_t) heard].store (true, std::memory_order_release);
+        primed_ = true;
+        publishedGen_.fetch_add (1, std::memory_order_release);
         return;
     }
-    airFadeL_ = airStateL_;
-    airFadeR_ = airStateR_;
-    airShelfFadeL1_ = airShelfL1_;
-    airShelfFadeL2_ = airShelfL2_;
-    airShelfFadeR1_ = airShelfR1_;
-    airShelfFadeR2_ = airShelfR2_;
-    moveHfScatterToFade();
-    airStateL_.fill (0.0f);
-    airStateR_.fill (0.0f);
-    airShelfL1_.fill (0.0f);
-    airShelfL2_.fill (0.0f);
-    airShelfR1_.fill (0.0f);
-    airShelfR2_.fill (0.0f);
+    // Only the outgoing bank's prefix can be read while it fades. Every
+    // incoming prefix is cleared before its first read, including a growth
+    // after an empty/smaller bank, so unused suffixes need no callback work.
+    const int oldCount = clampi (banks_[(size_t) heard].count, 0, IsmBuildResult::kMaxTaps);
+    const int newCount = clampi (bank.count, 0, IsmBuildResult::kMaxTaps);
+    std::copy_n (airStateL_.begin(), oldCount, airFadeL_.begin());
+    std::copy_n (airStateR_.begin(), oldCount, airFadeR_.begin());
+    std::copy_n (airShelfL1_.begin(), oldCount, airShelfFadeL1_.begin());
+    std::copy_n (airShelfL2_.begin(), oldCount, airShelfFadeL2_.begin());
+    std::copy_n (airShelfR1_.begin(), oldCount, airShelfFadeR1_.begin());
+    std::copy_n (airShelfR2_.begin(), oldCount, airShelfFadeR2_.begin());
+    moveHfScatterToFade (oldCount, newCount);
+    std::fill_n (airStateL_.begin(), newCount, 0.0f);
+    std::fill_n (airStateR_.begin(), newCount, 0.0f);
+    std::fill_n (airShelfL1_.begin(), newCount, 0.0f);
+    std::fill_n (airShelfL2_.begin(), newCount, 0.0f);
+    std::fill_n (airShelfR1_.begin(), newCount, 0.0f);
+    std::fill_n (airShelfR2_.begin(), newCount, 0.0f);
     fadeFrom_ = heard;
     publishedIndex_.store (newIndex, std::memory_order_release);
-    const int third = 0 + 1 + 2 - fadeFrom_ - newIndex;
-    // `third` may already belong to the message thread (its write slot).
-    // Only hand back a bank this thread still holds.
-    if (spare_ == third)
-        giveBackSpare();
-    else if (spare_ == newIndex || spare_ == fadeFrom_)
-        spare_ = -1;
     fadeLen_ = std::max (1, (int) std::lround (0.020 * (double) sampleRate_));
     fadePos_ = 0;
-    queued_ = -1;
-    primed_ = true;
     publishedGen_.fetch_add (1, std::memory_order_release);
 }
 
 void ImageSourceEngine::adoptPosted() noexcept
 {
-    // Called at the start of process(), while audioBusy_ is still 0.
-    const int heard = publishedIndex_.load (std::memory_order_relaxed);
-    if (pendingFresh_.load (std::memory_order_acquire) != 0)
-    {
-        int slot = -1;
-        const int posted = posted_.load (std::memory_order_acquire);
-        int postedKind = 0; // 1 = adopt index, 2 = returned index
-        if (posted >= 0 && posted < kBanks && posted != heard && posted != fadeFrom_)
-        {
-            slot = posted;
-            postedKind = 1;
-        }
-        else if (spare_ >= 0 && spare_ != heard && spare_ != fadeFrom_)
-            slot = spare_;
-        else if (posted >= kSlotReturn && posted < kSlotReturn + kBanks)
-        {
-            const int b = posted - kSlotReturn;
-            if (b != heard && b != fadeFrom_)
-            {
-                slot = b;
-                postedKind = 2;
-            }
-        }
-        if (slot >= 0 && copyPendingInto (slot))
-        {
-            if (slot == spare_)
-                spare_ = -1;
-            if (postedKind != 0)
-            {
-                int expect = posted;
-                posted_.compare_exchange_strong (expect, -1, std::memory_order_acq_rel,
-                                                 std::memory_order_acquire);
-            }
-            beginFadeAudio (slot);
-            return;
-        }
-    }
-    int v = posted_.exchange (-1, std::memory_order_acq_rel);
-    if (v >= 0 && v < kBanks)
-        beginFadeAudio (v);
-    else if (v >= kSlotReturn && v < kSlotReturn + kBanks)
-    {
-        // Put a returned slot back. The message thread owns reclaim; if we
-        // stole it, hand it back with the same encoding.
-        int expect = -1;
-        if (! posted_.compare_exchange_strong (expect, v, std::memory_order_release,
-                                               std::memory_order_relaxed))
-        {
-            if (spare_ < 0)
-                spare_ = v - kSlotReturn;
-        }
-    }
-    giveBackSpare();
+    if (fadeFrom_ >= 0)
+        return;
+    const int next = posted_.exchange (-1, std::memory_order_acq_rel);
+    if (next >= 0)
+        beginFadeAudio (next);
 }
 
-void ImageSourceEngine::finishFadeIfNeeded() noexcept
+void ImageSourceEngine::finishFadeIfNeeded (bool adoptGeometry) noexcept
 {
     if (fadeFrom_ < 0 || fadePos_ < fadeLen_)
         return;
     const int oldFrom = fadeFrom_;
     fadeFrom_ = -1;
-    airFadeL_.fill (0.0f);
-    airFadeR_.fill (0.0f);
-    airShelfFadeL1_.fill (0.0f);
-    airShelfFadeL2_.fill (0.0f);
-    airShelfFadeR1_.fill (0.0f);
-    airShelfFadeR2_.fill (0.0f);
-    if (queued_ >= 0)
-    {
-        const int next = queued_;
-        queued_ = -1;
-        if (spare_ < 0)
-            spare_ = oldFrom;
-        beginFadeAudio (next);
-    }
-    else
-    {
-        spare_ = oldFrom;
-        giveBackSpare();
-    }
+    // The retired fade state is unreadable until beginFadeAudio overwrites
+    // the entire next outgoing prefix. Clearing it here is redundant.
+    bankFree_[(size_t) oldFrom].store (true, std::memory_order_release);
+    // The current block has finished reading both banks. Start the newest
+    // pending fade now, so rapid updates remain bounded and eventually settle.
+    if (adoptGeometry)
+        adoptPosted();
 }
 
 void ImageSourceEngine::publish (const IsmBuildResult& built) noexcept
 {
-    // Message thread. Never writes fadeFrom_. On a busy audio thread the
-    // geometry stays in the pending slot and is applied from process()
-    // while audioBusy_ is still 0. The live tap bank is not written.
-    publishMeta (built);
-    if (! primed_)
+    if (banks_.empty())
+        return;
+    // Single producer. A fixed scan claims a FREE bank before touching its
+    // ordinary fields. The audio thread owns at most two of the four banks;
+    // one unread mailbox bank may be replaced, so a writer slot is available.
+    int slot = -1;
+    for (int i = 0; i < kBanks; ++i)
     {
-        if (audioBusy_.load (std::memory_order_acquire) != 0)
+        bool free = true;
+        if (bankFree_[(size_t) i].compare_exchange_strong (free, false,
+                std::memory_order_acquire, std::memory_order_relaxed))
         {
-            storePending (built);
-            return;
+            slot = i;
+            break;
         }
-        banks_[0] = built;
-        publishedIndex_.store (0, std::memory_order_release);
-        primed_ = true;
-        publishedGen_.fetch_add (1, std::memory_order_release);
-        return;
     }
+    if (slot < 0)
+        return; // bounded even if the single-producer contract is violated
 
-    reclaimWriteSlot();
-    if (writeSlot_ < 0 || audioBusy_.load (std::memory_order_acquire) != 0)
-    {
-        // Timeout / no free bank: do not touch fade state or a bank the
-        // audio thread might be reading. writeSlot_ is the only bank this
-        // thread owns; if the audio thread is inside process(), even that
-        // handoff waits.
-        storePending (built);
-        return;
-    }
-
-    banks_[(size_t) writeSlot_] = built;
-    pendingFresh_.store (0, std::memory_order_release);
-    const int prev = posted_.exchange (writeSlot_, std::memory_order_release);
-    if (prev >= 0 && prev < kBanks)
-        writeSlot_ = prev;
-    else if (prev >= kSlotReturn && prev < kSlotReturn + kBanks)
-        writeSlot_ = prev - kSlotReturn;
-    else
-        writeSlot_ = -1;
+    banks_[(size_t) slot] = built;
+    auto& pattern = hfPatterns_[(size_t) slot];
+    const int maxD = delayMask_ - 4;
+    buildHfPattern (built, 0, maxD, pattern.offL.data(), pattern.sgnL.data());
+    buildHfPattern (built, 1, maxD, pattern.offR.data(), pattern.sgnR.data());
+    publishMeta (built);
+    const int replaced = posted_.exchange (slot, std::memory_order_acq_rel);
+    if (replaced >= 0)
+        bankFree_[(size_t) replaced].store (true, std::memory_order_release);
 }
 
 void ImageSourceEngine::clearHfScatter() noexcept
@@ -944,12 +901,12 @@ void ImageSourceEngine::clearHfScatter() noexcept
     hfFadeR_.fill ({});
 }
 
-void ImageSourceEngine::moveHfScatterToFade() noexcept
+void ImageSourceEngine::moveHfScatterToFade (int oldCount, int newCount) noexcept
 {
-    hfFadeL_ = hfL_;
-    hfFadeR_ = hfR_;
-    hfL_.fill ({});
-    hfR_.fill ({});
+    std::copy_n (hfL_.begin(), oldCount, hfFadeL_.begin());
+    std::copy_n (hfR_.begin(), oldCount, hfFadeR_.begin());
+    std::fill_n (hfL_.begin(), newCount, HfSplit2 {});
+    std::fill_n (hfR_.begin(), newCount, HfSplit2 {});
 }
 
 float ImageSourceEngine::splitLow (HfSplit2& st, float x) const noexcept
@@ -962,24 +919,30 @@ float ImageSourceEngine::splitLow (HfSplit2& st, float x) const noexcept
 }
 
 void ImageSourceEngine::buildHfPattern (const IsmBuildResult& b, int ear, int maxD,
-                                        int16_t* off, int8_t* sgn) const noexcept
+                                        int16_t* off, float* sgn) const noexcept
 {
     if (off == nullptr || sgn == nullptr)
         return;
     const int td = std::max (4, (int) std::lround (kHfGapSec * (double) sampleRate_));
+    // Match the audio path's float conversion even for very large rings.
+    // Keep maxD below for the original pattern generation; only the stored
+    // read offsets absorb the per-grain clamp. prepare() excludes publication
+    // and replaces every bank, so this bound stays valid for the bank's life.
+    const int readRoom = std::max (1, (int) ((float) delayMask_ - 4.0f) - 2);
     const int n = std::min (b.count, IsmBuildResult::kMaxTaps);
     for (int t = 0; t < n; ++t)
     {
         const auto& tap = b.taps[(size_t) t];
         const int delayInt = ear == 0 ? tap.delayIntL : tap.delayIntR;
         const int delayBase = clampi (delayInt, 1, std::max (1, maxD - 2));
+        const int readBase = clampi (delayInt, 1, readRoom);
         const int maxExtra = std::max (8, maxD - delayBase - 4);
         const int lim = std::min (32767, std::max (td * 2, maxExtra));
         uint32_t s = (uint32_t) std::max (0, delayInt) * 2246822519u
                    ^ (uint32_t) (tap.order + 1) * 3266489917u
                    ^ (ear == 0 ? 0xA341B0u : 0x51F1E7u);
         int16_t* oRow = off + t * kHfN;
-        int8_t* sRow = sgn + t * kHfN;
+        float* sRow = sgn + t * kHfN;
         for (int i = 0; i < kHfN; ++i)
         {
             s = s * 1664525u + 1013904223u;
@@ -989,20 +952,21 @@ void ImageSourceEngine::buildHfPattern (const IsmBuildResult& b, int ear, int ma
                 o = td / 2;
             if (o > lim)
                 o = lim;
-            oRow[i] = (int16_t) o;
+            // Clamping moves the offset toward zero, preserving int16 range.
+            oRow[i] = (int16_t) (clampi (readBase + o, 1, readRoom) - readBase);
             s = s * 1664525u + 1013904223u;
-            sRow[i] = (s & 1u) ? (int8_t) 1 : (int8_t) -1;
+            sRow[i] = ((s & 1u) ? 1.0f : -1.0f) * kHfAs;
         }
     }
 }
 
-float ImageSourceEngine::scatterReflectionHf (float xSpec, float keep, HfSplit2& st,
-                                              const int16_t* off, const int8_t* sgn,
+float ImageSourceEngine::scatterReflectionHf (float xSpec, float airPole, const AirShelfCoeffs& airShelf, HfSplit2& st,
+                                              const int16_t* off, const float* sgn,
                                               const float* hfBuf, int mask, int writePos,
-                                              int delayBase, int maxDelay) const noexcept
+                                              int delayBase) const noexcept
 {
     // Complementary split: lp + hp = xSpec, so the lows of this image stay
-    // on the specular sample. Two one-poles, so the coherent residue is
+    // on the specular sample. One real pole, so the coherent residue is
     // already small at 4 kHz and the high band is a short decay. hfBuf is
     // that same high band of the input. Each tap's offsets differ, which
     // stops the sum factoring into one comb.
@@ -1011,17 +975,16 @@ float ImageSourceEngine::scatterReflectionHf (float xSpec, float keep, HfSplit2&
     float y = lp0 + kHfA0 * hp0;
     if (hfBuf == nullptr || off == nullptr || sgn == nullptr)
         return y;
-    const int room = std::max (1, maxDelay - 2);
+    float grain = 0.0f;
     for (int k = 0; k < kHfN; ++k)
     {
-        int d = delayBase + (int) off[k];
-        if (d < 1)
-            d = 1;
-        if (d > room)
-            d = room;
+        const int d = delayBase + (int) off[k];
         const int idx = (writePos - d) & mask;
-        y += (float) sgn[k] * kHfAs * keep * hfBuf[idx];
+        grain += sgn[k] * hfBuf[idx];
     }
+    // Linear filtering commutes with the fixed delay cluster: apply the full
+    // path pole+shelf once to its sum, rather than a flat 8 kHz approximation.
+    y += applyAirSample (grain, airPole, airShelf, st.airPole, st.airShelf1, st.airShelf2);
     return y;
 }
 
@@ -1032,17 +995,20 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR, int 
 
 void ImageSourceEngine::process (const float* in, float* outL, float* outR,
                                  float* diffL, float* diffR, float* lateL, float* lateR,
-                                 int numSamples, float* listenL, float* listenR) noexcept
+                                 int numSamples, float* listenL, float* listenR,
+                                 bool adoptGeometry) noexcept
 {
     if (delay_.empty() || in == nullptr || outL == nullptr || outR == nullptr)
         return;
 
-    adoptPosted();
-    audioBusy_.store (1, std::memory_order_release);
+    if (adoptGeometry)
+        adoptPosted();
     const int idx = publishedIndex_.load (std::memory_order_acquire);
     const auto& bank = banks_[idx];
     const int fromIdx = fadeFrom_;
     const bool fading = fromIdx >= 0 && fromIdx < kBanks && fromIdx != idx;
+    const auto& pattern = hfPatterns_[(size_t) idx];
+    const auto& fadePattern = hfPatterns_[(size_t) (fading ? fromIdx : idx)];
     const uint32_t gen = publishedGen_.load (std::memory_order_acquire);
     audioGen_.store (gen, std::memory_order_release);
     lastAirCount_ = bank.count;
@@ -1055,38 +1021,12 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
     const bool wantListen = listenL != nullptr || listenR != nullptr;
     const int maxD = (int) maxDelay;
 
-    auto fillKeep = [&] (const IsmBuildResult& b, float* kL, float* kR)
-    {
-        for (int t = 0; t < b.count; ++t)
-        {
-            kL[t] = hfAirKeep (b.taps[(size_t) t].airPoleL, b.taps[(size_t) t].airShelfL, sampleRate_);
-            kR[t] = hfAirKeep (b.taps[(size_t) t].airPoleR, b.taps[(size_t) t].airShelfR, sampleRate_);
-        }
-    };
-    std::array<float, IsmBuildResult::kMaxTaps> keepL {};
-    std::array<float, IsmBuildResult::kMaxTaps> keepR {};
-    std::array<float, IsmBuildResult::kMaxTaps> keepFadeL {};
-    std::array<float, IsmBuildResult::kMaxTaps> keepFadeR {};
-    if (wantListen)
-    {
-        fillKeep (bank, keepL.data(), keepR.data());
-        buildHfPattern (bank, 0, maxD, hfOffL_.data(), hfSgnL_.data());
-        buildHfPattern (bank, 1, maxD, hfOffR_.data(), hfSgnR_.data());
-        if (fading)
-        {
-            fillKeep (banks_[(size_t) fromIdx], keepFadeL.data(), keepFadeR.data());
-            buildHfPattern (banks_[(size_t) fromIdx], 0, maxD, hfOffFadeL_.data(), hfSgnFadeL_.data());
-            buildHfPattern (banks_[(size_t) fromIdx], 1, maxD, hfOffFadeR_.data(), hfSgnFadeR_.data());
-        }
-    }
-
     const float* hfBuf = hfDelay_.empty() ? nullptr : hfDelay_.data();
     auto accum = [&] (const IsmBuildResult& b, float* airL, float* airR,
                       float* shL1, float* shL2, float* shR1, float* shR2,
                       HfSplit2* stL, HfSplit2* stR,
-                      const float* kL, const float* kR,
-                      const int16_t* offL, const int8_t* sgnL,
-                      const int16_t* offR, const int8_t* sgnR,
+                      const int16_t* offL, const float* sgnL,
+                      const int16_t* offR, const float* sgnR,
                       float& accL, float& accR, float& accDL, float& accDR,
                       float& accLL, float& accLR, float& lisL, float& lisR)
     {
@@ -1113,19 +1053,166 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
             }
             if (wantListen)
             {
-                const float yL = scatterReflectionHf (xL, kL[t], stL[t],
+                const float yL = scatterReflectionHf (xL, tap.airPoleL, tap.airShelfL, stL[t],
                                                       offL + t * kHfN, sgnL + t * kHfN,
-                                                      hfBuf, mask, w, dL, maxD);
-                const float yR = scatterReflectionHf (xR, kR[t], stR[t],
+                                                      hfBuf, mask, w, dL);
+                const float yR = scatterReflectionHf (xR, tap.airPoleR, tap.airShelfR, stR[t],
                                                       offR + t * kHfN, sgnR + t * kHfN,
-                                                      hfBuf, mask, w, dR, maxD);
+                                                      hfBuf, mask, w, dR);
                 lisL += yL * tap.gainL;
                 lisR += yR * tap.gainR;
             }
         }
     };
 
+#if FRR_ISM_TIME_LANES4
+    // Prefilling four samples is safe even at the longest legal tap. With
+    // a ring of mask + 1 cells, the oldest Lagrange read has lag mask - 4
+    // (five cells before the next overwrite), and the oldest grain has lag
+    // mask - 6. Neither can alias one of the three future writes. The most
+    // recent Lagrange read has lag zero, so it still sees this lane's input.
+    // Shifted input/output overlap can change future input in the scalar
+    // API; preserve that behavior with the existing single-sample path.
+    auto shiftedInputOverlap = [in, numSamples] (const float* output) noexcept
+    {
+        if (output == nullptr || output == in || numSamples <= 0)
+            return false;
+        const auto a = reinterpret_cast<uintptr_t> (in);
+        const auto b = reinterpret_cast<uintptr_t> (output);
+        const auto bytes = (uintptr_t) numSamples * sizeof (float);
+        return (a < b ? b - a : a - b) < bytes;
+    };
+    const bool batchInput = ! shiftedInputOverlap (outL) && ! shiftedInputOverlap (outR)
+                        && ! shiftedInputOverlap (diffL) && ! shiftedInputOverlap (diffR)
+                        && ! shiftedInputOverlap (lateL) && ! shiftedInputOverlap (lateR)
+                        && ! shiftedInputOverlap (listenL) && ! shiftedInputOverlap (listenR);
+
+    // The scalar loop remains the path for short callbacks and the final
+    // zero to three samples. Only independent times are batched; all air and
+    // split recurrences below still run in chronological order for each tap.
+    int n = 0;
+    if (batchInput && wantListen)
+    {
+        struct Accum4
+        {
+            float left[4] {}, right[4] {}, diffLeft[4] {}, diffRight[4] {};
+            float lateLeft[4] {}, lateRight[4] {}, listenLeft[4] {}, listenRight[4] {};
+        };
+        auto accum4 = [&] (const IsmBuildResult& b, float* airL, float* airR,
+                           float* shL1, float* shL2, float* shR1, float* shR2,
+                           HfSplit2* stL, HfSplit2* stR,
+                           const int16_t* offL, const float* sgnL,
+                           const int16_t* offR, const float* sgnR, Accum4& a)
+        {
+            for (int t = 0; t < b.count; ++t)
+            {
+                const auto& tap = b.taps[(size_t) t];
+                const int dL = clampi (tap.delayIntL, 1, maxD - 2);
+                const int dR = clampi (tap.delayIntR, 1, maxD - 2);
+                float grainL[4] {}, grainR[4] {};
+                if (hfBuf != nullptr)
+                {
+                    readHfGrains4 (hfBuf, mask, w, dL,
+                                   offL + t * kHfN, sgnL + t * kHfN, grainL);
+                    readHfGrains4 (hfBuf, mask, w, dR,
+                                   offR + t * kHfN, sgnR + t * kHfN, grainR);
+                }
+                for (int lane = 0; lane < 4; ++lane)
+                {
+                    float xL = applyLagrange3 (buf, mask, w + lane, dL, tap.hL);
+                    float xR = applyLagrange3 (buf, mask, w + lane, dR, tap.hR);
+                    xL = applyAirSample (xL, tap.airPoleL, tap.airShelfL, airL[t], shL1[t], shL2[t]);
+                    xR = applyAirSample (xR, tap.airPoleR, tap.airShelfR, airR[t], shR1[t], shR2[t]);
+                    a.left[lane] += xL * tap.gainL;
+                    a.right[lane] += xR * tap.gainR;
+                    if (diffL != nullptr)
+                    {
+                        a.diffLeft[lane] += xL * tap.diffGainL;
+                        a.diffRight[lane] += xR * tap.diffGainR;
+                    }
+                    if (lateL != nullptr)
+                    {
+                        a.lateLeft[lane] += xL * tap.lateGainL;
+                        a.lateRight[lane] += xR * tap.lateGainR;
+                    }
+                    const float lpL = splitLow (stL[t], xL);
+                    const float lpR = splitLow (stR[t], xR);
+                    float yL = lpL + kHfA0 * (xL - lpL);
+                    float yR = lpR + kHfA0 * (xR - lpR);
+                    if (hfBuf != nullptr)
+                    {
+                        yL += applyAirSample (grainL[lane], tap.airPoleL, tap.airShelfL,
+                                              stL[t].airPole, stL[t].airShelf1, stL[t].airShelf2);
+                        yR += applyAirSample (grainR[lane], tap.airPoleR, tap.airShelfR,
+                                              stR[t].airPole, stR[t].airShelf1, stR[t].airShelf2);
+                    }
+                    a.listenLeft[lane] += yL * tap.gainL;
+                    a.listenRight[lane] += yR * tap.gainR;
+                }
+            }
+        };
+        for (; n + 3 < numSamples; n += 4)
+        {
+            for (int lane = 0; lane < 4; ++lane)
+            {
+                const int at = (w + lane) & mask;
+                buf[at] = in[n + lane];
+                if (hfBuf != nullptr)
+                    hfDelay_[(size_t) at] = in[n + lane] - splitLow (hfIn_, in[n + lane]);
+            }
+            Accum4 a;
+            accum4 (bank, airStateL_.data(), airStateR_.data(),
+                    airShelfL1_.data(), airShelfL2_.data(), airShelfR1_.data(), airShelfR2_.data(),
+                    hfL_.data(), hfR_.data(),
+                    pattern.offL.data(), pattern.sgnL.data(), pattern.offR.data(), pattern.sgnR.data(), a);
+            Accum4 b;
+            if (fading)
+                accum4 (banks_[(size_t) fromIdx], airFadeL_.data(), airFadeR_.data(),
+                        airShelfFadeL1_.data(), airShelfFadeL2_.data(),
+                        airShelfFadeR1_.data(), airShelfFadeR2_.data(), hfFadeL_.data(), hfFadeR_.data(),
+                        fadePattern.offL.data(), fadePattern.sgnL.data(),
+                        fadePattern.offR.data(), fadePattern.sgnR.data(), b);
+            for (int lane = 0; lane < 4; ++lane)
+            {
+                if (fading)
+                {
+                    const float t = (float) fadePos_ / (float) std::max (1, fadeLen_);
+                    const float gFrom = std::cos (t * 1.5707963f);
+                    const float gTo = std::sin (t * 1.5707963f);
+                    a.left[lane] = gFrom * b.left[lane] + gTo * a.left[lane];
+                    a.right[lane] = gFrom * b.right[lane] + gTo * a.right[lane];
+                    a.diffLeft[lane] = gFrom * b.diffLeft[lane] + gTo * a.diffLeft[lane];
+                    a.diffRight[lane] = gFrom * b.diffRight[lane] + gTo * a.diffRight[lane];
+                    a.lateLeft[lane] = gFrom * b.lateLeft[lane] + gTo * a.lateLeft[lane];
+                    a.lateRight[lane] = gFrom * b.lateRight[lane] + gTo * a.lateRight[lane];
+                    a.listenLeft[lane] = gFrom * b.listenLeft[lane] + gTo * a.listenLeft[lane];
+                    a.listenRight[lane] = gFrom * b.listenRight[lane] + gTo * a.listenRight[lane];
+                    if (fadePos_ < fadeLen_)
+                        ++fadePos_;
+                }
+                outL[n + lane] = a.left[lane];
+                outR[n + lane] = a.right[lane];
+                if (listenL != nullptr)
+                    listenL[n + lane] = a.listenLeft[lane];
+                if (listenR != nullptr)
+                    listenR[n + lane] = a.listenRight[lane];
+                if (diffL != nullptr)
+                    diffL[n + lane] = a.diffLeft[lane];
+                if (diffR != nullptr)
+                    diffR[n + lane] = a.diffRight[lane];
+                if (lateL != nullptr)
+                    lateL[n + lane] = a.lateLeft[lane];
+                if (lateR != nullptr)
+                    lateR[n + lane] = a.lateRight[lane];
+            }
+            w = (w + 4) & mask;
+        }
+    }
+
+    for (; n < numSamples; ++n)
+#else
     for (int n = 0; n < numSamples; ++n)
+#endif
     {
         buf[w] = in[n];
         if (wantListen && hfBuf != nullptr)
@@ -1134,8 +1221,8 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
         float lisL = 0.0f, lisR = 0.0f;
         accum (bank, airStateL_.data(), airStateR_.data(),
                airShelfL1_.data(), airShelfL2_.data(), airShelfR1_.data(), airShelfR2_.data(),
-               hfL_.data(), hfR_.data(), keepL.data(), keepR.data(),
-               hfOffL_.data(), hfSgnL_.data(), hfOffR_.data(), hfSgnR_.data(),
+               hfL_.data(), hfR_.data(),
+               pattern.offL.data(), pattern.sgnL.data(), pattern.offR.data(), pattern.sgnR.data(),
                accL, accR, accDL, accDR, accLL, accLR, lisL, lisR);
         if (fading)
         {
@@ -1145,8 +1232,7 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
                    airShelfFadeL1_.data(), airShelfFadeL2_.data(),
                    airShelfFadeR1_.data(), airShelfFadeR2_.data(),
                    hfFadeL_.data(), hfFadeR_.data(),
-                   keepFadeL.data(), keepFadeR.data(),
-                   hfOffFadeL_.data(), hfSgnFadeL_.data(), hfOffFadeR_.data(), hfSgnFadeR_.data(),
+                   fadePattern.offL.data(), fadePattern.sgnL.data(), fadePattern.offR.data(), fadePattern.sgnR.data(),
                    bL, bR, bDL, bDR, bLL, bLR, blL, blR);
             const float t = (float) fadePos_ / (float) std::max (1, fadeLen_);
             const float gFrom = std::cos (t * 1.5707963f);
@@ -1180,8 +1266,7 @@ void ImageSourceEngine::process (const float* in, float* outL, float* outR,
     }
 
     writePos_ = w;
-    finishFadeIfNeeded();
-    audioBusy_.store (0, std::memory_order_release);
+    finishFadeIfNeeded (adoptGeometry);
 }
 
 void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int nCh, int numSamples) noexcept
@@ -1197,11 +1282,12 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
         return;
 
     adoptPosted();
-    audioBusy_.store (1, std::memory_order_release);
     const int idx = publishedIndex_.load (std::memory_order_acquire);
     const auto& bank = banks_[idx];
     const int fromIdx = fadeFrom_;
     const bool fading = fromIdx >= 0 && fromIdx < kBanks && fromIdx != idx;
+    const auto& pattern = hfPatterns_[(size_t) idx];
+    const auto& fadePattern = hfPatterns_[(size_t) (fading ? fromIdx : idx)];
     const uint32_t gen = publishedGen_.load (std::memory_order_acquire);
     audioGen_.store (gen, std::memory_order_release);
     lastAirCount_ = bank.count;
@@ -1215,29 +1301,11 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
     const int maxD = (int) maxDelay;
     const bool cluster = specOut != nullptr;
 
-    auto fillKeep = [&] (const IsmBuildResult& b, float* kL)
-    {
-        for (int t = 0; t < b.count; ++t)
-            kL[t] = hfAirKeep (b.taps[(size_t) t].airPoleL, b.taps[(size_t) t].airShelfL, sampleRate_);
-    };
-    std::array<float, IsmBuildResult::kMaxTaps> keepL {};
-    std::array<float, IsmBuildResult::kMaxTaps> keepFadeL {};
-    if (cluster)
-    {
-        fillKeep (bank, keepL.data());
-        buildHfPattern (bank, 0, maxD, hfOffL_.data(), hfSgnL_.data());
-        if (fading)
-        {
-            fillKeep (banks_[(size_t) fromIdx], keepFadeL.data());
-            buildHfPattern (banks_[(size_t) fromIdx], 0, maxD, hfOffFadeL_.data(), hfSgnFadeL_.data());
-        }
-    }
-
     const float* hfBuf = hfDelay_.empty() ? nullptr : hfDelay_.data();
     auto accum = [&] (const IsmBuildResult& b, float* airL, float* airR,
                       float* shL1, float* shL2, float* shR1, float* shR2,
-                      HfSplit2* stL, const float* kL,
-                      const int16_t* offL, const int8_t* sgnL,
+                      HfSplit2* stL,
+                      const int16_t* offL, const float* sgnL,
                       float* acc, float* specAcc, float& accD, float& accLate, float& accEr)
     {
         for (int t = 0; t < b.count; ++t)
@@ -1247,9 +1315,9 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
             float x = applyLagrange3 (buf, mask, w, d, tap.hL);
             x = applyAirSample (x, tap.airPoleL, tap.airShelfL, airL[t], shL1[t], shL2[t]);
             const float y = cluster
-                ? scatterReflectionHf (x, kL[t], stL[t],
+                ? scatterReflectionHf (x, tap.airPoleL, tap.airShelfL, stL[t],
                                        offL + t * kHfN, sgnL + t * kHfN,
-                                       hfBuf, mask, w, d, maxD)
+                                       hfBuf, mask, w, d)
                 : x;
             for (int k = 0; k < kMaxHoaChannels; ++k)
             {
@@ -1285,7 +1353,7 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
         float accD = 0.0f, accLate = 0.0f, accEr = 0.0f;
         accum (bank, airStateL_.data(), airStateR_.data(),
                airShelfL1_.data(), airShelfL2_.data(), airShelfR1_.data(), airShelfR2_.data(),
-               hfL_.data(), keepL.data(), hfOffL_.data(), hfSgnL_.data(),
+               hfL_.data(), pattern.offL.data(), pattern.sgnL.data(),
                acc, cluster ? specAcc : nullptr, accD, accLate, accEr);
         if (fading)
         {
@@ -1295,7 +1363,7 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
             accum (banks_[(size_t) fromIdx], airFadeL_.data(), airFadeR_.data(),
                    airShelfFadeL1_.data(), airShelfFadeL2_.data(),
                    airShelfFadeR1_.data(), airShelfFadeR2_.data(),
-                   hfFadeL_.data(), keepFadeL.data(), hfOffFadeL_.data(), hfSgnFadeL_.data(),
+                   hfFadeL_.data(), fadePattern.offL.data(), fadePattern.sgnL.data(),
                    bAcc, cluster ? bSpec : nullptr, bD, bLate, bEr);
             const float t = (float) fadePos_ / (float) std::max (1, fadeLen_);
             const float gFrom = std::cos (t * 1.5707963f);
@@ -1329,7 +1397,6 @@ void ImageSourceEngine::processSpeakers (const float* in, float* const* out, int
 
     writePos_ = w;
     finishFadeIfNeeded();
-    audioBusy_.store (0, std::memory_order_release);
 }
 
 int ImageSourceEngine::activeTapCount() const noexcept
@@ -1382,28 +1449,14 @@ float ImageSourceEngine::publishedTakeoverSeconds() const noexcept
     return readMeta (&CommitMeta::takeoverSeconds, 0.020f);
 }
 
-void ImageSourceEngine::debugSetAudioBusy (bool busy) noexcept
+void ImageSourceEngine::debugSetAudioBusy (bool) noexcept
 {
-    audioBusy_.store (busy ? 1 : 0, std::memory_order_release);
+    // Retained for older test clients. Publication never writes a live bank.
 }
 
 double ImageSourceEngine::debugHeardBankStamp() const noexcept
 {
-    if (banks_.empty())
-        return -1.0;
-    const int idx = publishedIndex_.load (std::memory_order_acquire);
-    if (idx < 0 || idx >= kBanks)
-        return -1.0;
-    const auto& bank = banks_[(size_t) idx];
-    double s = (double) bank.count * 1.0e6;
-    const int n = bank.count < 64 ? bank.count : 64;
-    for (int i = 0; i < n; ++i)
-    {
-        const auto& tap = bank.taps[(size_t) i];
-        s += (double) tap.delaySeconds * 1.0e3;
-        s += (double) tap.gainL + (double) tap.gainR;
-    }
-    return s;
+    return heardStamp_.load (std::memory_order_acquire);
 }
 
 } // namespace fr
