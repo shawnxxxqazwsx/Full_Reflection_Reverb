@@ -110,6 +110,10 @@ struct IsmBuildResult
     bool  clampedToPlan = false;
     int   polyInvalidDropped = 0;
     int   polyOccludedDropped = 0;
+    int   polySearchVisited = 0;
+    int   polyBeamPruned = 0;
+    int   polyDeepestOrder = 0;
+    bool  polySearchTruncated = false;
     // C / SEE-Barron ER metadata (geometry commit). Hidden from the official editor.
     float firstCeilingDelay = 0.0f;   // first |dirZ|>0.45 tap; 0 if none
     float meanElevation = 0.0f;       // energy-weighted |dirZ|
@@ -125,9 +129,15 @@ class ImageSourceEngine
 {
 public:
     static IsmBuildResult buildTaps (const IsmConfig& cfg);
+    /** Control/offline thread only. The large result is owned on the heap,
+        avoiding a by-value return temporary on small native worker stacks. */
+    static std::unique_ptr<IsmBuildResult> buildTapsOnHeap (const IsmConfig& cfg);
 
+    /** prepare/reset require the publisher and audio thread to be stopped. */
     void prepare (double sampleRate, float maxDelaySeconds);
     void reset() noexcept;
+    /** One producer may publish concurrently with one audio consumer. The latest
+        unconsumed update replaces older updates; adoption never interrupts a fade. */
     void publish (const IsmBuildResult& built) noexcept;
     void process (const float* in, float* outL, float* outR, int numSamples) noexcept;
     /** Specular ER plus optional D′ buses (diff → smear, late = last-order spec).
@@ -138,7 +148,11 @@ public:
     void process (const float* in, float* outL, float* outR,
                   float* diffL, float* diffR, float* lateL, float* lateR,
                   int numSamples,
-                  float* listenL = nullptr, float* listenR = nullptr) noexcept;
+                  float* listenL = nullptr, float* listenR = nullptr,
+                  bool adoptGeometry = true) noexcept;
+    /** Audio-thread-only paired publication hook. The caller excludes the
+        producer while adopting both engines; no tap table is copied here. */
+    void adoptPendingGeometry() noexcept { adoptPosted(); }
     /** Immersive speaker bed or HOA (ACN/SN3D, up to 3rd order) baked into the taps.
         Does not replace stereo process(). */
     void processSpeakers (const float* in, float* const* out, int nCh, int numSamples) noexcept;
@@ -153,32 +167,7 @@ public:
                           float* erMono = nullptr,
                           float* const* specOut = nullptr) noexcept;
 
-    [[nodiscard]] int activeTapCount() const noexcept;
-    [[nodiscard]] float publishedHandoffSeconds() const noexcept;
-    [[nodiscard]] float publishedHandoffGain() const noexcept;
-    [[nodiscard]] float publishedHandoffBandEnergy() const noexcept;
-    [[nodiscard]] float publishedInjectScale() const noexcept;
-    [[nodiscard]] float publishedLastOrderEnergy() const noexcept;
-    [[nodiscard]] float publishedScatteredEnergy() const noexcept;
-    [[nodiscard]] float publishedInjectEnergy() const noexcept;
-    [[nodiscard]] float publishedFadeSeconds() const noexcept;
-    [[nodiscard]] float publishedTakeoverSeconds() const noexcept;
-
-    /** Test hook. Simulates the audio thread being inside process(), which is
-        the publish() timeout path: the message thread must not write the bank
-        being read. Not used by the plug-in. */
-    void debugSetAudioBusy (bool busy) noexcept;
-    /** Test hook. Stamp of the bank publishedIndex_ currently points at. */
-    [[nodiscard]] double debugHeardBankStamp() const noexcept;
-
-private:
-    static constexpr int kBanks = 3;
-    // posted_ values at and above this are a bank index the audio thread has
-    // released. The message thread may write that bank. Lower values 0..2 are
-    // a bank the message thread has filled and the audio thread should adopt.
-    static constexpr int kSlotReturn = 8;
-
-    struct CommitMeta
+    struct PublishedMetadata
     {
         int count = 0;
         float lateHandoffSeconds = 0.0f;
@@ -191,32 +180,75 @@ private:
         float fadeSeconds = 0.018f;
         float takeoverSeconds = 0.020f;
     };
+    /** Bounded coherent snapshot. On contention returns false and leaves the
+        caller's previous snapshot untouched; every shared payload is atomic. */
+    [[nodiscard]] bool readPublishedMetadata (PublishedMetadata& result) const noexcept;
+
+    [[nodiscard]] int activeTapCount() const noexcept;
+    [[nodiscard]] float publishedHandoffSeconds() const noexcept;
+    [[nodiscard]] float publishedHandoffGain() const noexcept;
+    [[nodiscard]] float publishedHandoffBandEnergy() const noexcept;
+    [[nodiscard]] float publishedInjectScale() const noexcept;
+    [[nodiscard]] float publishedLastOrderEnergy() const noexcept;
+    [[nodiscard]] float publishedScatteredEnergy() const noexcept;
+    [[nodiscard]] float publishedInjectEnergy() const noexcept;
+    [[nodiscard]] float publishedFadeSeconds() const noexcept;
+    [[nodiscard]] float publishedTakeoverSeconds() const noexcept;
+
+    /** Compatibility test hook: publication always leaves audio-owned banks
+        untouched, including when the audio thread is paused between blocks. */
+    void debugSetAudioBusy (bool busy) noexcept;
+    /** Atomic stamp of the most recently adopted bank (safe on any thread). */
+    [[nodiscard]] double debugHeardBankStamp() const noexcept;
+
+private:
+    // At most two audio-owned banks (current/fading), one posted bank, and
+    // one producer-owned bank. No tap table is ever copied by the audio thread.
+    static constexpr int kBanks = 4;
+    static_assert (std::atomic<int>::is_always_lock_free
+                   && std::atomic<bool>::is_always_lock_free
+                   && std::atomic<float>::is_always_lock_free
+                   && std::atomic<double>::is_always_lock_free,
+                   "ISM publication requires lock-free scalar atomics");
+
+    // Each public meter accessor returns one atomic value. Separate accessor
+    // calls are not a transaction and can straddle a publication.
+    struct CommitMeta
+    {
+        std::atomic<int> count { 0 };
+        std::atomic<float> lateHandoffSeconds { 0.0f };
+        std::atomic<float> lateHandoffGain { 0.0f };
+        std::atomic<float> handoffBandEnergy { 0.0f };
+        std::atomic<float> injectScale { kEarlyFdnInject };
+        std::atomic<float> lastOrderEnergy { 0.0f };
+        std::atomic<float> scatteredEnergy { 0.0f };
+        std::atomic<float> injectEnergy { 0.0f };
+        std::atomic<float> fadeSeconds { 0.018f };
+        std::atomic<float> takeoverSeconds { 0.020f };
+    };
 
     void publishMeta (const IsmBuildResult& built) noexcept;
     template <typename T>
-    T readMeta (T CommitMeta::* member, T fallback) const noexcept;
-    void reclaimWriteSlot() noexcept;
-    void storePending (const IsmBuildResult& built) noexcept;
-    bool copyPendingInto (int slot) noexcept;
+    T readMeta (std::atomic<T> CommitMeta::* member, T fallback) const noexcept;
     void beginFadeAudio (int newIndex) noexcept;
-    void giveBackSpare() noexcept;
     void adoptPosted() noexcept;
-    void finishFadeIfNeeded() noexcept;
+    void finishFadeIfNeeded (bool adoptGeometry = true) noexcept;
     void clearHfScatter() noexcept;
-    void moveHfScatterToFade() noexcept;
+    void moveHfScatterToFade (int oldCount, int newCount) noexcept;
     struct HfSplit2
     {
         float z1 = 0.0f;
+        float airPole = 0.0f, airShelf1 = 0.0f, airShelf2 = 0.0f;
     };
     float splitLow (HfSplit2& st, float x) const noexcept;
     void buildHfPattern (const IsmBuildResult& b, int ear, int maxD,
-                         int16_t* off, int8_t* sgn) const noexcept;
+                         int16_t* off, float* sgn) const noexcept;
     /** High band of one specular read, redistributed onto a short cluster
         whose offsets depend on this tap. Low band stays on the image. */
-    float scatterReflectionHf (float xSpec, float keep, HfSplit2& st,
-                               const int16_t* off, const int8_t* sgn,
+    float scatterReflectionHf (float xSpec, float airPole, const AirShelfCoeffs& airShelf, HfSplit2& st,
+                               const int16_t* off, const float* sgn,
                                const float* hfBuf, int mask, int writePos,
-                               int delayBase, int maxDelay) const noexcept;
+                               int delayBase) const noexcept;
 
     std::vector<float> delay_;
     int delayMask_ = 0;
@@ -250,29 +282,32 @@ private:
     std::array<HfSplit2, IsmBuildResult::kMaxTaps> hfR_ {};
     std::array<HfSplit2, IsmBuildResult::kMaxTaps> hfFadeL_ {};
     std::array<HfSplit2, IsmBuildResult::kMaxTaps> hfFadeR_ {};
-    std::vector<int16_t> hfOffL_, hfOffR_, hfOffFadeL_, hfOffFadeR_;
-    std::vector<int8_t> hfSgnL_, hfSgnR_, hfSgnFadeL_, hfSgnFadeR_;
+    struct HfPatternBank
+    {
+        // Effective offsets from the clamped tap delay, already constrained
+        // to the prepared ring's read bounds at publication.
+        std::vector<int16_t> offL, offR;
+        // Pre-scaled signed grain weights: same product, moved off the callback.
+        std::vector<float> sgnL, sgnR;
+    };
+    // Prepared storage follows the exact same ownership as banks_. Publication
+    // fills both ear patterns before posting; the audio thread only reads them.
+    std::array<HfPatternBank, kBanks> hfPatterns_;
     std::atomic<int> publishedIndex_ { 0 };
     std::atomic<uint32_t> publishedGen_ { 0 };
     std::atomic<uint32_t> audioGen_ { 0 };
-    std::atomic<int> audioBusy_ { 0 };
-    // One cross-thread index. Release on the writer, acquire on the reader.
-    // -1 idle, 0..2 adopt this bank, kSlotReturn.. adopt-returned bank.
+    // A successful free->owned CAS gives the producer exclusive write access.
+    // Returning a bank uses release; claiming it uses acquire. posted_.exchange
+    // transfers exclusive ownership to the consumer (or back to the producer
+    // when it replaces an unread update). All audio state below is audio-only.
+    std::array<std::atomic<bool>, kBanks> bankFree_ {};
     std::atomic<int> posted_ { -1 };
-    std::atomic<uint32_t> metaSeq_ { 0 };
-    std::atomic<uint32_t> pendSeq_ { 0 };
-    std::atomic<int> pendingFresh_ { 0 };
+    std::atomic<double> heardStamp_ { 0.0 };
+    std::atomic<uint32_t> metaSequence_ { 0 };
     CommitMeta meta_ {};
-    // Message-thread overflow when every bank is owned by the audio thread.
-    // Never read as a live tap table. The audio thread copies it into a bank
-    // it is not currently reading.
-    std::unique_ptr<IsmBuildResult> pending_;
     uint32_t lastAirGen_ = 0;
     int lastAirCount_ = -1;
-    int spare_ = 2;       // audio-owned bank that is not being read
-    int writeSlot_ = 1;   // message-owned bank; audio does not read it
-    int fadeFrom_ = -1;   // audio thread only
-    int queued_ = -1;
+    int fadeFrom_ = -1;
     int fadePos_ = 0;
     int fadeLen_ = 1;
     bool primed_ = false;

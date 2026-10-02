@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "SourceScenePanel.h"
 #include "FactoryPresets.h"
 #include "FanWrapPresets.h"
 #include "Materials.h"
@@ -101,6 +102,7 @@ FullReflectionReverbEditor::FullReflectionReverbEditor (FullReflectionReverbProc
 FullReflectionReverbEditor::~FullReflectionReverbEditor()
 {
     stopTimer();
+    sourcesWindow_.reset();
     for (auto& t : tabs_)
         t.removeKeyListener (this);
     setLookAndFeel (nullptr);
@@ -173,6 +175,9 @@ void FullReflectionReverbEditor::setupHeader()
              "Factory preset. Loads geometry and the knobs the engine already has. It does not add a new reverb type.",
              [this] { return presetBox_.getText(); });
 
+    sourcesBtn_.setButtonText("Sources");console_.addAndMakeVisible(sourcesBtn_);
+    sourcesBtn_.onClick=[this]{if(!sourcesWindow_)sourcesWindow_=std::make_unique<SourceSceneWindow>(proc_);else{sourcesWindow_->setVisible(true);sourcesWindow_->toFront(true);}};
+    addHelp(sourcesBtn_,"Sources","Add independently routed physical point sources. Old sessions retain legacy input until this mode is enabled.",nullptr);
     console_.addAndMakeVisible (scaleBtn_);
     addHelp (scaleBtn_, "UI Size", "Editor size in fixed steps: 75, 100, 125, 150 or 200 %.",
              [this] { return juce::String (scalePercent_) + " %"; });
@@ -455,6 +460,14 @@ void FullReflectionReverbEditor::timerCallback()
     const float dt = (float) juce::jlimit (0.0, 0.2, (now - lastTickMs_) * 0.001);
     lastTickMs_ = now;
 
+    const bool physicalSources = proc_.sourceSceneEnabled() && proc_.getTotalNumOutputChannels()==2;
+    srcZ_.setEnabled (! physicalSources);
+    const juce::String sourceHeightHelp = physicalSources
+        ? "Edit each source height in Sources. This legacy single-source control is inactive."
+        : "Source height in metres (Src Z).";
+    srcZ_.setHelpText (sourceHeightHelp);
+    for (auto& item : help_) if (item.target == &srcZ_) item.sentence = sourceHeightHelp;
+
     const bool bypassed = proc_.apvts.getRawParameterValue (IDs::bypass)->load() >= 0.5f;
     meters_.tick ({ proc_.peakIn(), proc_.peakOut(), proc_.peakEr(), proc_.peakLate() }, bypassed, dt);
 
@@ -493,6 +506,7 @@ void FullReflectionReverbEditor::resized()
 
 void FullReflectionReverbEditor::layoutConsole()
 {
+    sourcesBtn_.setBounds(504,6,104,22);
     presetBox_.setBounds (620, 6, 236, 22);
     scaleBtn_.setBounds (868, 6, 94, 22);
     bypass_.setBounds (972, 6, 104, 22);

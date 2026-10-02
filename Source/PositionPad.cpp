@@ -6,6 +6,9 @@ namespace
 {
     constexpr float kMargin = 0.05f; // ImageSourceEngine::clampInside
     constexpr float kHit = 14.0f;
+    bool physicalSources(const FullReflectionReverbProcessor& processor)
+    { return processor.sourceSceneEnabled() && processor.getTotalNumOutputChannels()==2; }
+
 
     juce::RangedAudioParameter* ranged (juce::AudioProcessorValueTreeState& apvts, const char* id)
     {
@@ -26,21 +29,45 @@ PositionPad::PositionPad (FullReflectionReverbProcessor& p)
     });
     for (const auto& id : listened_)
         proc_.apvts.addParameterListener (id, this);
+    startTimerHz(30);
 }
 
 PositionPad::~PositionPad()
 {
+    stopTimer();
     for (const auto& id : listened_)
         proc_.apvts.removeParameterListener (id, this);
 }
 
 void PositionPad::parameterChanged (const juce::String&, float)
 {
-    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PositionPad> (this)]
+    // Parameter callbacks may run on audio. Message-thread timer owns repaint.
+    dirty_.store(true,std::memory_order_relaxed);
+}
+void PositionPad::timerCallback()
+{
+    const bool requested=proc_.sourceSceneEnabled();
+    if(dirty_.exchange(false,std::memory_order_relaxed)||requested||requested!=lastSourceMode_)repaint();
+    lastSourceMode_=requested;
+}
+juce::Point<float> PositionPad::currentPoint(Who who) const
+{
+    if(who==Who::source && physicalSources(proc_))
     {
-        if (safe != nullptr)
-            safe->repaint();
-    });
+        const auto scene=proc_.sourceScene();const auto& x=scene.sources[(size_t)juce::jlimit(0,3,sourceIndex_)];
+        return {x.position.x,x.position.y};
+    }
+    return {read(who==Who::source?IDs::srcX:IDs::lisX),read(who==Who::source?IDs::srcY:IDs::lisY)};
+}
+int PositionPad::pickSourceIndex(juce::Point<float> p) const
+{
+    const auto f=field();const auto scene=proc_.sourceScene();int found=-1;float best=kHit;
+    for(int i=0;i<4;++i)if(scene.sources[(size_t)i].enabled)
+    {
+        const auto& x=scene.sources[(size_t)i];const float d=p.getDistanceFrom(toScreen(f,x.position.x,x.position.y));
+        if(d<=best){best=d;found=i;}
+    }
+    return found;
 }
 
 float PositionPad::read (const char* id) const
@@ -89,6 +116,7 @@ juce::Point<float> PositionPad::clampXY (Who who, float x, float y) const
     const char* yid = who == Who::source ? IDs::srcY : IDs::lisY;
     auto limit = [&] (const char* id, float v, float room)
     {
+        if(physicalSources(proc_))return juce::jlimit(.2f,juce::jmax(.2f,room-.2f),v);
         if (auto* p = ranged (proc_.apvts, id))
         {
             const auto range = p->getNormalisableRange();
@@ -98,6 +126,13 @@ juce::Point<float> PositionPad::clampXY (Who who, float x, float y) const
         }
         return juce::jlimit (kMargin, juce::jmax (kMargin, room - kMargin), v);
     };
+    if(physicalSources(proc_))
+    {
+        fr::IsmConfig config;config.lx=roomW;config.ly=roomD;config.lz=read(IDs::roomHeight);
+        config.planShape=(fr::PlanShape)juce::jlimit(0,fr::kNumPlanShapes-1,juce::roundToInt(read(IDs::planShape)));
+        const auto point=fr::MultiSourceRoom::projectPosition({x,y,1.f},config);
+        return {point.x,point.y};
+    }
     x = limit (xid, x, roomW);
     y = limit (yid, y, roomD);
 
@@ -110,10 +145,16 @@ juce::Point<float> PositionPad::clampXY (Who who, float x, float y) const
 PositionPad::Who PositionPad::pick (juce::Point<float> p) const
 {
     const auto f = field();
-    const auto src = clampXY (Who::source, read (IDs::srcX), read (IDs::srcY));
+    const auto src = currentPoint(Who::source);
     const auto lis = clampXY (Who::listener, read (IDs::lisX), read (IDs::lisY));
-    const auto sp = toScreen (f, src.x, src.y);
+    auto sp = toScreen (f, src.x, src.y);
     const auto lp = toScreen (f, lis.x, lis.y);
+    const int selected=physicalSources(proc_)?pickSourceIndex(p):-1;
+    if(physicalSources(proc_))
+    {
+        if(selected<0)return p.getDistanceFrom(lp)<=kHit?Who::listener:Who::none;
+        const auto scene=proc_.sourceScene();const auto& x=scene.sources[(size_t)selected];sp=toScreen(f,x.position.x,x.position.y);
+    }
     const bool onS = p.getDistanceFrom (sp) <= kHit;
     const bool onL = p.getDistanceFrom (lp) <= kHit;
     if (onS && onL)
@@ -125,6 +166,7 @@ PositionPad::Who PositionPad::pick (juce::Point<float> p) const
 
 void PositionPad::begin (Who who)
 {
+    if(who==Who::source&&physicalSources(proc_))return;
     const char* ids[] = {
         who == Who::source ? IDs::srcX : IDs::lisX,
         who == Who::source ? IDs::srcY : IDs::lisY
@@ -140,6 +182,14 @@ void PositionPad::begin (Who who)
 void PositionPad::writeXY (Who who, float x, float y)
 {
     const auto c = clampXY (who, x, y);
+    if(who==Who::source&&physicalSources(proc_))
+    {
+        const auto previous=currentPoint(Who::source);
+        auto scene=proc_.requestedSourceScene();auto& src=scene.sources[(size_t)juce::jlimit(0,3,sourceIndex_)];
+        if(std::abs(x-previous.x)>1.e-5f)src.position.x=c.x;
+        if(std::abs(y-previous.y)>1.e-5f)src.position.y=c.y;
+        proc_.setSourceScene(scene,true);repaint();return;
+    }
     const char* xid = who == Who::source ? IDs::srcX : IDs::lisX;
     const char* yid = who == Who::source ? IDs::srcY : IDs::lisY;
     if (auto* p = ranged (proc_.apvts, xid))
@@ -159,6 +209,11 @@ void PositionPad::end()
 
 void PositionPad::resetPoint (Who who)
 {
+    if(who==Who::source&&physicalSources(proc_))
+    {
+        auto scene=proc_.requestedSourceScene();auto& x=scene.sources[(size_t)juce::jlimit(0,3,sourceIndex_)];
+        x.position={read(IDs::srcX),read(IDs::srcY),read(IDs::srcZ)};proc_.setSourceScene(scene,true);repaint();return;
+    }
     const char* ids[] = {
         who == Who::source ? IDs::srcX : IDs::lisX,
         who == Who::source ? IDs::srcY : IDs::lisY,
@@ -187,6 +242,7 @@ void PositionPad::mouseDown (const juce::MouseEvent& e)
     if (who == Who::none)
         return;
     focus_ = who;
+    if(who==Who::source&&physicalSources(proc_))sourceIndex_=juce::jmax(0,pickSourceIndex(e.position));
     grabKeyboardFocus();
     if (e.getNumberOfClicks() >= 2)
     {
@@ -209,9 +265,8 @@ void PositionPad::mouseDrag (const juce::MouseEvent& e)
     const float fine = e.mods.isShiftDown() ? 0.2f : 1.0f;
     const auto d = e.position - lastPos_;
     lastPos_ = e.position;
-    const char* xid = hot_ == Who::source ? IDs::srcX : IDs::lisX;
-    const char* yid = hot_ == Who::source ? IDs::srcY : IDs::lisY;
-    writeXY (hot_, read (xid) + d.x / ppm * fine, read (yid) - d.y / ppm * fine);
+    const auto point=currentPoint(hot_);
+    writeXY (hot_, point.x + d.x / ppm * fine, point.y - d.y / ppm * fine);
 }
 
 void PositionPad::mouseUp (const juce::MouseEvent&)
@@ -239,11 +294,10 @@ bool PositionPad::keyPressed (const juce::KeyPress& key)
     else if (code == juce::KeyPress::downKey)  dy = -step;
     else                                       return false;
 
-    const char* xid = focus_ == Who::listener ? IDs::lisX : IDs::srcX;
-    const char* yid = focus_ == Who::listener ? IDs::lisY : IDs::srcY;
     Who who = focus_ == Who::listener ? Who::listener : Who::source;
     begin (who);
-    writeXY (who, read (xid) + dx, read (yid) + dy);
+    const auto point=currentPoint(who);
+    writeXY (who, point.x + dx, point.y + dy);
     end();
     return true;
 }
@@ -252,9 +306,8 @@ juce::Point<float> PositionPad::markerPosition (bool source) const
 {
     const auto f = field();
     const auto who = source ? Who::source : Who::listener;
-    const auto m = clampXY (who,
-                            read (source ? IDs::srcX : IDs::lisX),
-                            read (source ? IDs::srcY : IDs::lisY));
+    const auto point=currentPoint(who);
+    const auto m = clampXY(who,point.x,point.y);
     return toScreen (f, m.x, m.y);
 }
 
@@ -324,7 +377,8 @@ void PositionPad::paint (juce::Graphics& g)
         g.drawFittedText (text, r.toNearestInt(), juce::Justification::centred, 1, 1.0f);
     };
     const auto dot = juce::String::fromUTF8 (" · ");
-    const auto src = juce::String (read (IDs::srcX), 2) + dot + juce::String (read (IDs::srcY), 2) + " m";
+    const auto point=currentPoint(Who::source);
+    const auto src = juce::String(point.x,2)+dot+juce::String(point.y,2)+" m";
     const auto lis = juce::String (read (IDs::lisX), 2) + dot + juce::String (read (IDs::lisY), 2) + " m";
     chip ({ 14.0f, 16.0f, 108.0f, 18.0f }, src);
     chip ({ bounds.getWidth() - 122.0f, 16.0f, 108.0f, 18.0f }, lis);
@@ -336,10 +390,10 @@ void PositionPad::paint (juce::Graphics& g)
                                                 f.room.getWidth(), 14.0f).toNearestInt(),
                 juce::Justification::centred, false);
 
-    auto marker = [&] (Who who, juce::Point<float> p)
+    auto marker = [&] (Who who, juce::Point<float> p, bool selected = true)
     {
-        const bool drag = dragging_ && hot_ == who;
-        const bool on = drag || (hasKeyboardFocus (true) && focus_ == who);
+        const bool drag = dragging_ && hot_ == who && selected;
+        const bool on = drag || (selected && hasKeyboardFocus (true) && focus_ == who);
         if (who == Who::source)
         {
             const float d = 6.8f;
@@ -412,5 +466,14 @@ void PositionPad::paint (juce::Graphics& g)
     const auto srcM = clampXY (Who::source, read (IDs::srcX), read (IDs::srcY));
     const auto lisM = clampXY (Who::listener, read (IDs::lisX), read (IDs::lisY));
     marker (Who::listener, toScreen (f, lisM.x, lisM.y));
-    marker (Who::source, toScreen (f, srcM.x, srcM.y));
+    if(physicalSources(proc_))
+    {
+        const auto scene=proc_.sourceScene();
+        for(int i=0;i<4;++i)if(scene.sources[(size_t)i].enabled)
+        {
+            const auto& x=scene.sources[(size_t)i];const auto pos=toScreen(f,x.position.x,x.position.y);marker(Who::source,pos,i==sourceIndex_);
+            g.setColour(juce::Colours::white);g.setFont(font(10.f,Weight::semibold));g.drawText("S"+juce::String(i+1),(int)pos.x+8,(int)pos.y-7,28,14,juce::Justification::centredLeft);
+        }
+    }
+    else marker (Who::source, toScreen (f, srcM.x, srcM.y));
 }

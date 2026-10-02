@@ -1,0 +1,7 @@
+{
+  "id": "B_pair_mid",
+  "exit_code": 0,
+  "seconds": 52.765283447999536,
+  "stdout": "B_pair_mid peak=0.0802815035 rms=0.0105821324 frames=2583544\n",
+  "stderr": ""
+}

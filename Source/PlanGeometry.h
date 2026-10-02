@@ -2,9 +2,11 @@
 
 #include "PlanTypes.h"
 #include <cmath>
+#include <algorithm>
+#include <vector>
 
 // Plan-boundary helpers for Geometry Phase 2 / C1 early reflections.
-// Message-thread only (called from ImageSourceEngine::buildTaps). No heap.
+// Message-thread only (called from ImageSourceEngine::buildTaps). Bounded scratch.
 //
 // C1 / E3 / B: piecewise-linear wall image sources (Borish-style 2D sequences +
 // first-hit occlusion + shoe-box floor/ceiling). Fan / ellipse / horseshoe /
@@ -24,7 +26,8 @@ inline constexpr float kScaleMax   = 1.62f;
 inline constexpr float kHorseshoeOpenScale = 1.22f;
 inline constexpr int   kMaxWalls      = 20;
 inline constexpr int   kMaxPlanImages = 1024;  // keep-best pool after Valid+Visible
-inline constexpr int   kMaxFrontier   = 4096;  // visit cap; BFS energy-prunes, DFS kept for comparison
+inline constexpr int   kMaxFrontier   = 65536; // hard candidate-visit budget, not cumulative queue storage
+inline constexpr int   kMaxBeam       = 4096;  // retained candidates per depth; bounded off-thread memory
 inline constexpr int   kMaxIsmOrder   = 5;
 inline constexpr float kBoundTol      = 2.0e-3f; // Valid: reflection may sit on the edge
 
@@ -58,7 +61,10 @@ struct CollectStats
     int kept = 0;
     int invalidDropped = 0;
     int occludedDropped = 0;
-    int frontier = 0;
+    int frontier = 0; // evaluated candidates (always <= requested budget)
+    int beamPruned = 0;
+    int deepestOrder = 0;
+    bool truncated = false; // budget, beam, or output capacity prevented completeness
 };
 
 inline float clampf (float v, float lo, float hi) noexcept
@@ -492,14 +498,9 @@ inline bool listenerInsideShape (PlanShape shape, float Lx, float Ly,
 {
     switch (shape)
     {
+        // The acoustic domain is the same segmented wall loop used by ISM.
+        // Testing the smooth ellipse admits points outside its inscribed walls.
         case PlanShape::ellipse:
-        {
-            const float cx = 0.5f * Lx, cy = 0.5f * Ly;
-            const float rx = 0.5f * Lx, ry = 0.5f * Ly;
-            const float nx = (lx - cx) / rx;
-            const float ny = (ly - cy) / ry;
-            return (nx * nx + ny * ny) < 0.98f;
-        }
         case PlanShape::fanHall:
         case PlanShape::horseshoe:
         case PlanShape::vineyard:
@@ -668,6 +669,9 @@ struct CollectCtx
     int  frontierCap = kMaxFrontier;
     int  droppedInvalid = 0;
     int  droppedOccluded = 0;
+    int beamPruned = 0;
+    int deepestOrder = 0;
+    bool truncated = false;
 };
 
 /** Gate 1 — Valid (Borish): each backtracked hit lies on that wall segment. */
@@ -775,6 +779,7 @@ inline void keepImage (CollectCtx& ctx, int depth) noexcept
         ctx.out[ctx.count++] = im;
         return;
     }
+    ctx.truncated = true; // keep-best output capacity is exhausted
     int weak = 0;
     for (int i = 1; i < ctx.count; ++i)
         if (ctx.out[i].score < ctx.out[weak].score)
@@ -852,106 +857,109 @@ inline int compactPlanImages (PlanImage* imgs, int n) noexcept
     return w;
 }
 
-/** Breadth-first Valid+Visible. Same gates as collectDfs. A truncated DFS
-    drops later siblings; BFS keeps every image the DFS path kept when the
-    BFS budget is at least as large, and prunes only inaudible branches. */
+/** Layered bounded image search. Each candidate is checked before its future
+    expansion is pruned. Complete shallow layers are therefore preserved.
+    The beam favours valid visible paths, then stronger image-distance scores,
+    while retaining invalid prefixes too (they may lead to valid higher orders).
+    Both work and memory have hard independent limits. Truncation is explicit;
+    this is not a claim of complete high-order ISM or inaudible-only pruning. */
 inline void collectBfs (CollectCtx& ctx) noexcept
 {
     struct Node
     {
-        float x = 0.f, y = 0.f, score = 0.f;
-        int parent = -1;
-        int lastWall = -1;
-        int depth = 0;
+        Vec2 images[kMaxIsmOrder + 1] {};
+        int seq[kMaxIsmOrder] {};
         int hits[4] {};
         int hitsShared = 0;
+        int lastWall = -1;
+        float score = 0.f;
+        bool valid = false;
     };
-    // Heap, not the audio thread, and one table per thread. A 4096-node
-    // table is too large for the stack. Geometry rebuild is off the audio
-    // thread, but two plug-in instances can rebuild at once: a function-local
-    // static would be shared and the two walks would overwrite each other's
-    // nodes. collectBfs is not re-entered on the same thread, so this table
-    // is not nested.
-    thread_local Node* nodes = nullptr;
-    if (nodes == nullptr)
-        nodes = new Node[kMaxFrontier];
-    nodes[0].x = ctx.images[0].x;
-    nodes[0].y = ctx.images[0].y;
-    nodes[0].score = 1.0f;
-    int qt = 1;
-    int qh = 0;
-    float best = 1.0f;
-    while (qh < qt && ctx.frontier < ctx.frontierCap)
+    // Message-thread scratch, reclaimed at thread exit; never an audio allocation.
+    static thread_local std::vector<Node> current, next;
+    current.clear();
+    next.clear();
+    current.reserve (kMaxBeam);
+    next.reserve (kMaxBeam);
+    Node root;
+    root.images[0] = ctx.images[0];
+    root.valid = true;
+    root.score = 1.f;
+    current.push_back (root);
+    keepImage (ctx, 0);
+    ctx.frontier = 1;
+    const auto better = [] (const Node& a, const Node& b)
     {
-        const int ni = qh++;
-        const Node node = nodes[ni];
-        ++ctx.frontier;
-
-        int chain[kMaxIsmOrder + 1];
-        int nChain = 0;
-        for (int p = ni; p >= 0 && nChain <= kMaxIsmOrder; p = nodes[p].parent)
-            chain[nChain++] = p;
-        for (int k = 0; k < nChain; ++k)
+        if (a.valid != b.valid)
+            return a.valid;
+        return a.score > b.score;
+    };
+    for (int depth = 1; depth <= ctx.maxOrder; ++depth)
+    {
+        next.clear();
+        // Strong/valid parents are visited first if the final work budget bites.
+        std::stable_sort (current.begin(), current.end(), better);
+        for (const auto& parent : current)
         {
-            const Node& src = nodes[chain[nChain - 1 - k]];
-            ctx.images[k] = { src.x, src.y };
-            if (k > 0)
-                ctx.seq[k - 1] = src.lastWall;
-        }
-        for (int h = 0; h < 4; ++h)
-            ctx.hits[h] = node.hits[h];
-        ctx.hitsShared = node.hitsShared;
-
-        const int depth = node.depth;
-        if (depth == 0)
-        {
-            keepImage (ctx, depth);
-        }
-        else
-        {
-            Vec2 hits[kMaxIsmOrder + 2] {};
-            if (! validReflection (ctx, depth, hits))
-                ++ctx.droppedInvalid;
-            else if (! visibleSegments (ctx, hits, depth + 2))
-                ++ctx.droppedOccluded;
-            else
+            for (int w = 0; w < ctx.nWalls; ++w)
             {
-                keepImage (ctx, depth);
-                if (node.score > best)
-                    best = node.score;
+                if (w == parent.lastWall)
+                    continue;
+                if (ctx.frontier >= ctx.frontierCap)
+                {
+                    ctx.truncated = true;
+                    return;
+                }
+                Node child = parent;
+                child.lastWall = w;
+                child.seq[depth - 1] = w;
+                child.images[depth] = reflectPoint (parent.images[depth - 1],
+                                                       ctx.walls[w].a, ctx.walls[w].b);
+                if (ctx.walls[w].sharedBeta)
+                    ++child.hitsShared;
+                else
+                    ++child.hits[ctx.walls[w].face];
+                std::copy (child.images, child.images + depth + 1, ctx.images);
+                std::copy (child.seq, child.seq + depth, ctx.seq);
+                std::copy (child.hits, child.hits + 4, ctx.hits);
+                ctx.hitsShared = child.hitsShared;
+                child.score = imageScore (ctx, depth);
+                ++ctx.frontier;
+                ctx.deepestOrder = depth;
+                Vec2 hits[kMaxIsmOrder + 2] {};
+                child.valid = false;
+                if (! validReflection (ctx, depth, hits))
+                    ++ctx.droppedInvalid;
+                else if (! visibleSegments (ctx, hits, depth + 2))
+                    ++ctx.droppedOccluded;
+                else
+                {
+                    child.valid = true;
+                    keepImage (ctx, depth);
+                }
+                if (depth == ctx.maxOrder)
+                    continue;
+                if ((int) next.size() < kMaxBeam)
+                {
+                    next.push_back (child);
+                    std::push_heap (next.begin(), next.end(), better);
+                }
+                else
+                {
+                    ++ctx.beamPruned;
+                    ctx.truncated = true;
+                    if (better (child, next.front()))
+                    {
+                        std::pop_heap (next.begin(), next.end(), better);
+                        next.back() = child;
+                        std::push_heap (next.begin(), next.end(), better);
+                    }
+                }
             }
         }
-
-        if (depth >= ctx.maxOrder || ctx.frontier >= ctx.frontierCap)
-            continue;
-        if (depth > 0 && node.score < 1.0e-4f && node.score < 0.02f * best)
-            continue;
-
-        for (int w = 0; w < ctx.nWalls; ++w)
-        {
-            if (w == node.lastWall || qt >= kMaxFrontier)
-                continue;
-            Node child;
-            const Vec2 img = reflectPoint ({ node.x, node.y }, ctx.walls[w].a, ctx.walls[w].b);
-            child.x = img.x;
-            child.y = img.y;
-            child.parent = ni;
-            child.lastWall = w;
-            child.depth = depth + 1;
-            for (int h = 0; h < 4; ++h)
-                child.hits[h] = node.hits[h];
-            child.hitsShared = node.hitsShared;
-            if (ctx.walls[w].sharedBeta)
-                child.hitsShared += 1;
-            else if (ctx.walls[w].face >= 0 && ctx.walls[w].face < 4)
-                child.hits[ctx.walls[w].face] += 1;
-            const float dx = child.x - ctx.lis.x;
-            const float dy = child.y - ctx.lis.y;
-            const float r = std::sqrt (dx * dx + dy * dy);
-            const int nh = child.hits[0] + child.hits[1] + child.hits[2] + child.hits[3] + child.hitsShared;
-            child.score = std::pow (0.98f, (float) nh) / std::max (0.05f, r);
-            nodes[qt++] = child;
-        }
+        current.swap (next);
+        if (current.empty())
+            break;
     }
 }
 
@@ -1000,6 +1008,9 @@ inline int collectPlanImagesWalk (PlanShape shape, float Lx, float Ly,
         stats->invalidDropped = ctx.droppedInvalid;
         stats->occludedDropped = ctx.droppedOccluded;
         stats->frontier = ctx.frontier;
+        stats->beamPruned = ctx.beamPruned;
+        stats->deepestOrder = ctx.deepestOrder;
+        stats->truncated = ctx.truncated || (dfs && ctx.frontier >= ctx.frontierCap);
     }
     return kept;
 }

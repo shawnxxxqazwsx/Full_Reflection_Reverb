@@ -41,13 +41,15 @@ inline uint32_t hashU32 (uint32_t x) noexcept
 
 inline uint32_t hash6 (int a, int b, int c, int d, int e, int f, uint32_t seed) noexcept
 {
+    // Hash arithmetic is modulo 2^32, including negative lattice coordinates.
+    // Convert before multiplying: a cast of a signed-overflow result is too late.
     uint32_t h = seed;
-    h = hashU32 (h ^ (uint32_t) (a * 374761393));
-    h = hashU32 (h ^ (uint32_t) (b * 668265263));
-    h = hashU32 (h ^ (uint32_t) (c * 1274126177));
-    h = hashU32 (h ^ (uint32_t) (d * 2246822519u));
-    h = hashU32 (h ^ (uint32_t) (e * 3266489917u));
-    h = hashU32 (h ^ (uint32_t) (f * 668265261));
+    h = hashU32 (h ^ (static_cast<uint32_t> (a) * 374761393u));
+    h = hashU32 (h ^ (static_cast<uint32_t> (b) * 668265263u));
+    h = hashU32 (h ^ (static_cast<uint32_t> (c) * 1274126177u));
+    h = hashU32 (h ^ (static_cast<uint32_t> (d) * 2246822519u));
+    h = hashU32 (h ^ (static_cast<uint32_t> (e) * 3266489917u));
+    h = hashU32 (h ^ (static_cast<uint32_t> (f) * 668265261u));
     return h;
 }
 
@@ -74,11 +76,13 @@ inline void packLagrange3 (float delaySamples, int& delayInt, float h[4]) noexce
 inline float applyLagrange3 (const float* buf, int mask, int writePos,
                              int delayInt, const float h[4]) noexcept
 {
+    // A positive delay fraction reads older samples. The read-position
+    // interpolation helpers below intentionally use the opposite direction.
     const int i1 = writePos - delayInt;
-    return h[0] * buf[(i1 - 1) & mask]
+    return h[0] * buf[(i1 + 1) & mask]
          + h[1] * buf[i1 & mask]
-         + h[2] * buf[(i1 + 1) & mask]
-         + h[3] * buf[(i1 + 2) & mask];
+         + h[2] * buf[(i1 - 1) & mask]
+         + h[3] * buf[(i1 - 2) & mask];
 }
 
 /** 3rd-order Lagrange from a fractional read index (FDN predelay). */
@@ -745,6 +749,13 @@ inline constexpr float kWetTrimBed    = 11.25900469f; // +21.03 dB
 inline constexpr float kWetTrimFoa    = 13.97976915f; // +22.91 dB
 inline constexpr float kWetTrimHoa2   = 14.48771854f; // +23.22 dB
 inline constexpr float kWetTrimHoa3   = 14.74008541f; // +23.37 dB
+
+/** Fixed stereo-output calibration after preserving input Side. The same
+    scalar applies to both signal components and to mono/stereo input buses.
+    -2.32927208 dB puts the default equal-energy independent pink test at
+    -1 LU wet versus dry. Apply only when the output has two channels;
+    mono output and immersive buses retain wetLoudnessTrim alone. */
+inline constexpr float kStereoOutputWetCalibration = 0.764779806f;
 
 inline float wetLoudnessTrim (WetTrimBus bus) noexcept
 {

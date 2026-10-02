@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 
 #include <algorithm>
+#include <chrono>
 #if ! defined (FRR_DSP_BATCH1_TEST)
 #include "PluginEditor.h"
 #include "PlanEditor.h"
@@ -30,7 +31,7 @@ namespace
     constexpr const char* kLateIds[] = {
         IDs::rt60, IDs::hfDamping, IDs::preDelay,
         IDs::modulation, IDs::lateWidth,
-        IDs::t60Lo, IDs::t60Hi
+        IDs::t60Lo, IDs::t60Hi, IDs::fdnInject
     };
 
     bool isInList (const juce::String& id, const char* const* list, int n)
@@ -55,11 +56,68 @@ FullReflectionReverbProcessor::FullReflectionReverbProcessor()
 
 FullReflectionReverbProcessor::~FullReflectionReverbProcessor()
 {
+    stopGeometryWorker();
+    cancelPendingUpdate();
     for (auto* param : getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param))
             apvts.removeParameterListener (ranged->getParameterID(), this);
+}
 
-    cancelPendingUpdate();
+namespace
+{
+    fr::MultiSourceScene projectSourceScene(fr::MultiSourceScene scene,const fr::IsmConfig& c)
+    {
+        for(auto& x:scene.sources)
+        {
+            x.position=fr::MultiSourceRoom::projectPosition(x.position,c);
+        }
+        return scene;
+    }
+}
+fr::MultiSourceScene FullReflectionReverbProcessor::requestedSourceScene() const
+{
+    std::lock_guard<std::mutex> lock(sourceSceneMutex_);return sourceScene_;
+}
+fr::MultiSourceScene FullReflectionReverbProcessor::sourceScene() const
+{
+    return projectSourceScene(requestedSourceScene(),currentIsmConfig());
+}
+
+void FullReflectionReverbProcessor::setSourceScene (const fr::MultiSourceScene& requested, bool enabled, bool notifyHost)
+{
+    auto scene = requested;
+    const auto c = currentIsmConfig();
+    for (size_t i=0;i<scene.sources.size();++i)
+    {
+        auto& x=scene.sources[i];
+        auto used=[&](uint32_t id){for(size_t j=0;j<i;++j)if(scene.sources[j].id==id)return true;return false;};
+        if((x.enabled || x.id!=0) && (x.id==0||used(x.id))){x.id=1;while(used(x.id))++x.id;}
+        auto finite=[](float v,float fallback){return std::isfinite(v)?v:fallback;};
+        x.position.x=fr::clampf(finite(x.position.x,c.src.x),.2f,23.8f);
+        x.position.y=fr::clampf(finite(x.position.y,c.src.y),.2f,23.8f);
+        x.position.z=fr::clampf(finite(x.position.z,c.src.z),.2f,13.8f);
+        x.gain=fr::clampf(finite(x.gain,0.f),0.f,4.f);
+        x.routeL=fr::clampf(finite(x.routeL,0.f),-1.f,1.f);
+        x.routeR=fr::clampf(finite(x.routeR,0.f),-1.f,1.f);
+    }
+    {std::lock_guard<std::mutex> lock(sourceSceneMutex_);sourceScene_=scene;}
+    sourceModeRequested_.store(enabled,std::memory_order_release);
+    requestGeometry();
+    if(notifyHost)updateHostDisplay(ChangeDetails{}.withNonParameterStateChanged(true));
+}
+
+void FullReflectionReverbProcessor::createStereoSourcePair (float separationMetres)
+{
+    const auto c=currentIsmConfig();
+    setSourceScene(fr::MultiSourceScene::defaultStereo(c.src,separationMetres),true);
+}
+
+void FullReflectionReverbProcessor::handleAsyncUpdate()
+{
+    // Invoked by the geometry worker, never directly from the audio callback.
+    const int latency=latencyToReport_.load(std::memory_order_acquire);
+    setLatencySamples(latency);
+    latencyReported_.store(latency,std::memory_order_release);
 }
 
 float FullReflectionReverbProcessor::readParam (const char* id) const
@@ -93,13 +151,13 @@ fr::IsmConfig FullReflectionReverbProcessor::currentIsmConfig() const
     c.wallBeta[(int) fr::WallFace::Floor]   = faceBeta (IDs::wallBetaFloor);
     c.wallBeta[(int) fr::WallFace::Ceiling] = faceBeta (IDs::wallBetaCeil);
     c.randomize = readParam (IDs::randomizeIsm) >= 0.5f;
-    c.sampleRate = (float) sampleRate_;
+    c.sampleRate = (float) sampleRate_.load (std::memory_order_relaxed);
     c.includeDirect = false;
     c.earSeparation = 0.175f;
     c.speedOfSound = fr::kSpeedOfSound;
     c.airAbsorption = readParam (IDs::airAbsorption);
     c.rt60 = readParam (IDs::rt60);
-    c.immersive = immersiveKind_;
+    c.immersive = geometryLayout_.load (std::memory_order_acquire);
     c.planShape = (fr::PlanShape) juce::jlimit (0, fr::kNumPlanShapes - 1,
                                                juce::roundToInt (readParam (IDs::planShape)));
     c.ceilingType = (fr::CeilingType) juce::jlimit (0, fr::kNumCeilingTypes - 1,
@@ -119,7 +177,7 @@ fr::IsmConfig FullReflectionReverbProcessor::currentIsmConfig() const
 fr::FdnConfig FullReflectionReverbProcessor::currentFdnConfig (float handoffSec, float handoffGain) const
 {
     fr::FdnConfig c;
-    c.sampleRate = (float) sampleRate_;
+    c.sampleRate = (float) sampleRate_.load (std::memory_order_relaxed);
     c.rt60 = readParam (IDs::rt60);
     c.hfDamping = readParam (IDs::hfDamping);
     c.modulation = readParam (IDs::modulation);
@@ -139,8 +197,10 @@ fr::FdnConfig FullReflectionReverbProcessor::currentFdnConfig (float handoffSec,
         fr::clampFaceMaterial (juce::roundToInt (readParam (IDs::matCeil)))
     };
     // G: T60(f) = host tilt × mean face material. Neutral+1 = identity. Not Focus/Aim.
-    c.t60HiRatio = readParam (IDs::t60Hi) * fr::meanMaterialT60Hi (mats);
-    c.t60LoRatio = readParam (IDs::t60Lo) * fr::meanMaterialT60Lo (mats);
+    c.t60HiRatio = readParam (IDs::t60Hi);
+    c.t60LoRatio = readParam (IDs::t60Lo);
+    c.materialT60HiRatio = fr::meanMaterialT60Hi (mats);
+    c.materialT60LoRatio = fr::meanMaterialT60Lo (mats);
     return c;
 }
 
@@ -382,52 +442,224 @@ void FullReflectionReverbProcessor::clampPositionsToRoom()
 
 void FullReflectionReverbProcessor::rebuildEarly() noexcept
 {
-    clampPositionsToRoom();
+    // ISM clamps its private geometry copy. Never call host parameter
+    // notifications from this worker (or from offline processBlock).
 
-    auto built = fr::ImageSourceEngine::buildTaps (currentIsmConfig());
-    ism_.publish (built);
+    const auto common = currentIsmConfig();
+    if (sourceModeRequested_.load(std::memory_order_acquire)
+        && getTotalNumOutputChannels()==2 && receiver_ != nullptr && receiver_->isPrepared())
+    {
+        const auto scene=projectSourceScene(requestedSourceScene(),common);
+        auto builtScene=fr::MultiSourceRoom::buildScene(common,scene);
+        auto roomConfig=currentFdnConfig(0.f,0.f);
+        const double mu=builtScene->totalReflectedWeight>1e-20
+            ? builtScene->weightedDirX2/builtScene->totalReflectedWeight : 1.0/3.0;
+        auto target=fr::ReceiverField::buildCoefficients(common.sampleRate,common.earSeparation,
+            common.speedOfSound,fr::ComplexFdn::gamma*readParam(IDs::lateWidth),
+            fr::ReceiverField::betaFromAngularMoment(mu));
+        while(geometryPublicationGate_.test_and_set(std::memory_order_acquire)) std::this_thread::yield();
+        const auto generation=multiRoom_.publish(*builtScene,roomConfig);
+        target.geometryGeneration=generation;
+        if(sourcePreparing_) (void)receiver_->prepare(common.sampleRate,target);
+        else (void)receiver_->publish(target);
+        receiverBeta_=target.beta;receiverSceneGeneration_=generation;
+        sourceModePublished_.store(true,std::memory_order_release);
+        geometryPublicationGate_.clear(std::memory_order_release);
+        return;
+    }
+    const auto builtStorage = fr::ImageSourceEngine::buildTapsOnHeap (common);
+    const auto& built = *builtStorage;
 
     auto fdnCfg = currentFdnConfig (built.lateHandoffSeconds, built.lateHandoffGain);
     fdnCfg.takeoverSeconds = built.takeoverSeconds;
-    const bool scaleChanged = std::abs (fdnCfg.roomMean - fdnRoomMean_) > 1.0e-3f
-                              || std::abs (fdnCfg.sampleRate - fdnScaleFs_) > 0.5f;
+    fdnCfg.handoffBandEnergy = built.handoffBandEnergy;
+    fdnCfg.handoffFadeSeconds = built.fadeSeconds;
+    const bool scaleChanged = std::abs (fdnCfg.roomMean - geometryRoomMean_) > 1.0e-3f
+                              || std::abs (fdnCfg.sampleRate - geometryScaleFs_) > 0.5f;
+    // Tap construction is outside the publication gate. Only the producer
+    // waits; the audio callback uses one non-blocking attempt at block start.
+    while (geometryPublicationGate_.test_and_set (std::memory_order_acquire))
+        std::this_thread::yield();
+    ism_.publish (built);
+    if (stereoSide_ != nullptr)
+        stereoSide_->ism.publish (built);
     if (scaleChanged)
     {
         fdn_.applyRoomScale (fdnCfg);
-        fdnRoomMean_ = fdnCfg.roomMean;
-        fdnScaleFs_ = fdnCfg.sampleRate;
+        if (stereoSide_ != nullptr)
+            stereoSide_->fdn.applyRoomScale (fdnCfg);
+        geometryRoomMean_ = fdnCfg.roomMean;
+        geometryScaleFs_ = fdnCfg.sampleRate;
     }
     else
     {
         // Src / listener / Shape / Ceiling / β: ISM swap + queued FDN params.
         fdn_.queueConfig (fdnCfg);
+        if (stereoSide_ != nullptr)
+            stereoSide_->fdn.queueConfig (fdnCfg);
     }
+    sourceModePublished_.store(false,std::memory_order_release);
+    geometryPublicationGate_.clear (std::memory_order_release);
+}
+
+void FullReflectionReverbProcessor::adoptSourceMode(int samples) noexcept
+{
+    const bool target=sourceModePublished_.load(std::memory_order_acquire) && getTotalNumOutputChannels()==2;
+    if(modeResumeNextBlock_){modeResumeNextBlock_=false;modeWetSm_.setTargetValue(1.f);}
+    if(!modeResetActive_)
+    {
+        if(target==sourceModeAudio_)
+        {
+            if(modeFadingOut_){modeWetSm_.setTargetValue(1.f);modeFadingOut_=false;}
+            return;
+        }
+        if(!modeFadingOut_){modeWetSm_.setTargetValue(0.f);modeFadingOut_=true;}
+        if(modeWetSm_.getCurrentValue()>1.0e-6f)return;
+        modeResetActive_=true;modeResetTarget_=target;modeResetStep_=0;modeResetBudget_=0;
+    }
+    else if(target!=modeResetTarget_)
+    {
+        // A rapid reversal still completes a clean destination reset. Never
+        // resume a half-cleared tank or resurrect an inactive mode's history.
+        modeResetTarget_=target;modeResetStep_=0;modeResetBudget_=0;
+    }
+    modeResetBudget_=std::min(512,modeResetBudget_+std::max(0,samples));
+    while(modeResetBudget_>=64 && modeResetStep_<8)
+    {
+        if(geometryPublicationGate_.test_and_set(std::memory_order_acquire))return;
+        const int step=modeResetStep_;
+        if(step==0)multiRoom_.legacyRealTank().resetStereoOnly();
+        else if(step==1)multiRoom_.legacyImagTank().resetStereoOnly();
+        else if(step>=2&&step<=5)
+        {
+            if(modeResetTarget_)multiRoom_.resetSourceHistory(step-2);
+            else if(step==2)ism_.reset();
+            else if(step==3){if(stereoSide_)stereoSide_->ism.reset();}
+            else if(step==4){smear_.reset();erBlur_.reset();}
+            else if(stereoSide_){stereoSide_->smear.reset();stereoSide_->blur.reset();stereoSide_->lateDiff.reset();stereoSide_->predelay.reset();stereoSide_->wetHp.reset();}
+        }
+        else if(step==6)
+        {
+            lateDiff_.reset();erPredelay_.reset();for(auto& state:wetHpState_)state.reset();
+            multiRoom_.clearSourceTransitionHold();
+        }
+        else if(modeResetTarget_&&receiver_)receiver_->reset();
+        ++modeResetStep_;modeResetBudget_-=64;
+        geometryPublicationGate_.clear(std::memory_order_release);
+    }
+    if(modeResetStep_<8)return;
+    if(geometryPublicationGate_.test_and_set(std::memory_order_acquire))return;
+    sourceModeAudio_=modeResetTarget_;
+    if(sourceModeAudio_){multiRoom_.adoptPendingScene();receiver_->setMaximumGeometryGeneration(multiRoom_.audioMetadata().generation);}
+    else{ism_.adoptPendingGeometry();fdn_.adoptPendingGeometry();if(stereoSide_){stereoSide_->ism.adoptPendingGeometry();stereoSide_->fdn.adoptPendingGeometry();}}
+    sourceDryDelayMix_.setTargetValue(sourceModeAudio_?1.f:0.f);
+    latencyToReport_.store(sourceModeAudio_?sourceLatency_:0,std::memory_order_release);
+    modeWetSm_.setCurrentAndTargetValue(0.f);
+    modeResetActive_=modeFadingOut_=false;modeResumeNextBlock_=true;modeResetBudget_=0;
+    geometryPublicationGate_.clear(std::memory_order_release);
+    lateDirty_.store(true,std::memory_order_release);
+}
+
+void FullReflectionReverbProcessor::adoptStereoGeometry() noexcept
+{
+    if (geometryPublicationGate_.test_and_set (std::memory_order_acquire))
+        return;
+    if(sourceModeAudio_)
+    {
+        multiRoom_.adoptPendingScene();
+        if(receiver_)receiver_->setMaximumGeometryGeneration(multiRoom_.audioMetadata().generation);
+        geometryPublicationGate_.clear(std::memory_order_release);
+        return;
+    }
+    // Both engines see the same publication before either processes audio.
+    // This transfers bank ownership, never copies a tap bank or allocates.
+    ism_.adoptPendingGeometry();
+    fdn_.adoptPendingGeometry();
+    if (stereoSide_ != nullptr)
+    {
+        stereoSide_->ism.adoptPendingGeometry();
+        stereoSide_->fdn.adoptPendingGeometry();
+    }
+    (void) ism_.readPublishedMetadata (audioGeometryMetadata_);
+    geometryPublicationGate_.clear (std::memory_order_release);
 }
 
 void FullReflectionReverbProcessor::applyLateConfig() noexcept
 {
-    const float fade0 = ism_.publishedHandoffSeconds();
-    const float tMix = fade0 + 0.009f; // fade is 18 ms, centred on tMix
-    const float gain = fr::handoffGainFromEdr (tMix, ism_.publishedHandoffBandEnergy(),
+    if(sourceModeAudio_)
+    {
+        auto cfg=currentFdnConfig(0.f,0.f);
+        multiRoom_.setConfig(cfg,readParam(IDs::fdnInject));
+        return;
+    }
+    // The caller has already obtained the coherent geometry snapshot. Reading
+    // it again here could race the paired stereo publication boundary.
+    const float fade0 = audioGeometryMetadata_.lateHandoffSeconds;
+    const float tMix = fade0 + 0.5f * audioGeometryMetadata_.fadeSeconds;
+    const float gain = fr::handoffGainFromEdr (tMix, audioGeometryMetadata_.handoffBandEnergy,
                                               readParam (IDs::rt60));
     auto fdnCfg = currentFdnConfig (fade0, gain);
-    fdnCfg.takeoverSeconds = ism_.publishedTakeoverSeconds();
+    fdnCfg.takeoverSeconds = audioGeometryMetadata_.takeoverSeconds;
+    fdnCfg.handoffBandEnergy = audioGeometryMetadata_.handoffBandEnergy;
+    fdnCfg.handoffFadeSeconds = audioGeometryMetadata_.fadeSeconds;
     fdn_.setConfig (fdnCfg); // no allocation — safe on the audio thread
+    if (stereoSide_ != nullptr)
+        stereoSide_->fdn.setConfig (fdnCfg);
 }
 
 void FullReflectionReverbProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    sampleRate_ = sampleRate;
+    stopGeometryWorker();
+    sourcePreparing_=true;
+    geometryPublicationGate_.clear (std::memory_order_relaxed);
+    geometryRoomMean_ = geometryScaleFs_ = -1.0f;
+    sampleRate_.store ((float) sampleRate, std::memory_order_release);
     maxBlock_ = juce::jmax (samplesPerBlock, 32);
 
+    audioGeometryMetadata_ = {};
+    // Extra audio state belongs only to stereo-input/stereo-output. Allocation
+    // and preparation finish before the callback/geometry worker can run.
+    if (getTotalNumOutputChannels() == 2 && getTotalNumInputChannels() > 1)
+        stereoSide_ = std::make_unique<StereoSideRuntime> (multiRoom_.legacyImagTank());
+    else
+        stereoSide_.reset();
+    multiRoom_.prepare (sampleRate);
+    receiver_ = std::make_unique<fr::ReceiverField>();
+    receiver_->prepare (sampleRate);
+    sourceLatency_ = receiver_->latencySamples();
+    int dryCapacity = 1;
+    while (dryCapacity <= sourceLatency_ + 4096) dryCapacity <<= 1;
+    sourceDryL_.assign ((size_t)dryCapacity,0.f); sourceDryR_.assign ((size_t)dryCapacity,0.f);
+    sourceDryMask_ = dryCapacity - 1; sourceDryWrite_ = 0;
+    sourceModeAudio_ = sourceModeRequested_.load (std::memory_order_acquire) && getTotalNumOutputChannels() == 2;
+    sourceModePublished_.store (sourceModeAudio_,std::memory_order_relaxed);
+    modeFadingOut_ = false;modeResetActive_=false;modeResumeNextBlock_=false;modeResetTarget_=sourceModeAudio_;modeResetStep_=modeResetBudget_=0;
+    modeWetSm_.reset (sampleRate,.020); modeWetSm_.setCurrentAndTargetValue (1.f);
+    sourceDryDelayMix_.reset (sampleRate,.020);
+    sourceDryDelayMix_.setCurrentAndTargetValue (sourceModeAudio_ ? 1.f : 0.f);
+    latencyToReport_.store (sourceModeAudio_ ? sourceLatency_ : 0,std::memory_order_release);
+    setLatencySamples (sourceModeAudio_ ? sourceLatency_ : 0);
+    latencyReported_.store(sourceModeAudio_ ? sourceLatency_ : 0,std::memory_order_release);
     ism_.prepare (sampleRate, 1.80f);
-    fdn_.prepare (sampleRate);
     smear_.prepare (sampleRate);
     erBlur_.prepare (sampleRate);
     lateDiff_.prepare (sampleRate);
     bedDiff_.prepare (sampleRate);
+    if (stereoSide_ != nullptr)
+    {
+        stereoSide_->ism.prepare (sampleRate, 1.80f);
+        stereoSide_->smear.prepare (sampleRate);
+        stereoSide_->blur.prepare (sampleRate);
+        stereoSide_->lateDiff.prepare (sampleRate);
+        stereoSide_->wetHp.reset();
+        stereoSide_->predelay.prepare (sampleRate);
+    }
     applyImmersiveRouting();
+    const auto preparedGeneration = geometryRequested_.load (std::memory_order_acquire);
     rebuildEarly();
+    geometryCompleted_.store (preparedGeneration, std::memory_order_release);
+    (void) ism_.readPublishedMetadata (audioGeometryMetadata_);
+    if(sourceModeAudio_){multiRoom_.adoptPendingScene();receiver_->setMaximumGeometryGeneration(multiRoom_.audioMetadata().generation);}
     // C1: FdnConfig struct defaults (rt60 2.5 / hf 0.35 / mod 0 / width 1)
     // must not survive prepare. Restored state is already in the APVTS.
     applyLateConfig();
@@ -449,18 +681,24 @@ void FullReflectionReverbProcessor::prepareToPlay (double sampleRate, int sample
     bypassSm_.setCurrentAndTargetValue (readParam (IDs::bypass) >= 0.5f ? 1.0f : 0.0f);
     audioSmooth_ = 1.0f - std::exp (-1.0f / ((float) sampleRate * 0.020f));
     kEarlySm_ = fr::earlyWetGain (readParam (IDs::scatter));
-    injSm_ = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
+    injSm_ = audioGeometryMetadata_.injectScale * readParam (IDs::fdnInject);
     erPredelay_.prepare (sampleRate);
     wetHp_.setSampleRate (sampleRate);
     for (auto& s : wetHpState_)
         s.reset();
 
-    geometryDirty_.store (false);
     lateDirty_.store (false);
+    geometryOffline_.store (isNonRealtime(), std::memory_order_release);
+    sourcePreparing_=false;
+    startGeometryWorker();
 }
 
 void FullReflectionReverbProcessor::releaseResources()
 {
+    stopGeometryWorker();
+    multiRoom_.reset();
+    if(receiver_)receiver_->reset();
+    std::fill(sourceDryL_.begin(),sourceDryL_.end(),0.f);std::fill(sourceDryR_.begin(),sourceDryR_.end(),0.f);sourceDryWrite_=0;
     ism_.reset();
     fdn_.reset();
     erPredelay_.reset();
@@ -468,6 +706,16 @@ void FullReflectionReverbProcessor::releaseResources()
     erBlur_.reset();
     lateDiff_.reset();
     bedDiff_.reset();
+    if (stereoSide_ != nullptr)
+    {
+        stereoSide_->ism.reset();
+        stereoSide_->fdn.reset();
+        stereoSide_->smear.reset();
+        stereoSide_->blur.reset();
+        stereoSide_->lateDiff.reset();
+        stereoSide_->wetHp.reset();
+        stereoSide_->predelay.reset();
+    }
     for (auto& s : wetHpState_)
         s.reset();
 }
@@ -681,6 +929,7 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
     const auto in  = getBusesLayout().getMainInputChannelSet();
 
     immersiveKind_ = immersiveOf (out);
+    geometryLayout_.store (immersiveKind_, std::memory_order_release);
     const auto layout = fr::layoutFor (immersiveKind_);
     layoutCount_ = layout.count;
     lfeIndex_ = layout.lfeIndex;
@@ -693,14 +942,14 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
     {
         float w[16 * fr::FdnReverb::kLines];
         fr::fillFdnDecode916 (w);
-        fdn_.setSurroundDecode (w, 16);
+        fdn_.setSurroundDecode (w, 16, layout.lfeIndex);
         fillHostMap (layout, out, hostMap_);
     }
     else if (immersiveKind_ == fr::ImmersiveLayout::auro131)
     {
         float w[14 * fr::FdnReverb::kLines];
         fr::fillFdnDecodeAuro131 (w);
-        fdn_.setSurroundDecode (w, 14);
+        fdn_.setSurroundDecode (w, 14, layout.lfeIndex);
         fillHostMap (layout, out, hostMap_);
     }
     else if (immersiveKind_ == fr::ImmersiveLayout::foa)
@@ -840,13 +1089,13 @@ void FullReflectionReverbProcessor::applyImmersiveRouting() noexcept
 void FullReflectionReverbProcessor::numChannelsChanged()
 {
     applyImmersiveRouting();
-    geometryDirty_.store (true, std::memory_order_release);
+    requestGeometry();
 }
 
 void FullReflectionReverbProcessor::processorLayoutsChanged()
 {
     applyImmersiveRouting();
-    geometryDirty_.store (true, std::memory_order_release);
+    requestGeometry();
 }
 
 float FullReflectionReverbProcessor::dryAtHost (int host, int nIn, float in0, float in1,
@@ -1110,8 +1359,8 @@ void FullReflectionReverbProcessor::processSurround (juce::AudioBuffer<float>& b
                              diffL_.data(), lastL_.data(), m, erBus, specPtr);
 
         // D′: 0.16 × (ER spec + smeared diffuse + last-order spec). Not makeup.
-        const float injTarget = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
-        const float wetS = ism_.publishedScatteredEnergy() > 1.0e-10f ? 1.0f : 0.0f;
+        const float injTarget = audioGeometryMetadata_.injectScale * readParam (IDs::fdnInject);
+        const float wetS = audioGeometryMetadata_.scatteredEnergy > 1.0e-10f ? 1.0f : 0.0f;
         smear_.process (diffL_.data(), nullptr, m, wetS);
         auto nextInj = [&]() noexcept
         {
@@ -1242,16 +1491,23 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
     gainSm_.setTargetValue (fr::dbToGain (readParam (IDs::outputGain)));
     const float bypassTarget = readParam (IDs::bypass) >= 0.5f ? 1.0f : 0.0f;
     bypassSm_.setTargetValue (bypassTarget);
-    if (bypassTarget >= 0.5f && bypassSm_.getCurrentValue() >= 0.999f)
+    if (!sourceModeAudio_ && !modeResetActive_ && !modeResumeNextBlock_ && sourceDryDelayMix_.getCurrentValue()<=0.f && bypassTarget >= 0.5f && bypassSm_.getCurrentValue() >= 0.999f)
     {
         processBypass (buffer, n, nIn, nOut);
         return;
     }
 
-    if (geometryDirty_.exchange (false))
-        triggerAsyncUpdate();
-    if (lateDirty_.exchange (false))
-        applyLateConfig();
+    const bool offline = isNonRealtime();
+    geometryOffline_.store (offline, std::memory_order_release);
+    if (offline)
+        serviceGeometry(); // deterministic next-block rebuild; never the RT path
+    adoptSourceMode(n);
+    if(!modeResetActive_ && !modeResumeNextBlock_)
+    {
+        if (nOut == 2 && (stereoSide_ != nullptr || sourceModeAudio_))adoptStereoGeometry();
+        else (void) ism_.readPublishedMetadata (audioGeometryMetadata_);
+        if (lateDirty_.exchange (false))applyLateConfig();
+    }
 
     dryWetSm_.setTargetValue (readParam (IDs::dryWet));
     mixSm_.setTargetValue (readParam (IDs::earlyLateMix));
@@ -1270,21 +1526,62 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
     float* outR = nOut > 1 ? buffer.getWritePointer (1) : outL;
     const float* inL = buffer.getReadPointer (0);
     const float* inR = nIn > 1 ? buffer.getReadPointer (1) : inL;
+    auto* side = nOut == 2 && !sourceModeAudio_ ? stereoSide_.get() : nullptr;
 
     int done = 0;
     while (done < n)
     {
         const int m = juce::jmin (chunk, n - done);
 
+        for(int i=0;i<m;++i)
+        {
+            sourceDryL_[(size_t)sourceDryWrite_]=inL[done+i];sourceDryR_[(size_t)sourceDryWrite_]=inR[done+i];
+            const int j=(sourceDryWrite_-sourceLatency_)&sourceDryMask_;
+            const float t=sourceDryDelayMix_.getNextValue();
+            dryAlignedL_[(size_t)i]=t==0.f?inL[done+i]:(1.f-t)*inL[done+i]+t*sourceDryL_[(size_t)j];
+            dryAlignedR_[(size_t)i]=t==0.f?inR[done+i]:(1.f-t)*inR[done+i]+t*sourceDryR_[(size_t)j];
+            sourceDryWrite_=(sourceDryWrite_+1)&sourceDryMask_;
+        }
+        const float scatter=readParam(IDs::scatter);
+        if(modeResetActive_ || modeResumeNextBlock_)
+        {
+            // Histories are cleared in bounded components while the wet fader
+            // is zero. Dry/ramp processing continues; no half-reset DSP runs.
+            std::fill_n(earlyL_.data(),m,0.f);std::fill_n(earlyR_.data(),m,0.f);
+            std::fill_n(lateL_.data(),m,0.f);std::fill_n(lateR_.data(),m,0.f);
+            if(side){std::fill_n(side->earlyL.data(),m,0.f);std::fill_n(side->earlyR.data(),m,0.f);std::fill_n(side->lateL.data(),m,0.f);std::fill_n(side->lateR.data(),m,0.f);}
+        }
+        else if(sourceModeAudio_)
+        {
+            multiRoom_.process(inL+done,inR+done,earlyL_.data(),earlyR_.data(),lateL_.data(),lateR_.data(),m,false);
+            lateDiff_.process(lateL_.data(),lateR_.data(),m);
+            receiver_->processLate(lateL_.data(),lateR_.data(),m);
+            receiver_->processEarly(earlyL_.data(),earlyR_.data(),m,fr::erImageBlurAmount(scatter));
+            float* erCh[2]={earlyL_.data(),earlyR_.data()};
+            erPredelay_.process(erCh,2,m,readParam(IDs::preDelay)*.001f);
+        }
+        else
+        {
         for (int i = 0; i < m; ++i)
+        {
             inScratch_[(size_t) i] = 0.5f * (inL[done + i] + inR[done + i]);
+            if (side != nullptr)
+                side->input[(size_t) i] = 0.5f * (inL[done + i] - inR[done + i]);
+        }
 
         ism_.process (inScratch_.data(), specL_.data(), specR_.data(),
                       diffL_.data(), diffR_.data(), lastL_.data(), lastR_.data(), m,
-                      earlyL_.data(), earlyR_.data());
-        const float injTarget = ism_.publishedInjectScale() * readParam (IDs::fdnInject);
-        const float wetS = ism_.publishedScatteredEnergy() > 1.0e-10f ? 1.0f : 0.0f;
+                      earlyL_.data(), earlyR_.data(), side == nullptr);
+        if (side != nullptr)
+            side->ism.process (side->input.data(), side->specL.data(), side->specR.data(),
+                               side->diffL.data(), side->diffR.data(),
+                               side->lastL.data(), side->lastR.data(), m,
+                               side->earlyL.data(), side->earlyR.data(), false);
+        const float injTarget = audioGeometryMetadata_.injectScale * readParam (IDs::fdnInject);
+        const float wetS = audioGeometryMetadata_.scatteredEnergy > 1.0e-10f ? 1.0f : 0.0f;
         smear_.process (diffL_.data(), diffR_.data(), m, wetS);
+        if (side != nullptr)
+            side->smear.process (side->diffL.data(), side->diffR.data(), m, wetS);
         for (int i = 0; i < m; ++i)
         {
             injSm_ += audioSmooth_ * (injTarget - injSm_);
@@ -1292,22 +1589,53 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
                 * (specL_[(size_t) i] + specR_[(size_t) i]
                    + diffL_[(size_t) i] + diffR_[(size_t) i]
                    + lastL_[(size_t) i] + lastR_[(size_t) i]);
+            if (side != nullptr)
+                side->input[(size_t) i] += injSm_ * 0.5f
+                    * (side->specL[(size_t) i] + side->specR[(size_t) i]
+                       + side->diffL[(size_t) i] + side->diffR[(size_t) i]
+                       + side->lastL[(size_t) i] + side->lastR[(size_t) i]);
         }
-        fdn_.process (inScratch_.data(), lateL_.data(), lateR_.data(), m);
-        // Independent L/R allpasses. Surround / HOA keep the tank decode.
+        fdn_.process (inScratch_.data(), lateL_.data(), lateR_.data(), m, side == nullptr);
+        if (side != nullptr)
+        {
+            // Scalar Mid readout of a fully reverberated Side history. Its
+            // odd decode uses the tank's own per-sample Late Width smoother.
+            side->fdn.processMidToSide (side->input.data(), side->lateL.data(),
+                                        side->lateR.data(), m, false);
+            // Keep this odd signal in independent copies of the same Side
+            // allpass history. Mixing first would turn finite-precision
+            // filter state into a source of spurious Mid content.
+            side->lateDiff.process (side->lateL.data(), side->lateR.data(), m);
+        }
+        // Independent Mid/Side allpasses. Surround / HOA keep the tank decode.
         lateDiff_.process (lateL_.data(), lateR_.data(), m);
 
         // Blur the listening ER only. The inject sum above used the
         // coherent image so the 0.16 feed stays the documented one.
+        const float erBlurAmount = fr::erImageBlurAmount (scatter);
+        const float erDelaySeconds = readParam (IDs::preDelay) * 0.001f;
         erBlur_.process (earlyL_.data(), earlyR_.data(), m,
-                         fr::erImageBlurAmount (readParam (IDs::scatter)));
+                         erBlurAmount);
         {
             float* erCh[2] = { earlyL_.data(), earlyR_.data() };
-            erPredelay_.process (erCh, 2, m, readParam (IDs::preDelay) * 0.001f);
+            erPredelay_.process (erCh, 2, m, erDelaySeconds);
+        }
+        if (side != nullptr)
+        {
+            // One geometric source, two independent signal histories. Blur
+            // both ears before taking this history's mean so the increment
+            // remains exactly odd and contributes no new mono fold content.
+            side->blur.process (side->earlyL.data(), side->earlyR.data(), m,
+                                erBlurAmount);
+            float* erCh[2] = { side->earlyL.data(), side->earlyR.data() };
+            side->predelay.process (erCh, 2, m, erDelaySeconds);
         }
 
-        const float kEarlyTarget = fr::earlyWetGain (readParam (IDs::scatter));
-        const float wetTrim = fr::wetLoudnessTrim (fr::WetTrimBus::stereo);
+        }
+
+        const float kEarlyTarget = fr::earlyWetGain (scatter);
+        const float wetTrim = fr::wetLoudnessTrim (fr::WetTrimBus::stereo)
+                            * (nOut == 2 && !sourceModeAudio_ ? fr::kStereoOutputWetCalibration : 1.0f);
         float pIn = 0.0f, pOut = 0.0f, pEr = 0.0f, pLate = 0.0f;
         for (int i = 0; i < m; ++i)
         {
@@ -1316,7 +1644,7 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
             const float gOut = gainSm_.getNextValue();
             const float g = gOut * fr::dryWetConstantPower (dw);
             const float sg = settingSm_.getNextValue();
-            const float wetScale = wetTrim * sg;
+            const float wetScale = wetTrim * sg * modeWetSm_.getNextValue();
             const float b = bypassSm_.getNextValue();
             kEarlySm_ += audioSmooth_ * (kEarlyTarget - kEarlySm_);
             const float kEarly = kEarlySm_;
@@ -1324,25 +1652,34 @@ void FullReflectionReverbProcessor::processBlock (juce::AudioBuffer<float>& buff
             const float erR = fr::finiteOrZero (earlyR_[(size_t) i]);
             const float ltL = fr::finiteOrZero (lateL_[(size_t) i]);
             const float ltR = fr::finiteOrZero (lateR_[(size_t) i]);
+            const float erS = side != nullptr ? fr::finiteOrZero (0.5f
+                * (side->earlyL[(size_t) i] + side->earlyR[(size_t) i])) : 0.0f;
+            const float ltS = side != nullptr ? fr::finiteOrZero (side->lateL[(size_t) i]) : 0.0f;
             const float eG = earlySm_.getNextValue();
             const float lG = lateSm_.getNextValue();
             const float sumL = (1.0f - mix) * erL * kEarly * eG + mix * ltL * lG;
             const float sumR = (1.0f - mix) * erR * kEarly * eG + mix * ltR * lG;
             const float wetL = fr::finiteOrZero (wetHp_.tick (wetHpState_[0], sumL) * wetScale);
             const float wetR = fr::finiteOrZero (wetHp_.tick (wetHpState_[1], sumR) * wetScale);
-            float yL = (inL[done + i] * (1.0f - dw) + wetL * dw) * g;
-            float yR = (inR[done + i] * (1.0f - dw) + wetR * dw) * g;
+            const float sumS = (1.0f - mix) * erS * kEarly * eG + mix * ltS * lG;
+            const float wetS = side != nullptr
+                ? fr::finiteOrZero (wetHp_.tick (side->wetHp, sumS) * wetScale) : 0.0f;
+            // One scalar high-pass preserves the odd response exactly up to
+            // final output addition. The existing mono filters are untouched.
+            float yL = (dryAlignedL_[(size_t)i] * (1.0f - dw) + (wetL + wetS) * dw) * g;
+            float yR = (dryAlignedR_[(size_t)i] * (1.0f - dw) + (wetR - wetS) * dw) * g;
             if (b > 1.0e-6f)
             {
-                yL = inL[done + i] * gOut * b + yL * (1.0f - b);
-                yR = inR[done + i] * gOut * b + yR * (1.0f - b);
+                yL = dryAlignedL_[(size_t)i] * gOut * b + yL * (1.0f - b);
+                yR = dryAlignedR_[(size_t)i] * gOut * b + yR * (1.0f - b);
             }
             outL[done + i] = yL;
             outR[done + i] = yR;
             pIn = std::max (pIn, std::max (std::abs (inL[done + i]), std::abs (inR[done + i])));
-            pEr = std::max (pEr, std::max (std::abs (erL * kEarly * wetScale),
-                                           std::abs (erR * kEarly * wetScale)));
-            pLate = std::max (pLate, std::max (std::abs (ltL * wetScale), std::abs (ltR * wetScale)));
+            pEr = std::max (pEr, std::max (std::abs ((erL + erS) * kEarly * wetScale),
+                                           std::abs ((erR - erS) * kEarly * wetScale)));
+            pLate = std::max (pLate, std::max (std::abs ((ltL + ltS) * wetScale),
+                                               std::abs ((ltR - ltS) * wetScale)));
             pOut = std::max (pOut, std::max (std::abs (outL[done + i]), std::abs (outR[done + i])));
         }
         pushPeaks (pIn, pOut, pEr, pLate);
@@ -1369,19 +1706,70 @@ void FullReflectionReverbProcessor::pushPeaks (float inP, float outP, float erP,
 void FullReflectionReverbProcessor::parameterChanged (const juce::String& parameterID, float)
 {
     if (isInList (parameterID, kGeometryIds, (int) std::size (kGeometryIds)))
-        geometryDirty_.store (true, std::memory_order_release);
+        requestGeometry();
     else if (isInList (parameterID, kLateIds, (int) std::size (kLateIds)))
+    {
         lateDirty_.store (true, std::memory_order_release);
+        if(parameterID==IDs::lateWidth && sourceModeRequested_.load(std::memory_order_relaxed))requestGeometry();
+    }
 }
 
-void FullReflectionReverbProcessor::handleAsyncUpdate()
+void FullReflectionReverbProcessor::requestGeometry() noexcept
 {
+    geometryRequested_.fetch_add (1, std::memory_order_release);
+}
+
+void FullReflectionReverbProcessor::startGeometryWorker()
+{
+    geometryStop_.store (false, std::memory_order_release);
+    geometryWorker_ = std::thread ([this] { geometryWorkerLoop(); });
+}
+
+void FullReflectionReverbProcessor::stopGeometryWorker() noexcept
+{
+    geometryStop_.store (true, std::memory_order_release);
+    if (geometryWorker_.joinable())
+        geometryWorker_.join();
+}
+
+void FullReflectionReverbProcessor::serviceGeometry()
+{
+    if (geometryCompleted_.load (std::memory_order_acquire)
+        == geometryRequested_.load (std::memory_order_acquire))
+        return;
+    // Single publisher, even if the host changes non-realtime mode while a
+    // worker build is in flight. Real-time processBlock never calls here.
+    std::lock_guard<std::mutex> lock (geometryBuildMutex_);
+    const auto requested = geometryRequested_.load (std::memory_order_acquire);
+    if (geometryCompleted_.load (std::memory_order_relaxed) == requested)
+        return;
     rebuildEarly();
+    geometryCompleted_.store (requested, std::memory_order_release);
+}
+
+void FullReflectionReverbProcessor::geometryWorkerLoop()
+{
+    while (! geometryStop_.load (std::memory_order_acquire))
+    {
+        if (! geometryOffline_.load (std::memory_order_acquire))
+            serviceGeometry();
+        if(latencyReported_.load(std::memory_order_acquire)!=latencyToReport_.load(std::memory_order_acquire))triggerAsyncUpdate();
+        std::this_thread::sleep_for (std::chrono::milliseconds (2));
+    }
 }
 
 double FullReflectionReverbProcessor::getTailLengthSeconds() const
 {
-    return (double) readParam (IDs::rt60) + 0.25;
+    // Read atomic host parameters, never live audio-owned FDN state. The
+    // longest shelf endpoint is relevant even when HF damping shortens the
+    // air band. Include material multipliers and a 90 dB decay allowance
+    // (1.5 T60), then conservative geometry/diffuser delay plus predelay.
+    const auto c = currentFdnConfig (0.0f, 0.0f);
+    const float lo = fr::lateT60KnobBand (c.rt60, c.t60LoRatio * c.materialT60LoRatio);
+    const float hi = fr::lateT60KnobBand (c.rt60, c.t60HiRatio * c.materialT60HiRatio);
+    const double longestT60 = (double) std::max (lo, hi);
+    return 1.80 + 0.25 + (double) fr::clampf (c.predelaySeconds, 0.0f, 0.1f)
+           + 1.5 * longestT60;
 }
 
 void FullReflectionReverbProcessor::getStateInformation (juce::MemoryBlock& destData)
@@ -1390,6 +1778,15 @@ void FullReflectionReverbProcessor::getStateInformation (juce::MemoryBlock& dest
     // saved before the wet high-pass / K-weighted trim just load as-is.
     auto state = apvts.copyState();
     state.setProperty ("frrStateVersion", 1, nullptr);
+    if(auto old=state.getChildWithName("SourceScene");old.isValid())state.removeChild(old,nullptr);
+    juce::ValueTree node("SourceScene");node.setProperty("schema",1,nullptr);node.setProperty("enabled",sourceSceneEnabled(),nullptr);
+    for(const auto& x:requestedSourceScene().sources)
+    {
+        juce::ValueTree row("Source");row.setProperty("id",(juce::int64)x.id,nullptr);row.setProperty("enabled",x.enabled,nullptr);
+        row.setProperty("x",x.position.x,nullptr);row.setProperty("y",x.position.y,nullptr);row.setProperty("z",x.position.z,nullptr);
+        row.setProperty("gain",x.gain,nullptr);row.setProperty("routeL",x.routeL,nullptr);row.setProperty("routeR",x.routeR,nullptr);node.addChild(row,-1,nullptr);
+    }
+    state.addChild(node,-1,nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -1399,12 +1796,25 @@ void FullReflectionReverbProcessor::setStateInformation (const void* data, int s
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
         {
-            apvts.replaceState (juce::ValueTree::fromXml (*xml));
-            geometryDirty_.store (true, std::memory_order_release);
+            auto loaded=juce::ValueTree::fromXml(*xml);
+            apvts.replaceState(loaded);
+            auto node=loaded.getChildWithName("SourceScene");
+            if(node.isValid() && (int)node.getProperty("schema",0)==1)
+            {
+                fr::MultiSourceScene scene;
+                for(int i=0;i<std::min(node.getNumChildren(),fr::MultiSourceScene::kMaxSources);++i)
+                {
+                    const auto row=node.getChild(i);auto& x=scene.sources[(size_t)i];
+                    x.id=(uint32_t)(juce::int64)row.getProperty("id",i+1);x.enabled=(bool)row.getProperty("enabled",false);
+                    x.position={(float)row.getProperty("x",3.f),(float)row.getProperty("y",1.f),(float)row.getProperty("z",1.6f)};
+                    x.gain=(float)row.getProperty("gain",.5f);x.routeL=(float)row.getProperty("routeL",1.f);x.routeR=(float)row.getProperty("routeR",0.f);
+                }
+                setSourceScene(scene,(bool)node.getProperty("enabled",false),false);
+            }
+            else sourceModeRequested_.store(false,std::memory_order_release);
+            requestGeometry();
             lateDirty_.store (true, std::memory_order_release);
-            fdnRoomMean_ = -1.0f;
-            if (sampleRate_ > 0.0)
-                triggerAsyncUpdate();
+
         }
 }
 

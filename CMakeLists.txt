@@ -12,15 +12,25 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# Keep JUCE parameter round-trips and opposite-source cancellation consistent
+# with the selected non-FMA reference. Apple arm64 otherwise contracts a*b+c
+# implicitly, turning requested 0 dB into tiny nonzero gains and leaving a
+# fused-accumulation cancellation residual. Explicit std::fma remains explicit.
+add_compile_options($<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>)
+
 option(FULLREFLECTION_BUILD_TESTS "Build console ISM/FDN sanity checks" ON)
 option(FULLREFLECTION_BUILD_PLUGIN "Fetch JUCE and build VST3/AU/Standalone" ON)
 option(FRR_LISTENING_DEBUG_UI "Knobs-only listening editor (Plan stays compiled; OFF restores v7e Plan)" ON)
 option(FRR_DEV_DEBUG_UI "Hidden dev page (image counts / EDC / Focus metadata); ship OFF" OFF)
 option(FRR_BUILD_UI_SNAPSHOT "Headless editor PNG snapshot tool (docs/ui), needs JUCE" OFF)
+option(FRR_COPY_PLUGIN_AFTER_BUILD "Copy built plugins to user install folders (enable only after validation)" OFF)
 
 set(FR_DSP_SOURCES
     Source/ImageSourceEngine.cpp
     Source/FdnReverb.cpp
+    Source/ComplexFdn.cpp
+    Source/MultiSourceRoom.cpp
+    Source/ReceiverField.cpp
 )
 
 # ---------------------------------------------------------------------------
@@ -36,7 +46,20 @@ if(FULLREFLECTION_BUILD_TESTS)
     target_compile_definitions(IsmSanityCheck PRIVATE FRR_LISTENING_DEBUG_UI=1 FRR_DEV_DEBUG_UI=0)
 
     enable_testing()
+    if(UNIX)
+        find_package(Threads REQUIRED)
+        add_executable(GeometryStackRegression Tests/GeometryStackRegression.cpp ${FR_DSP_SOURCES})
+        target_include_directories(GeometryStackRegression PRIVATE Source)
+        target_link_libraries(GeometryStackRegression PRIVATE Threads::Threads)
+        add_test(NAME GeometryStackRegression COMMAND GeometryStackRegression)
+    endif()
+    add_executable(ReceiverFieldCheck Tests/ReceiverFieldCheck.cpp Source/ReceiverField.cpp)
+    target_include_directories(ReceiverFieldCheck PRIVATE Source)
+    add_test(NAME ReceiverFieldCheck COMMAND ReceiverFieldCheck)
     add_test(NAME IsmSanityCheck COMMAND IsmSanityCheck)
+    add_executable(Hash6Regression Tests/Hash6Regression.cpp)
+    target_include_directories(Hash6Regression PRIVATE Source)
+    add_test(NAME Hash6Regression COMMAND Hash6Regression)
 
     add_executable(LoopShelfCheck
         Tests/LoopShelf.cpp
@@ -45,6 +68,40 @@ if(FULLREFLECTION_BUILD_TESTS)
     target_include_directories(LoopShelfCheck PRIVATE Source)
     target_compile_features(LoopShelfCheck PRIVATE cxx_std_17)
     add_test(NAME LoopShelfCheck COMMAND LoopShelfCheck)
+
+    add_executable(FdnLoopDiffuserLossCheck
+        Tests/FdnLoopDiffuserLossCheck.cpp
+        Source/FdnReverb.cpp
+    )
+    target_include_directories(FdnLoopDiffuserLossCheck PRIVATE Source)
+    add_test(NAME FdnLoopDiffuserLossCheck COMMAND FdnLoopDiffuserLossCheck)
+
+    add_executable(MsLateDiffuserCheck Tests/MsLateDiffuserCheck.cpp)
+    target_include_directories(MsLateDiffuserCheck PRIVATE Source)
+    add_test(NAME MsLateDiffuserCheck COMMAND MsLateDiffuserCheck)
+
+    add_executable(ScatterSmearCheck Tests/ScatterSmearCheck.cpp)
+    target_include_directories(ScatterSmearCheck PRIVATE Source)
+    add_test(NAME ScatterSmearCheck COMMAND ScatterSmearCheck)
+
+    foreach(check ScatterOnsetRegression ScatterEpsilonEdges)
+        add_executable(${check} Tests/${check}.cpp Source/ImageSourceEngine.cpp)
+        target_include_directories(${check} PRIVATE Source)
+        add_test(NAME ${check} COMMAND ${check})
+    endforeach()
+
+    add_executable(LagrangeDelayCheck Tests/LagrangeDelayCheck.cpp)
+    target_include_directories(LagrangeDelayCheck PRIVATE Source)
+    add_test(NAME LagrangeDelayCheck COMMAND LagrangeDelayCheck)
+
+    find_package(Threads REQUIRED)
+    target_link_libraries(ReceiverFieldCheck PRIVATE Threads::Threads)
+    foreach(check IsmTimeLaneRegression MultiSourcePositionProjectionRegression MultiSourceStagedResetRegression MultiSourceRoomRegression MultiSourcePublicationRegression FdnPairedRecoveryRegression IsmAuditRegression FdnAuditRegression FdnSideDecodeCheck IsmPublicationCheck PairedGeometryCheck HfPatternCacheCheck)
+        add_executable(${check} Tests/${check}.cpp ${FR_DSP_SOURCES})
+        target_include_directories(${check} PRIVATE Source)
+        target_link_libraries(${check} PRIVATE Threads::Threads)
+        add_test(NAME ${check} COMMAND ${check})
+    endforeach()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -77,10 +134,8 @@ if(FULLREFLECTION_BUILD_PLUGIN)
 
     if(APPLE)
         set(FR_FORMATS VST3 AU Standalone)
-        set(FR_COPY_AFTER_BUILD TRUE)
     else()
         set(FR_FORMATS VST3 Standalone)
-        set(FR_COPY_AFTER_BUILD FALSE)
     endif()
 
     juce_add_plugin(FullReflectionReverb
@@ -96,7 +151,7 @@ if(FULLREFLECTION_BUILD_PLUGIN)
         NEEDS_MIDI_OUTPUT FALSE
         IS_MIDI_EFFECT FALSE
         EDITOR_WANTS_KEYBOARD_FOCUS FALSE
-        COPY_PLUGIN_AFTER_BUILD ${FR_COPY_AFTER_BUILD}
+        COPY_PLUGIN_AFTER_BUILD ${FRR_COPY_PLUGIN_AFTER_BUILD}
         VST3_CATEGORIES Reverb
         AU_MAIN_TYPE kAudioUnitType_Effect
         AU_EXPORT_PREFIX FullReflectionReverbAU
@@ -217,6 +272,45 @@ if(FULLREFLECTION_BUILD_PLUGIN)
                 juce::juce_dsp
                 juce::juce_recommended_config_flags)
         add_test(NAME FrrDspBatch2 COMMAND FrrDspBatch2)
+
+        juce_add_console_app(ProcessorAuditRegression PRODUCT_NAME "ProcessorAuditRegression")
+        target_sources(ProcessorAuditRegression PRIVATE Tests/ProcessorAuditRegression.cpp
+            Source/PluginProcessor.cpp ${FR_DSP_SOURCES})
+        target_include_directories(ProcessorAuditRegression PRIVATE Source)
+        target_compile_definitions(ProcessorAuditRegression PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+            JUCE_MODAL_LOOPS_PERMITTED=1 FRR_DSP_BATCH1_TEST=1 FRR_LISTENING_DEBUG_UI=1 FRR_DEV_DEBUG_UI=0)
+        target_link_libraries(ProcessorAuditRegression PRIVATE juce::juce_audio_utils juce::juce_dsp
+            juce::juce_recommended_config_flags)
+        add_test(NAME ProcessorAuditRegression COMMAND ProcessorAuditRegression)
+
+        juce_add_console_app(SourceSceneUiCheck PRODUCT_NAME "SourceSceneUiCheck")
+        target_sources(SourceSceneUiCheck PRIVATE Tests/SourceSceneUiCheck.cpp)
+        target_include_directories(SourceSceneUiCheck PRIVATE Source)
+        target_compile_definitions(SourceSceneUiCheck PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+            JUCE_MODAL_LOOPS_PERMITTED=1 FRR_LISTENING_DEBUG_UI=1 FRR_DEV_DEBUG_UI=0)
+        target_link_libraries(SourceSceneUiCheck PRIVATE FullReflectionReverb FrrUiFonts
+            juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+        add_test(NAME SourceSceneUiCheck COMMAND SourceSceneUiCheck)
+
+        juce_add_console_app(ProcessorMultiSourceRegression PRODUCT_NAME "ProcessorMultiSourceRegression")
+        target_sources(ProcessorMultiSourceRegression PRIVATE Tests/ProcessorMultiSourceRegression.cpp
+            Source/PluginProcessor.cpp ${FR_DSP_SOURCES})
+        target_include_directories(ProcessorMultiSourceRegression PRIVATE Source)
+        target_compile_definitions(ProcessorMultiSourceRegression PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+            JUCE_MODAL_LOOPS_PERMITTED=1 FRR_DSP_BATCH1_TEST=1 FRR_LISTENING_DEBUG_UI=1 FRR_DEV_DEBUG_UI=0)
+        target_link_libraries(ProcessorMultiSourceRegression PRIVATE juce::juce_audio_utils juce::juce_dsp
+            juce::juce_recommended_config_flags)
+        add_test(NAME ProcessorMultiSourceRegression COMMAND ProcessorMultiSourceRegression)
+
+        juce_add_console_app(ProcessorStereoInputRegression PRODUCT_NAME "ProcessorStereoInputRegression")
+        target_sources(ProcessorStereoInputRegression PRIVATE Tests/ProcessorStereoInputRegression.cpp
+            Source/PluginProcessor.cpp ${FR_DSP_SOURCES})
+        target_include_directories(ProcessorStereoInputRegression PRIVATE Source)
+        target_compile_definitions(ProcessorStereoInputRegression PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+            JUCE_MODAL_LOOPS_PERMITTED=1 FRR_DSP_BATCH1_TEST=1 FRR_LISTENING_DEBUG_UI=1 FRR_DEV_DEBUG_UI=0)
+        target_link_libraries(ProcessorStereoInputRegression PRIVATE juce::juce_audio_utils juce::juce_dsp
+            juce::juce_recommended_config_flags)
+        add_test(NAME ProcessorStereoInputRegression COMMAND ProcessorStereoInputRegression)
     endif()
 
     # Headless editor → PNG (docs/ui screenshots). Run under Xvfb on Linux.
